@@ -8,4 +8,3 @@ coverage/
 !.env.example
 data/
 tmp_vault/
-src/data
