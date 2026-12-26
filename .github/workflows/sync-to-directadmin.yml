@@ -1,0 +1,58 @@
+name: Sync to DirectAdmin
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout latest code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Install dependencies & build production bundle
+        run: |
+          npm install --no-audit --no-fund
+          NODE_ENV=production npm run build
+
+      - name: Validate & sanitize FTP server secret
+        id: ftp_cfg
+        env:
+          RAW_SERVER: ${{ secrets.FTP_SERVER }}
+          RAW_USER: ${{ secrets.FTP_USERNAME }}
+          RAW_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          if [ -z "$RAW_SERVER" ] || [ -z "$RAW_USER" ] || [ -z "$RAW_PASS" ]; then
+            echo "::error::Missing FTP_SERVER, FTP_USERNAME, or FTP_PASSWORD in GitHub repository Secrets."
+            exit 1
+          fi
+          CLEAN_SERVER="$(printf '%s' "$RAW_SERVER" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#:[0-9]+$##')"
+          if [ -z "$CLEAN_SERVER" ]; then
+            echo "::error::FTP_SERVER secret is invalid. Set it to a bare hostname (e.g. ftp.yourdomain.com) or server IP without ftp:// or trailing slashes."
+            exit 1
+          fi
+          if ! getent hosts "$CLEAN_SERVER" >/dev/null 2>&1; then
+            echo "::error::DNS could not resolve FTP_SERVER hostname. Verify the DNS record exists (and is DNS-only, not proxied) or use your DirectAdmin server IP address."
+            exit 1
+          fi
+          echo "server=$CLEAN_SERVER" >> "$GITHUB_OUTPUT"
+
+      - name: Sync changed files via FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
+        with:
+          server: ${{ steps.ftp_cfg.outputs.server }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          server-dir: /
+          exclude: |
+            **/.git*
+            **/.github/**
+            **/node_modules/**
+            **/.env
+            **/tmp_vault/**

@@ -1,0 +1,49 @@
+services:
+  web:
+    image: php:8.2-apache
+    container_name: yadvi-galaxy-php
+    restart: unless-stopped
+    ports:
+      - "${PHP_HOST_PORT:-8080}:80"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DB_HOST: ${DB_HOST:-db}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_NAME: ${DB_NAME:-yadvi_galaxy}
+      DB_USER: ${DB_USER:-yadvi}
+      DB_PASS: ${DB_PASS:?Set DB_PASS in .env}
+    volumes:
+      - .:/var/www/html
+    command: >
+      sh -c "docker-php-ext-install pdo pdo_mysql >/dev/null 2>&1 || true &&
+             a2enmod rewrite >/dev/null 2>&1 || true &&
+             apache2-foreground"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mariadb:11
+    container_name: yadvi-galaxy-php-db
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:?Set DB_ROOT_PASS in .env}
+      MARIADB_DATABASE: ${DB_NAME:-yadvi_galaxy}
+      MARIADB_USER: ${DB_USER:-yadvi}
+      MARIADB_PASSWORD: ${DB_PASS:?Set DB_PASS in .env}
+    volumes:
+      - php_mysql_data:/var/lib/mysql
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  php_mysql_data:

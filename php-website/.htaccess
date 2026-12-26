@@ -1,0 +1,31 @@
+# Yadvi Galaxy — Shared Hosting Security & Clean URL Rules (Apache / LiteSpeed)
+# Works on cPanel, DirectAdmin, CWP7, aaPanel (Apache/OLS), Hostinger & XAMPP
+
+Options -Indexes
+
+# Block direct HTTP access to sensitive files (.env, SQL dumps, JSON backups, logs)
+<FilesMatch "^(\.env|\.htaccess|\.htpasswd|schema\.sql|database-dump\.sql|data-backup\.json|.*\.log|.*\.bak)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^backups/ - [F,L]
+
+  # Optional extensionless clean URLs
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^([a-zA-Z0-9_-]+)$ $1.php [L,QSA]
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

@@ -1,0 +1,82 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: yadvi-galaxy
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-3000}:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_HOST: ${DB_HOST:-mysql}
+      DB_PORT: ${DB_PORT:-3306}
+      PG_HOST: ${PG_HOST:-postgres}
+      PG_PORT: ${PG_PORT:-5432}
+    volumes:
+      - ./data:/app/data
+      - ./tmp_vault:/app/tmp_vault
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Optional MySQL/MariaDB service: start with `docker compose --profile mysql up -d`
+  # or start both DBs with `docker compose --profile all-db up -d`
+  mysql:
+    image: mariadb:11
+    container_name: yadvi-galaxy-mysql
+    profiles: ["mysql", "all-db"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:?Set DB_ROOT_PASS in .env before starting mysql profile}
+      MARIADB_DATABASE: ${DB_NAME:-yadvi_galaxy}
+      MARIADB_USER: ${DB_USER:-yadvi}
+      MARIADB_PASSWORD: ${DB_PASS:?Set DB_PASS in .env before starting mysql profile}
+    ports:
+      - "${DB_HOST_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./php-website/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Optional PostgreSQL service: start with `docker compose --profile postgres up -d`
+  # or start both DBs with `docker compose --profile all-db up -d`
+  postgres:
+    image: postgres:16-alpine
+    container_name: yadvi-galaxy-postgres
+    profiles: ["postgres", "all-db"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      POSTGRES_DB: ${PG_DATABASE:-yadvi_galaxy}
+      POSTGRES_USER: ${PG_USER:-yadvi}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?Set PG_PASSWORD in .env before starting postgres profile}
+    ports:
+      - "${PG_HOST_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mysql_data:
+  postgres_data:

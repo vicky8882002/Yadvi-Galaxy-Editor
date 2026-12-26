@@ -1,0 +1,3770 @@
+import 'dotenv/config';
+import express from 'express';
+import type { Request, Response, NextFunction } from 'express';
+import cookieParser from 'cookie-parser';
+import crypto from 'crypto';
+import dns from 'dns/promises';
+import fs from 'fs';
+import net from 'net';
+import path from 'path';
+import { getAllSeoRoutes, resolveRoute } from './src/data/routes.ts';
+import { DEFAULT_SITE_CONFIG } from './src/data/defaultSiteConfig.ts';
+import {
+  DEFAULT_HEADER_MENU,
+  isSafeHexColor,
+  isValidSlug,
+  slugifyText,
+} from './src/data/defaultHeaderMenu.ts';
+import {
+  DEFAULT_AUTH_METHODS,
+  DEFAULT_EMAIL_SETTINGS,
+  DEFAULT_EMAIL_TEMPLATES,
+  EMAIL_LAYOUT_PRESETS,
+  EMAIL_PROVIDER_META,
+  OAUTH_PROVIDER_META,
+} from './src/data/defaultAuthEmailConfig.ts';
+import { LOGIN_DESIGNS } from './src/data/loginDesigns.ts';
+import {
+  OAUTH_NONCE_COOKIE,
+  OAUTH_PROVIDER_DEFS,
+  buildAuthorizeUrl,
+  consumeOAuthLoginCookie,
+  consumeOAuthState,
+  detectHttpsRequest,
+  exchangeCodeForProfile,
+  getExpectedOrigin,
+  getOAuthCredentials,
+  getOAuthRedirectUri,
+  isAllowedRequestOrigin,
+  isLocalhostHostname,
+  renderOAuthCallbackHtml,
+  saveOAuthLoginCookie,
+} from './server/oauthHelpers.ts';
+import {
+  dispatchEmail,
+  getEmailProviderStatuses,
+  renderPetalEmailHtml,
+} from './server/emailService.ts';
+import {
+  buildCompleteZipBuffer,
+  buildPhpBundleFiles,
+  canAddDbTarget,
+  computeNextScheduledRunAt,
+  evaluateDueScheduledSync,
+  generateConfigurationManualPdf,
+  getServerClockLabel,
+  loadDbSyncStore,
+  normalizeDbSyncTarget,
+  runMultiTargetSync,
+  sanitizeDailyTimes,
+  saveDbSyncStore,
+  testDbSyncTarget,
+  toPublicDbSyncTarget,
+  type HostingExportContext,
+} from './server/hostingBundleService.ts';
+import type {
+  AdFormat,
+  AdPlacementId,
+  AuthMethodsConfig,
+  CmsContentItem,
+  CmsContentStatus,
+  CmsContentType,
+  EmailOutboxEntry,
+  EmailSettingsConfig,
+  EmailTemplateConfig,
+  EmailTemplateId,
+  EmailTemplatesMap,
+  HeaderMenuItem,
+  OAuthProviderId,
+  PublicAuthConfig,
+  SiteConfig,
+  SystemErrorLog,
+  ToolOverride,
+  UserRole,
+} from './src/types.ts';
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getSafeRequestHost(req: Request): string {
+  const rawHost =
+    (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() ||
+    req.get('host') ||
+    `localhost:${PORT}`;
+  return rawHost.replace(/[^a-zA-Z0-9.:[\]-]/g, '') || `localhost:${PORT}`;
+}
+
+function upgradeUrlIfSsl(rawUrl: string, shouldUpgrade: boolean): string {
+  if (!shouldUpgrade || !rawUrl || !/^http:\/\//i.test(rawUrl)) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    if (isLocalhostHostname(parsed.hostname)) return rawUrl;
+    parsed.protocol = 'https:';
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function getBaseOrigin(req: Request): string {
+  const host = getSafeRequestHost(req);
+  const reqIsLocal = isLocalhostHostname(host);
+  const reqIsHttps = detectHttpsRequest(req);
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) {
+    try {
+      const parsed = new URL(configured);
+      if (!isLocalhostHostname(parsed.hostname)) {
+        if (siteConfig?.forceSsl) {
+          parsed.protocol = 'https:';
+          return parsed.origin;
+        }
+        // When Force SSL is OFF, respect the visitor's actual protocol (HTTP vs HTTPS)
+        if (!reqIsLocal && reqIsHttps !== (parsed.protocol === 'https:')) {
+          return `${reqIsHttps ? 'https' : 'http'}://${host}`;
+        }
+        return parsed.origin;
+      }
+    } catch {
+      // fall through to request-derived origin
+    }
+  }
+  const proto = siteConfig?.forceSsl && !reqIsLocal ? 'https' : reqIsHttps ? 'https' : 'http';
+  return `${proto}://${host}`;
+}
+
+function getPublicSiteConfigForClient(): SiteConfig {
+  const upgrade = Boolean(siteConfig.forceSsl && siteConfig.sslUpgradeAssets);
+  if (!upgrade) return siteConfig;
+  return {
+    ...siteConfig,
+    logoUrl: upgradeUrlIfSsl(siteConfig.logoUrl, true),
+    announcementUrl: upgradeUrlIfSsl(siteConfig.announcementUrl, true),
+    heroImageUrl: upgradeUrlIfSsl(siteConfig.heroImageUrl, true),
+    footerLinks: siteConfig.footerLinks.map((l) => ({
+      ...l,
+      url: upgradeUrlIfSsl(l.url, true),
+    })),
+    adSlots: siteConfig.adSlots.map((s) => ({
+      ...s,
+      houseUrl: s.houseUrl ? upgradeUrlIfSsl(s.houseUrl, true) : s.houseUrl,
+    })),
+  };
+}
+
+function injectRouteSeo(html: string, reqPath: string, origin: string): string {
+  const meta = resolveRoute(reqPath, siteConfig?.toolOverrides, getPublishedCmsItems());
+  const fullUrl = `${origin}${meta.canonicalPath}`;
+  const titleText =
+    meta.canonicalPath === '/' && siteConfig?.seoDefaultTitle
+      ? siteConfig.seoDefaultTitle
+      : meta.title;
+  const descText =
+    meta.canonicalPath === '/' && siteConfig?.seoDefaultDescription
+      ? siteConfig.seoDefaultDescription
+      : meta.description;
+  const escTitle = escapeHtmlAttr(titleText);
+  const escDesc = escapeHtmlAttr(descText);
+  const escUrl = escapeHtmlAttr(fullUrl);
+  const brand = siteConfig?.brandName || 'Yadvi Galaxy';
+  const jsonLd = JSON.stringify({
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebApplication',
+        name: meta.canonicalPath === '/' ? brand : `${meta.heading} — ${brand}`,
+        url: fullUrl,
+        applicationCategory: 'UtilitiesApplication',
+        operatingSystem: 'All',
+        description: descText,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: meta.breadcrumbs.map((b, idx) => ({
+          '@type': 'ListItem',
+          position: idx + 1,
+          name: b.name,
+          item: `${origin}${b.path}`,
+        })),
+      },
+    ],
+  }).replace(/</g, '\\u003c');
+
+  let out = html;
+  out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escTitle}</title>`);
+  out = out.replace(
+    /<meta\s+name="description"[^>]*>/i,
+    `<meta name="description" content="${escDesc}" />`
+  );
+  if (
+    meta.canonicalPath === '/admin' ||
+    meta.canonicalPath === '/login' ||
+    meta.canonicalPath === '/signup' ||
+    meta.canonicalPath === '/forgot-password' ||
+    meta.canonicalPath === '/reset-password'
+  ) {
+    out = out.replace(
+      /<meta\s+name="robots"[^>]*>/i,
+      '<meta name="robots" content="noindex, nofollow" />'
+    );
+  }
+  out = out.replace(
+    /<meta\s+property="og:title"[^>]*>/i,
+    `<meta property="og:title" content="${escTitle}" />`
+  );
+  out = out.replace(
+    /<meta\s+property="og:description"[^>]*>/i,
+    `<meta property="og:description" content="${escDesc}" />`
+  );
+  out = out.replace(
+    /<meta\s+property="og:site_name"[^>]*>/i,
+    `<meta property="og:site_name" content="${escapeHtmlAttr(brand)}" />`
+  );
+  out = out.replace(
+    /<meta\s+name="twitter:title"[^>]*>/i,
+    `<meta name="twitter:title" content="${escTitle}" />`
+  );
+  out = out.replace(
+    /<meta\s+name="twitter:description"[^>]*>/i,
+    `<meta name="twitter:description" content="${escDesc}" />`
+  );
+  out = out.replace(
+    /<script\s+type="application\/ld\+json"\s+id="yadvi-galaxy-jsonld">[\s\S]*?<\/script>/i,
+    `<script type="application/ld+json" id="yadvi-galaxy-jsonld">${jsonLd}</script>`
+  );
+  out = out.replace(
+    '</head>',
+    `  <link rel="canonical" href="${escUrl}" />\n  <meta property="og:url" content="${escUrl}" />\n</head>`
+  );
+  return out;
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Persistent storage defaults to workspace root; set YADVI_DATA_DIR / YADVI_VAULT_DIR
+// outside the Git checkout folder so GitHub deploys never wipe accounts or sessions.
+const ROOT_DIR = process.cwd();
+const resolveStorageDir = (envVar: string | undefined, fallbackName: string): string => {
+  const trimmed = typeof envVar === 'string' ? envVar.trim() : '';
+  return trimmed ? path.resolve(trimmed) : path.resolve(ROOT_DIR, fallbackName);
+};
+const VAULT_DIR = resolveStorageDir(process.env.YADVI_VAULT_DIR, 'tmp_vault');
+const DATA_DIR = resolveStorageDir(process.env.YADVI_DATA_DIR, 'data');
+const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
+const SITE_CONFIG_FILE = path.resolve(DATA_DIR, 'site_config.json');
+const CMS_CONTENT_FILE = path.resolve(DATA_DIR, 'cms_content.json');
+const ERROR_LOGS_FILE = path.resolve(DATA_DIR, 'error_logs.json');
+const AUTH_EMAIL_CONFIG_FILE = path.resolve(DATA_DIR, 'auth_email_config.json');
+const EMAIL_OUTBOX_FILE = path.resolve(DATA_DIR, 'email_outbox.json');
+const SESSIONS_FILE = path.resolve(DATA_DIR, 'sessions.json');
+const VAULT_INDEX_FILE = path.resolve(DATA_DIR, '_index.json');
+const SESSION_COOKIE = 'yg_session';
+
+fs.mkdirSync(VAULT_DIR, { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// 7-day retention policy in milliseconds
+const FILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CLEANUP_INTERVAL_MS = 30 * 1000;
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const REMEMBER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_RENEW_THROTTLE_MS = 60 * 1000;
+const MAX_UPLOAD_BYTES = 40 * 1024 * 1024; // 40 MB per file
+const MAX_FILES_PER_USER = 50;
+
+// Secret stays strictly in server memory / env var (for share/CSRF & deploy-surviving session tokens)
+const ENV_SESSION_SECRET = typeof process.env.SESSION_SECRET === 'string' ? process.env.SESSION_SECRET.trim() : '';
+const HAS_PERSISTENT_SESSION_SECRET = ENV_SESSION_SECRET.length >= 16;
+const SESSION_SECRET = ENV_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+if (ENV_SESSION_SECRET && !HAS_PERSISTENT_SESSION_SECRET) {
+  console.warn('[auth] SESSION_SECRET should be at least 16 characters to enable deploy-surviving signed sessions.');
+}
+
+interface StoredUser {
+  id: string;
+  name: string;
+  email: string;
+  role?: UserRole;
+  phone?: string;
+  company?: string;
+  notes?: string;
+  passwordSalt: string;
+  passwordHash: string;
+  createdAt: number;
+}
+
+interface VaultFileMeta {
+  id: string;
+  ownerId: string;
+  ownerEmail: string;
+  originalName: string;
+  safeDownloadName: string;
+  mimeType: string;
+  size: number;
+  tool: string;
+  createdAt: number;
+  expiresAt: number;
+  shareNonce: string;
+  shareActive: boolean;
+}
+
+interface StoredSession {
+  uid: string;
+  name?: string;
+  email: string;
+  role: UserRole;
+  rememberMe: boolean;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  jti?: string;
+}
+
+interface SignedSessionPayload {
+  v: 2;
+  uid: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  rememberMe: boolean;
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+interface AuthenticatedRequest extends Request {
+  user?: {
+    id: string;
+    name: string;
+    email: string;
+    role: UserRole;
+    token: string;
+    tokenHash: string;
+    rememberMe: boolean;
+    expiresAt: number;
+    viaCookie: boolean;
+    jti?: string;
+    renewed?: boolean;
+    signedFallback?: boolean;
+  };
+}
+
+// Persistent account records (hashed passwords only)
+const usersByEmail = new Map<string, StoredUser>();
+const usersById = new Map<string, StoredUser>();
+const revokedTokens = new Map<string, number>();
+// Persisted revoked session keys (SHA-256 token hashes and signed-token jtis)
+const revokedSessionKeys = new Map<string, number>();
+// Active sessions keyed by SHA-256 hash of session token (never plaintext)
+const sessionsByHash = new Map<string, StoredSession>();
+const MAX_ACTIVE_SESSIONS = 2000;
+const MAX_REVOKED_SESSION_KEYS = 5000;
+
+// Ephemeral 7-day file metadata map
+const vaultFiles = new Map<string, VaultFileMeta>();
+
+// Persistent CMS settings & error logs
+let siteConfig: SiteConfig = structuredClone(DEFAULT_SITE_CONFIG);
+let errorLogs: SystemErrorLog[] = [];
+const MAX_ERROR_LOGS = 250;
+
+// Persistent Auth & Email configuration (NO secrets stored here — all secrets come from process.env)
+let authMethodsConfig: AuthMethodsConfig = structuredClone(DEFAULT_AUTH_METHODS);
+let emailSettingsConfig: EmailSettingsConfig = structuredClone(DEFAULT_EMAIL_SETTINGS);
+let emailTemplatesConfig: EmailTemplatesMap = structuredClone(DEFAULT_EMAIL_TEMPLATES);
+let emailOutbox: EmailOutboxEntry[] = [];
+const MAX_OUTBOX_ENTRIES = 80;
+
+// Ephemeral single-use hashed OTP & Password Reset tokens
+interface HashedActionToken {
+  email: string;
+  userId?: string;
+  hash: string;
+  expiresAt: number;
+  attempts: number;
+}
+const emailOtpStore = new Map<string, HashedActionToken>();
+const passwordResetStore = new Map<string, HashedActionToken>();
+
+function sha256HexServer(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function loadAuthEmailConfig() {
+  try {
+    if (fs.existsSync(AUTH_EMAIL_CONFIG_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(AUTH_EMAIL_CONFIG_FILE, 'utf8'));
+      if (raw?.authMethods && typeof raw.authMethods === 'object') {
+        authMethodsConfig = sanitizeAuthMethods(raw.authMethods, authMethodsConfig);
+      }
+      if (raw?.emailSettings && typeof raw.emailSettings === 'object') {
+        emailSettingsConfig = sanitizeEmailSettings(raw.emailSettings, emailSettingsConfig);
+      }
+      if (raw?.emailTemplates && typeof raw.emailTemplates === 'object') {
+        emailTemplatesConfig = sanitizeEmailTemplates(raw.emailTemplates, emailTemplatesConfig);
+      }
+    }
+  } catch {
+    // Keep defaults on malformed file
+  }
+  try {
+    if (fs.existsSync(EMAIL_OUTBOX_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(EMAIL_OUTBOX_FILE, 'utf8'));
+      if (Array.isArray(raw)) emailOutbox = raw.slice(0, MAX_OUTBOX_ENTRIES);
+    }
+  } catch {
+    emailOutbox = [];
+  }
+}
+
+function saveAuthEmailConfig() {
+  try {
+    const tmp = path.resolve(DATA_DIR, 'auth_email_config.json.tmp');
+    fs.writeFileSync(
+      tmp,
+      JSON.stringify(
+        {
+          authMethods: authMethodsConfig,
+          emailSettings: emailSettingsConfig,
+          emailTemplates: emailTemplatesConfig,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+    fs.renameSync(tmp, AUTH_EMAIL_CONFIG_FILE);
+  } catch {
+    // Ignore persistence error
+  }
+}
+
+function recordOutboxEntry(entry: EmailOutboxEntry) {
+  emailOutbox.unshift(entry);
+  if (emailOutbox.length > MAX_OUTBOX_ENTRIES) emailOutbox.length = MAX_OUTBOX_ENTRIES;
+  try {
+    const tmp = path.resolve(DATA_DIR, 'email_outbox.json.tmp');
+    fs.writeFileSync(tmp, JSON.stringify(emailOutbox), 'utf8');
+    fs.renameSync(tmp, EMAIL_OUTBOX_FILE);
+  } catch {
+    // Ignore outbox persistence error
+  }
+}
+
+const VALID_DESIGN_IDS = new Set(LOGIN_DESIGNS.map((d) => d.id));
+const VALID_OAUTH_IDS = new Set(OAUTH_PROVIDER_META.map((p) => p.id));
+const VALID_EMAIL_PROVIDERS = new Set(EMAIL_PROVIDER_META.map((p) => p.id));
+const VALID_EMAIL_LAYOUTS = new Set(EMAIL_LAYOUT_PRESETS.map((l) => l.id));
+
+function sanitizeAuthMethods(raw: any, base: AuthMethodsConfig): AuthMethodsConfig {
+  const incomingProviders = Array.isArray(raw?.oauthProviders) ? raw.oauthProviders : [];
+  const oauthProviders = OAUTH_PROVIDER_META.map((meta, idx) => {
+    const existing = base.oauthProviders.find((p) => p.id === meta.id);
+    const match = incomingProviders.find((p: any) => p && p.id === meta.id && VALID_OAUTH_IDS.has(p.id));
+    return {
+      id: meta.id,
+      label: meta.label,
+      enabled: match?.enabled !== undefined ? Boolean(match.enabled) : existing?.enabled ?? false,
+      order: Number.isFinite(Number(match?.order)) ? Math.max(1, Math.min(20, Number(match.order))) : existing?.order ?? idx + 1,
+      buttonText: cleanStr(match?.buttonText, existing?.buttonText || meta.defaultButtonText, 50),
+    };
+  }).sort((a, b) => a.order - b.order);
+
+  const designCandidate = typeof raw?.loginDesignId === 'string' ? raw.loginDesignId.trim() : base.loginDesignId;
+  const loginDesignId = VALID_DESIGN_IDS.has(designCandidate) ? designCandidate : base.loginDesignId;
+
+  return {
+    emailPasswordEnabled: raw?.emailPasswordEnabled !== undefined ? Boolean(raw.emailPasswordEnabled) : base.emailPasswordEnabled,
+    registrationEnabled: raw?.registrationEnabled !== undefined ? Boolean(raw.registrationEnabled) : base.registrationEnabled,
+    forgotPasswordEnabled: raw?.forgotPasswordEnabled !== undefined ? Boolean(raw.forgotPasswordEnabled) : base.forgotPasswordEnabled,
+    magicLinkOtpEnabled: raw?.magicLinkOtpEnabled !== undefined ? Boolean(raw.magicLinkOtpEnabled) : base.magicLinkOtpEnabled,
+    otpExpiryMinutes: Math.max(5, Math.min(60, Number(raw?.otpExpiryMinutes ?? base.otpExpiryMinutes) || 15)),
+    resetExpiryMinutes: Math.max(10, Math.min(120, Number(raw?.resetExpiryMinutes ?? base.resetExpiryMinutes) || 30)),
+    requireVerificationNotice: Boolean(raw?.requireVerificationNotice ?? base.requireVerificationNotice),
+    loginDesignId,
+    oauthProviders,
+    updatedAt: Date.now(),
+  };
+}
+
+function sanitizeEmailSettings(raw: any, base: EmailSettingsConfig): EmailSettingsConfig {
+  const provider = VALID_EMAIL_PROVIDERS.has(raw?.activeProvider)
+    ? raw.activeProvider
+    : base.activeProvider;
+  const fromEmailRaw = typeof raw?.fromEmail === 'string' ? raw.fromEmail.trim() : base.fromEmail;
+  const replyToRaw = typeof raw?.replyTo === 'string' ? raw.replyTo.trim() : base.replyTo;
+  const port = Math.max(1, Math.min(65535, Number(raw?.smtpPort ?? base.smtpPort) || 587));
+  return {
+    activeProvider: provider,
+    fromName: cleanStr(raw?.fromName, base.fromName, 80) || 'Yadvi Galaxy',
+    fromEmail: isValidEmail(fromEmailRaw) ? fromEmailRaw : base.fromEmail,
+    replyTo: !replyToRaw || isValidEmail(replyToRaw) ? replyToRaw : base.replyTo,
+    smtpHost: cleanStr(raw?.smtpHost, base.smtpHost, 160).replace(/[^a-zA-Z0-9.-]/g, ''),
+    smtpPort: port,
+    smtpSecure: raw?.smtpSecure !== undefined ? Boolean(raw.smtpSecure) : base.smtpSecure,
+    mailgunDomain: cleanStr(raw?.mailgunDomain, base.mailgunDomain, 160).replace(/[^a-zA-Z0-9.-]/g, ''),
+    mailgunRegion: raw?.mailgunRegion === 'eu' ? 'eu' : 'us',
+    updatedAt: Date.now(),
+  };
+}
+
+function sanitizeHexColor(raw: unknown, fallback: string): string {
+  if (typeof raw === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  return fallback;
+}
+
+function sanitizeEmailTemplate(raw: any, base: EmailTemplateConfig): EmailTemplateConfig {
+  const allowedFonts = new Set(['system', 'inter', 'georgia', 'mono']);
+  return {
+    id: base.id,
+    label: base.label,
+    layout: VALID_EMAIL_LAYOUTS.has(raw?.layout) ? raw.layout : base.layout,
+    subject: cleanStr(raw?.subject, base.subject, 160),
+    preheader: cleanStr(raw?.preheader, base.preheader, 200),
+    badgeText: cleanStr(raw?.badgeText, base.badgeText, 48),
+    greeting: cleanStr(raw?.greeting, base.greeting, 120),
+    heading: cleanStr(raw?.heading, base.heading, 140),
+    bodyText: cleanStr(raw?.bodyText, base.bodyText, 1200),
+    secondaryText: cleanStr(raw?.secondaryText, base.secondaryText, 600),
+    ctaLabel: cleanStr(raw?.ctaLabel, base.ctaLabel, 60),
+    footerNote: cleanStr(raw?.footerNote, base.footerNote, 360),
+    brandColor: sanitizeHexColor(raw?.brandColor, base.brandColor),
+    bgColor: sanitizeHexColor(raw?.bgColor, base.bgColor),
+    cardBgColor: sanitizeHexColor(raw?.cardBgColor, base.cardBgColor),
+    textColor: sanitizeHexColor(raw?.textColor, base.textColor),
+    buttonTextColor: sanitizeHexColor(raw?.buttonTextColor, base.buttonTextColor),
+    logoUrl: raw?.logoUrl !== undefined ? sanitizeSafeUrl(raw.logoUrl, false) : base.logoUrl,
+    borderRadius: Math.max(0, Math.min(28, Number(raw?.borderRadius ?? base.borderRadius) || 14)),
+    showCodeBox: raw?.showCodeBox !== undefined ? Boolean(raw.showCodeBox) : base.showCodeBox,
+    fontFamily: allowedFonts.has(raw?.fontFamily) ? raw.fontFamily : base.fontFamily,
+  };
+}
+
+function sanitizeEmailTemplates(raw: any, base: EmailTemplatesMap): EmailTemplatesMap {
+  return {
+    signin_code: sanitizeEmailTemplate(raw?.signin_code, base.signin_code),
+    signup_welcome: sanitizeEmailTemplate(raw?.signup_welcome, base.signup_welcome),
+    forgot_password: sanitizeEmailTemplate(raw?.forgot_password, base.forgot_password),
+    password_changed: sanitizeEmailTemplate(raw?.password_changed, base.password_changed),
+  };
+}
+
+function getPublicAuthConfig(): PublicAuthConfig {
+  return {
+    emailPasswordEnabled: authMethodsConfig.emailPasswordEnabled,
+    registrationEnabled: authMethodsConfig.registrationEnabled,
+    forgotPasswordEnabled: authMethodsConfig.forgotPasswordEnabled,
+    magicLinkOtpEnabled: authMethodsConfig.magicLinkOtpEnabled,
+    loginDesignId: authMethodsConfig.loginDesignId,
+    oauthProviders: authMethodsConfig.oauthProviders
+      .slice()
+      .sort((a, b) => a.order - b.order)
+      .map((p) => ({
+        id: p.id,
+        label: p.label,
+        buttonText: p.buttonText,
+        enabled: p.enabled,
+        configured: getOAuthCredentials(p.id).configured,
+        order: p.order,
+      })),
+  };
+}
+
+function isHttpsRequest(req: Request): boolean {
+  return detectHttpsRequest(req);
+}
+
+function setSessionCookie(req: Request, res: Response, token: string, rememberMe: boolean) {
+  const secure = isHttpsRequest(req);
+  const maxAge = rememberMe ? `; Max-Age=${Math.floor(REMEMBER_SESSION_TTL_MS / 1000)}` : '';
+  const attrs = secure
+    ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned${maxAge}`
+    : `Path=/; HttpOnly; SameSite=Lax${maxAge}`;
+  res.append('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${attrs}`);
+}
+
+function clearSessionCookie(req: Request, res: Response) {
+  const secure = isHttpsRequest(req);
+  const attrs = secure
+    ? 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
+    : 'Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+  res.append('Set-Cookie', `${SESSION_COOKIE}=; ${attrs}`);
+}
+
+const SIGNED_SESSION_PREFIX = 's2.';
+
+function signSessionToken(payload: SignedSessionPayload): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(`${SIGNED_SESSION_PREFIX}${body}`).digest('base64url');
+  return `${SIGNED_SESSION_PREFIX}${body}.${sig}`;
+}
+
+function verifySignedSessionToken(token: string): SignedSessionPayload | null {
+  if (!HAS_PERSISTENT_SESSION_SECRET || !token.startsWith(SIGNED_SESSION_PREFIX)) return null;
+  const rest = token.slice(SIGNED_SESSION_PREFIX.length);
+  const dotIdx = rest.indexOf('.');
+  if (dotIdx <= 0 || dotIdx !== rest.lastIndexOf('.')) return null;
+  const body = rest.slice(0, dotIdx);
+  const sig = rest.slice(dotIdx + 1);
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(`${SIGNED_SESSION_PREFIX}${body}`).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<SignedSessionPayload>;
+    if (
+      parsed.v !== 2 ||
+      typeof parsed.uid !== 'string' ||
+      !parsed.uid ||
+      typeof parsed.email !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      typeof parsed.jti !== 'string' ||
+      !parsed.jti
+    ) {
+      return null;
+    }
+    return {
+      v: 2,
+      uid: parsed.uid,
+      name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 120) : 'User',
+      email: parsed.email,
+      role: parsed.role === 'admin' ? 'admin' : 'customer',
+      rememberMe: Boolean(parsed.rememberMe),
+      iat: Number(parsed.iat) || Date.now(),
+      exp: parsed.exp,
+      jti: parsed.jti,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isSessionRevoked(token: string, tokenHash: string, jti?: string): boolean {
+  const now = Date.now();
+  if (revokedTokens.has(token)) return true;
+  const hashExp = revokedSessionKeys.get(`h:${tokenHash}`);
+  if (typeof hashExp === 'number' && hashExp > now) return true;
+  if (jti) {
+    const jtiExp = revokedSessionKeys.get(`j:${jti}`);
+    if (typeof jtiExp === 'number' && jtiExp > now) return true;
+  }
+  return false;
+}
+
+function revokeSessionKey(token: string, tokenHash: string, jti?: string, expiresAt?: number) {
+  const now = Date.now();
+  const ttlUntil = Math.max(now + SESSION_TTL_MS, expiresAt || now + REMEMBER_SESSION_TTL_MS);
+  revokedTokens.set(token, ttlUntil);
+  revokedSessionKeys.set(`h:${tokenHash}`, ttlUntil);
+  if (jti) {
+    revokedSessionKeys.set(`j:${jti}`, ttlUntil);
+  }
+  if (revokedSessionKeys.size > MAX_REVOKED_SESSION_KEYS) {
+    const sorted = Array.from(revokedSessionKeys.entries()).sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < sorted.length - MAX_REVOKED_SESSION_KEYS; i++) {
+      revokedSessionKeys.delete(sorted[i][0]);
+    }
+  }
+}
+
+function loadSessions() {
+  sessionsByHash.clear();
+  revokedSessionKeys.clear();
+  try {
+    if (!fs.existsSync(SESSIONS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
+    if (!raw || typeof raw !== 'object') return;
+    const now = Date.now();
+    // Support both v2 envelope ({ version: 2, sessions, revoked }) and legacy flat map
+    const isV2 = raw.version === 2 && raw.sessions && typeof raw.sessions === 'object';
+    const sessionEntries = (isV2 ? raw.sessions : raw) as Record<string, StoredSession>;
+    for (const [hash, s] of Object.entries(sessionEntries)) {
+      if (s && typeof s.uid === 'string' && typeof s.expiresAt === 'number' && s.expiresAt > now) {
+        sessionsByHash.set(hash, {
+          uid: s.uid,
+          name: typeof s.name === 'string' ? s.name : undefined,
+          email: String(s.email || ''),
+          role: s.role === 'admin' ? 'admin' : 'customer',
+          rememberMe: Boolean(s.rememberMe),
+          createdAt: Number(s.createdAt) || now,
+          lastSeenAt: Number(s.lastSeenAt) || now,
+          expiresAt: s.expiresAt,
+          jti: typeof s.jti === 'string' ? s.jti : undefined,
+        });
+      }
+    }
+    if (isV2 && raw.revoked && typeof raw.revoked === 'object') {
+      for (const [key, exp] of Object.entries(raw.revoked as Record<string, number>)) {
+        if (typeof exp === 'number' && exp > now) {
+          revokedSessionKeys.set(key, exp);
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[auth] Failed to load persisted sessions from disk:', err);
+  }
+}
+
+function saveSessions() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const now = Date.now();
+    const sessionsObj: Record<string, StoredSession> = {};
+    for (const [hash, s] of sessionsByHash.entries()) {
+      if (s.expiresAt > now) sessionsObj[hash] = s;
+    }
+    const revokedObj: Record<string, number> = {};
+    for (const [key, exp] of revokedSessionKeys.entries()) {
+      if (exp > now) revokedObj[key] = exp;
+    }
+    const tmp = path.resolve(DATA_DIR, 'sessions.json.tmp');
+    fs.writeFileSync(
+      tmp,
+      JSON.stringify({ version: 2, sessions: sessionsObj, revoked: revokedObj }),
+      { encoding: 'utf8', mode: 0o600 }
+    );
+    fs.renameSync(tmp, SESSIONS_FILE);
+  } catch (err) {
+    console.error('[auth] Failed to persist sessions to disk:', err);
+  }
+}
+
+function createPersistentSession(
+  req: Request,
+  res: Response,
+  uid: string,
+  email: string,
+  role: UserRole,
+  rememberMe: boolean,
+  name = 'User'
+) {
+  const now = Date.now();
+  // Prune expired sessions and cap total entries
+  for (const [h, s] of sessionsByHash.entries()) {
+    if (s.expiresAt <= now) sessionsByHash.delete(h);
+  }
+  if (sessionsByHash.size >= MAX_ACTIVE_SESSIONS) {
+    const oldest = Array.from(sessionsByHash.entries()).sort((a, b) => a[1].lastSeenAt - b[1].lastSeenAt);
+    for (let i = 0; i < Math.max(1, oldest.length - MAX_ACTIVE_SESSIONS + 1); i++) {
+      sessionsByHash.delete(oldest[i][0]);
+    }
+  }
+  const expiresAt = now + (rememberMe ? REMEMBER_SESSION_TTL_MS : SESSION_TTL_MS);
+  const jti = crypto.randomBytes(16).toString('base64url');
+  const token = HAS_PERSISTENT_SESSION_SECRET
+    ? signSessionToken({ v: 2, uid, name, email, role, rememberMe, iat: now, exp: expiresAt, jti })
+    : crypto.randomBytes(32).toString('base64url');
+  const tokenHash = sha256HexServer(token);
+  sessionsByHash.set(tokenHash, {
+    uid,
+    name,
+    email,
+    role,
+    rememberMe,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt,
+    jti,
+  });
+  saveSessions();
+  setSessionCookie(req, res, token, rememberMe);
+  return { token, expiresAt, rememberMe };
+}
+
+function issueUserSession(req: Request, res: Response, user: StoredUser, rememberMe = true) {
+  const session = createPersistentSession(
+    req,
+    res,
+    user.id,
+    user.email,
+    getUserRole(user),
+    rememberMe,
+    user.name
+  );
+  return {
+    token: session.token,
+    expiresAt: session.expiresAt,
+    rememberMe: session.rememberMe,
+    user: serializePublicUser(user),
+  };
+}
+
+function getRequestSessionToken(req: Request): { token: string; viaCookie: boolean } | null {
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    const bearer = header.slice(7).trim();
+    if (bearer) return { token: bearer, viaCookie: false };
+  }
+  const cookies = (req.cookies as Record<string, string | undefined> | undefined) || {};
+  const cookieTok = cookies[SESSION_COOKIE];
+  if (typeof cookieTok === 'string' && cookieTok.trim()) {
+    return { token: cookieTok.trim(), viaCookie: true };
+  }
+  return null;
+}
+
+function isSafeCookieMutation(req: Request): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
+  if (req.get('x-requested-with')) return true;
+  const origin = req.get('origin');
+  if (!origin) return false;
+  if (isAllowedRequestOrigin(req)) return true;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const fwdHost = (req.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase();
+    const reqHost = (req.get('host') || '').trim().toLowerCase();
+    if (fwdHost && originHost === fwdHost) return true;
+    if (reqHost && originHost === reqHost) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+async function sendAuthEmailSafe(
+  templateId: EmailTemplateId,
+  to: string,
+  name: string,
+  extra?: { code?: string; actionUrl?: string; expiresMinutes?: number }
+) {
+  const tpl = emailTemplatesConfig[templateId];
+  const brandName = siteConfig?.brandName || 'Yadvi Galaxy';
+  await dispatchEmail({
+    provider: emailSettingsConfig.activeProvider,
+    settings: emailSettingsConfig,
+    template: tpl,
+    templateId,
+    to,
+    vars: {
+      name,
+      email: to,
+      brandName,
+      code: extra?.code,
+      actionUrl: extra?.actionUrl,
+      expiresMinutes: extra?.expiresMinutes,
+    },
+    onLog: (entry) => {
+      recordOutboxEntry(entry);
+      if (entry.status === 'failed') {
+        logSystemError('warn', 'auth', `Email failed (${entry.provider}): ${entry.error || 'error'}`, `/email/${templateId}`);
+      }
+    },
+  });
+}
+
+const ADMIN_ENV_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const ADMIN_ENV_PASSCODE = (process.env.ADMIN_PASSCODE || '').trim();
+const ENV_ADMIN_ID = 'env-admin-root';
+
+function getUserRole(user: StoredUser): UserRole {
+  if (ADMIN_ENV_EMAIL && user.email.toLowerCase() === ADMIN_ENV_EMAIL) return 'admin';
+  return user.role === 'admin' ? 'admin' : 'customer';
+}
+
+function hasAnyAdmin(): boolean {
+  for (const u of usersById.values()) {
+    if (getUserRole(u) === 'admin') return true;
+  }
+  return false;
+}
+
+function serializePublicUser(u: StoredUser) {
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    role: getUserRole(u),
+    phone: u.phone || '',
+    company: u.company || '',
+    notes: u.notes || '',
+    createdAt: u.createdAt,
+  };
+}
+
+function loadErrorLogs() {
+  try {
+    if (!fs.existsSync(ERROR_LOGS_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(ERROR_LOGS_FILE, 'utf8'));
+    if (Array.isArray(raw)) {
+      errorLogs = raw.slice(0, MAX_ERROR_LOGS);
+    }
+  } catch {
+    errorLogs = [];
+  }
+}
+
+function saveErrorLogs() {
+  try {
+    const tmp = path.resolve(DATA_DIR, 'error_logs.json.tmp');
+    fs.writeFileSync(tmp, JSON.stringify(errorLogs.slice(0, MAX_ERROR_LOGS)), 'utf8');
+    fs.renameSync(tmp, ERROR_LOGS_FILE);
+  } catch {
+    // ignore log persistence failure
+  }
+}
+
+function logSystemError(
+  level: SystemErrorLog['level'],
+  source: SystemErrorLog['source'],
+  message: string,
+  reqPath?: string
+) {
+  const cleanMsg = String(message || 'Unknown event')
+    .replace(/[\x00-\x1F\x7F]/g, ' ')
+    .trim()
+    .slice(0, 400);
+  const entry: SystemErrorLog = {
+    id: crypto.randomUUID(),
+    timestamp: Date.now(),
+    level,
+    source,
+    message: cleanMsg,
+    path: reqPath ? String(reqPath).replace(/[\x00-\x1F\x7F]/g, '').slice(0, 140) : undefined,
+  };
+  errorLogs.unshift(entry);
+  if (errorLogs.length > MAX_ERROR_LOGS) errorLogs.length = MAX_ERROR_LOGS;
+  saveErrorLogs();
+}
+
+function sanitizeSafeUrl(raw: unknown, allowRasterDataUrl = false): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > 480_000) return '';
+  if (allowRasterDataUrl && /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, 300);
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString().slice(0, 400);
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function cleanStr(val: unknown, fallback: string, maxLen: number): string {
+  if (typeof val !== 'string') return fallback;
+  return val.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim().slice(0, maxLen);
+}
+
+const VALID_ACCENTS = new Set(['rose', 'indigo', 'emerald', 'amber', 'slate']);
+const VALID_FORMATS = new Set<AdFormat>(['auto', 'horizontal', 'rectangle', 'vertical']);
+const VALID_PLACEMENTS = new Set<AdPlacementId>([
+  'header_below',
+  'home_mid',
+  'converter_top',
+  'sidebar_slot',
+  'editor_below',
+  'footer_above',
+]);
+
+function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
+  const brandFirst = cleanStr(raw?.brandFirst, base.brandFirst, 40);
+  const brandAccent = cleanStr(raw?.brandAccent, base.brandAccent, 40);
+  const brandName = cleanStr(
+    raw?.brandName,
+    `${brandFirst}${brandAccent ? ` ${brandAccent}` : ''}`.trim() || base.brandName,
+    80
+  );
+  const accentColor = VALID_ACCENTS.has(raw?.accentColor)
+    ? raw.accentColor
+    : base.accentColor;
+
+  const clientIdRaw = typeof raw?.adsenseClientId === 'string' ? raw.adsenseClientId.trim() : base.adsenseClientId;
+  const adsenseClientId = /^ca-pub-\d{10,20}$/.test(clientIdRaw) ? clientIdRaw : '';
+
+  const incomingSlots = Array.isArray(raw?.adSlots) ? raw.adSlots : [];
+  const adSlots = DEFAULT_SITE_CONFIG.adSlots.map((def) => {
+    const match = incomingSlots.find((s: any) => s && s.id === def.id && VALID_PLACEMENTS.has(s.id));
+    if (!match) {
+      return base.adSlots.find((b) => b.id === def.id) || def;
+    }
+    const rawSlotId = typeof match.slotId === 'string' ? match.slotId.trim() : '';
+    const slotId = /^\d{6,20}$/.test(rawSlotId) ? rawSlotId : '';
+    const format: AdFormat = VALID_FORMATS.has(match.format) ? match.format : def.format;
+    return {
+      id: def.id,
+      label: def.label,
+      shortcode: def.shortcode,
+      enabled: Boolean(match.enabled),
+      slotId,
+      format,
+      fullWidthResponsive: Boolean(match.fullWidthResponsive),
+      houseTitle: cleanStr(match.houseTitle, '', 120),
+      houseUrl: sanitizeSafeUrl(match.houseUrl, false),
+    };
+  });
+
+  const incomingLinks = Array.isArray(raw?.footerLinks) ? raw.footerLinks : base.footerLinks;
+  const footerLinks = incomingLinks
+    .slice(0, 12)
+    .map((l: any) => ({
+      label: cleanStr(l?.label, '', 40),
+      url: sanitizeSafeUrl(l?.url, false),
+    }))
+    .filter((l: { label: string; url: string }) => l.label && l.url);
+
+  const contactRaw = typeof raw?.contactEmail === 'string' ? raw.contactEmail.trim() : base.contactEmail;
+  const contactEmail = !contactRaw || isValidEmail(contactRaw) ? contactRaw : base.contactEmail;
+
+  const sanitizeMenuItem = (it: any, depth = 0): HeaderMenuItem | null => {
+    if (!it || typeof it !== 'object') return null;
+    const label = cleanStr(it.label, '', 48);
+    const url = sanitizeSafeUrl(it.url, false);
+    if (!label || !url) return null;
+    const rawIcon = typeof it.icon === 'string' ? it.icon.replace(/[^a-zA-Z0-9]/g, '').slice(0, 32) : '';
+    const rawFont = typeof it.fontFamily === 'string' ? it.fontFamily.replace(/[^a-zA-Z0-9 ,'-]/g, '').slice(0, 48) : '';
+    const rawSize = Number(it.fontSize);
+    const fontSize = Number.isFinite(rawSize) ? Math.min(22, Math.max(11, Math.round(rawSize))) : 14;
+    const rawWeight = Number(it.fontWeight);
+    const fontWeight =
+      Number.isFinite(rawWeight) && rawWeight >= 100 && rawWeight <= 900
+        ? Math.round(rawWeight / 100) * 100
+        : 500;
+    const id =
+      typeof it.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(it.id)
+        ? it.id
+        : `nav-${crypto.randomUUID().slice(0, 8)}`;
+    const children =
+      depth === 0 && Array.isArray(it.children)
+        ? (it.children
+            .slice(0, 20)
+            .map((c: any) => sanitizeMenuItem(c, depth + 1))
+            .filter(Boolean) as HeaderMenuItem[])
+        : [];
+    return {
+      id,
+      label,
+      url,
+      icon: rawIcon,
+      color: isSafeHexColor(it.color),
+      activeColor: isSafeHexColor(it.activeColor),
+      fontFamily: rawFont,
+      fontSize,
+      fontWeight,
+      openInNewTab: Boolean(it.openInNewTab),
+      visible: it.visible !== false,
+      description: cleanStr(it.description, '', 100),
+      children,
+    };
+  };
+
+  let headerMenu: HeaderMenuItem[];
+  if (Array.isArray(raw?.headerMenu)) {
+    headerMenu = raw.headerMenu
+      .slice(0, 24)
+      .map((m: any) => sanitizeMenuItem(m, 0))
+      .filter(Boolean) as HeaderMenuItem[];
+  } else if (Array.isArray(base.headerMenu)) {
+    headerMenu = base.headerMenu;
+  } else {
+    headerMenu = structuredClone(DEFAULT_HEADER_MENU);
+  }
+
+  const toolOverrides: Record<string, ToolOverride> = {};
+  const srcOverrides =
+    raw?.toolOverrides && typeof raw.toolOverrides === 'object' && !Array.isArray(raw.toolOverrides)
+      ? raw.toolOverrides
+      : base.toolOverrides && typeof base.toolOverrides === 'object'
+        ? base.toolOverrides
+        : {};
+  const usedSlugs = new Set<string>();
+  const RESERVED_SLUGS = new Set([
+    'admin', 'api', 'auth', 'blog', 'page', 'login', 'signup',
+    'forgot-password', 'reset-password', 'convert', 'converters', 'sitemap.xml', 'robots.txt',
+  ]);
+  for (const [key, val] of Object.entries(srcOverrides)) {
+    if (!/^[a-z0-9_-]{1,64}$/i.test(key) || !val || typeof val !== 'object') continue;
+    const v = val as any;
+    const title = cleanStr(v.title, '', 90);
+    const rawSlug = typeof v.slug === 'string' && v.slug.trim() ? slugifyText(v.slug) : '';
+    const slug =
+      rawSlug && isValidSlug(rawSlug) && !RESERVED_SLUGS.has(rawSlug) && !usedSlugs.has(rawSlug)
+        ? rawSlug
+        : '';
+    if (slug) usedSlugs.add(slug);
+    const description = cleanStr(v.description, '', 260);
+    const seoTitle = cleanStr(v.seoTitle, '', 90);
+    const seoDescription = cleanStr(v.seoDescription, '', 180);
+    if (title || slug || description || seoTitle || seoDescription) {
+      toolOverrides[key] = {
+        ...(title ? { title } : {}),
+        ...(slug ? { slug } : {}),
+        ...(description ? { description } : {}),
+        ...(seoTitle ? { seoTitle } : {}),
+        ...(seoDescription ? { seoDescription } : {}),
+      };
+    }
+  }
+
+  return {
+    brandName,
+    brandFirst,
+    brandAccent,
+    accentColor,
+    logoUrl: raw?.logoUrl !== undefined ? sanitizeSafeUrl(raw.logoUrl, true) : base.logoUrl,
+    announcementEnabled:
+      raw?.announcementEnabled !== undefined ? Boolean(raw.announcementEnabled) : base.announcementEnabled,
+    announcementText: cleanStr(raw?.announcementText, base.announcementText, 180),
+    announcementUrl:
+      raw?.announcementUrl !== undefined ? sanitizeSafeUrl(raw.announcementUrl, false) : base.announcementUrl,
+    heroBadge: cleanStr(raw?.heroBadge, base.heroBadge, 120),
+    heroTitle: cleanStr(raw?.heroTitle, base.heroTitle, 140),
+    heroSubtitle: cleanStr(raw?.heroSubtitle, base.heroSubtitle, 360),
+    heroPrimaryCta: cleanStr(raw?.heroPrimaryCta, base.heroPrimaryCta, 40),
+    heroSecondaryCta: cleanStr(raw?.heroSecondaryCta, base.heroSecondaryCta, 40),
+    heroImageUrl:
+      raw?.heroImageUrl !== undefined
+        ? sanitizeSafeUrl(raw.heroImageUrl, true) || DEFAULT_SITE_CONFIG.heroImageUrl
+        : base.heroImageUrl,
+    footerTagline: cleanStr(raw?.footerTagline, base.footerTagline, 180),
+    footerCopyright: cleanStr(raw?.footerCopyright, base.footerCopyright, 120),
+    contactEmail,
+    footerLinks,
+    seoDefaultTitle: cleanStr(raw?.seoDefaultTitle, base.seoDefaultTitle, 80),
+    seoDefaultDescription: cleanStr(raw?.seoDefaultDescription, base.seoDefaultDescription, 170),
+    adsenseEnabled: raw?.adsenseEnabled !== undefined ? Boolean(raw.adsenseEnabled) : base.adsenseEnabled,
+    adsenseClientId,
+    adSlots,
+    forceSsl: false,
+    sslUpgradeAssets:
+      raw?.sslUpgradeAssets !== undefined ? Boolean(raw.sslUpgradeAssets) : base.sslUpgradeAssets ?? true,
+    sslHstsEnabled: false,
+    headerMenu,
+    toolOverrides,
+    updatedAt: Date.now(),
+  };
+}
+
+function loadSiteConfig() {
+  try {
+    if (!fs.existsSync(SITE_CONFIG_FILE)) return;
+    const raw = JSON.parse(fs.readFileSync(SITE_CONFIG_FILE, 'utf8'));
+    siteConfig = mergeAndSanitizeSiteConfig(raw, DEFAULT_SITE_CONFIG);
+  } catch {
+    siteConfig = structuredClone(DEFAULT_SITE_CONFIG);
+  }
+}
+
+function saveSiteConfig() {
+  try {
+    const tmp = path.resolve(DATA_DIR, 'site_config.json.tmp');
+    fs.writeFileSync(tmp, JSON.stringify(siteConfig, null, 2), 'utf8');
+    fs.renameSync(tmp, SITE_CONFIG_FILE);
+  } catch (err) {
+    console.error('Failed to save site config:', err);
+  }
+}
+
+// --- CMS Posts & Pages Persistence (WordPress-style Blog & Custom Pages) ---
+const cmsItems = new Map<string, CmsContentItem>();
+const CMS_RESERVED_SLUGS = new Set([
+  'admin', 'api', 'auth', 'blog', 'page', 'login', 'signup',
+  'forgot-password', 'reset-password', 'convert', 'converters',
+  'pdf-editor', 'word-studio', 'background-remover', 'image-resizer', 'vault',
+  'sitemap.xml', 'robots.txt',
+]);
+
+function getPublishedCmsItems(): CmsContentItem[] {
+  return Array.from(cmsItems.values())
+    .filter((it) => it.status === 'published')
+    .sort((a, b) => (b.publishedAt || b.updatedAt) - (a.publishedAt || a.updatedAt));
+}
+
+function loadCmsContent() {
+  try {
+    if (!fs.existsSync(CMS_CONTENT_FILE)) return;
+    const arr = JSON.parse(fs.readFileSync(CMS_CONTENT_FILE, 'utf8'));
+    if (!Array.isArray(arr)) return;
+    cmsItems.clear();
+    for (const raw of arr) {
+      if (!raw || typeof raw !== 'object' || !raw.id || !raw.title || !raw.slug) continue;
+      const type: CmsContentType = raw.type === 'page' ? 'page' : 'post';
+      const status: CmsContentStatus = raw.status === 'published' ? 'published' : 'draft';
+      cmsItems.set(String(raw.id), {
+        id: String(raw.id),
+        type,
+        title: String(raw.title).slice(0, 180),
+        slug: String(raw.slug).slice(0, 80),
+        excerpt: String(raw.excerpt || '').slice(0, 500),
+        contentHtml: String(raw.contentHtml || '').slice(0, 400_000),
+        featuredImage: sanitizeSafeUrl(raw.featuredImage, true),
+        videoUrl: sanitizeSafeUrl(raw.videoUrl, false),
+        category: String(raw.category || (type === 'post' ? 'Guides' : '')).slice(0, 60),
+        tags: Array.isArray(raw.tags)
+          ? raw.tags.map((t: any) => String(t || '').trim().slice(0, 40)).filter(Boolean).slice(0, 15)
+          : [],
+        author: String(raw.author || 'Admin').slice(0, 80),
+        status,
+        seoTitle: String(raw.seoTitle || '').slice(0, 120),
+        seoDescription: String(raw.seoDescription || '').slice(0, 220),
+        showInFooter: Boolean(raw.showInFooter),
+        createdAt: Number(raw.createdAt) || Date.now(),
+        updatedAt: Number(raw.updatedAt) || Date.now(),
+        publishedAt: raw.publishedAt ? Number(raw.publishedAt) : undefined,
+      });
+    }
+  } catch (err) {
+    console.error('Failed to load CMS content:', err);
+  }
+}
+
+function saveCmsContent() {
+  try {
+    const tmp = path.resolve(DATA_DIR, 'cms_content.json.tmp');
+    const arr = Array.from(cmsItems.values());
+    fs.writeFileSync(tmp, JSON.stringify(arr, null, 2), 'utf8');
+    fs.renameSync(tmp, CMS_CONTENT_FILE);
+  } catch (err) {
+    console.error('Failed to save CMS content:', err);
+  }
+}
+
+function sanitizeCmsPayload(body: any, existing?: CmsContentItem): { item?: CmsContentItem; error?: string } {
+  const type: CmsContentType = (body?.type ?? existing?.type) === 'page' ? 'page' : 'post';
+  const title = cleanStr(body?.title, existing?.title || '', 180);
+  if (!title) return { error: 'Title is required.' };
+
+  const slugInput = typeof body?.slug === 'string' && body.slug.trim() ? body.slug : title;
+  const slug = slugifyText(slugInput);
+  if (!slug || !isValidSlug(slug)) {
+    return { error: 'Please provide a valid URL slug (letters, numbers, and hyphens only).' };
+  }
+  if (type === 'page' && CMS_RESERVED_SLUGS.has(slug)) {
+    return { error: `Slug "${slug}" is reserved by a built-in route. Choose another slug.` };
+  }
+
+  for (const other of cmsItems.values()) {
+    if (existing && other.id === existing.id) continue;
+    if (other.type === type && other.slug === slug) {
+      return { error: `Another ${type} already uses the slug "${slug}".` };
+    }
+  }
+
+  const rawHtml = typeof body?.contentHtml === 'string' ? body.contentHtml : existing?.contentHtml || '';
+  if (rawHtml.length > 400_000) {
+    return { error: 'Content is too large (max 400 KB HTML).' };
+  }
+
+  const status: CmsContentStatus =
+    (body?.status ?? existing?.status) === 'published' ? 'published' : 'draft';
+  const now = Date.now();
+  const rawTags = Array.isArray(body?.tags)
+    ? body.tags
+    : typeof body?.tags === 'string'
+      ? body.tags.split(',')
+      : existing?.tags || [];
+  const tags = rawTags
+    .map((t: any) => String(t || '').trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 15);
+
+  const item: CmsContentItem = {
+    id: existing?.id || `${type}-${crypto.randomUUID().slice(0, 10)}`,
+    type,
+    title,
+    slug,
+    excerpt: cleanStr(body?.excerpt, existing?.excerpt || '', 500),
+    contentHtml: rawHtml,
+    featuredImage:
+      body?.featuredImage !== undefined
+        ? sanitizeSafeUrl(body.featuredImage, true)
+        : existing?.featuredImage || '',
+    videoUrl:
+      body?.videoUrl !== undefined
+        ? sanitizeSafeUrl(body.videoUrl, false)
+        : existing?.videoUrl || '',
+    category: cleanStr(body?.category, existing?.category ?? (type === 'post' ? 'Guides' : ''), 60),
+    tags,
+    author: cleanStr(body?.author, existing?.author || 'Admin', 80),
+    status,
+    seoTitle: cleanStr(body?.seoTitle, existing?.seoTitle || '', 120),
+    seoDescription: cleanStr(body?.seoDescription, existing?.seoDescription || '', 220),
+    showInFooter:
+      body?.showInFooter !== undefined ? Boolean(body.showInFooter) : Boolean(existing?.showInFooter),
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+    publishedAt:
+      status === 'published' ? existing?.publishedAt || now : existing?.publishedAt,
+  };
+  return { item };
+}
+
+// Simple per-IP rate limiting for auth & error reporting endpoints
+const authRateMap = new Map<string, number[]>();
+
+function loadUsers() {
+  try {
+    if (!fs.existsSync(USERS_FILE)) return;
+    const raw = fs.readFileSync(USERS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as StoredUser[];
+    if (Array.isArray(parsed)) {
+      for (const u of parsed) {
+        if (u && typeof u.id === 'string' && typeof u.email === 'string') {
+          usersByEmail.set(u.email.toLowerCase(), u);
+          usersById.set(u.id, u);
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[auth] Failed to load user accounts:', err);
+  }
+}
+
+function saveUsers() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpPath = path.resolve(DATA_DIR, 'users.json.tmp');
+    fs.writeFileSync(tmpPath, JSON.stringify(Array.from(usersById.values()), null, 2), 'utf8');
+    fs.renameSync(tmpPath, USERS_FILE);
+  } catch (err) {
+    console.error('Failed to persist user accounts:', err);
+  }
+}
+
+function safeVaultPath(id: string): string | null {
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
+  const resolved = path.resolve(VAULT_DIR, `${id}.bin`);
+  if (!resolved.startsWith(VAULT_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function saveVaultIndex() {
+  try {
+    const tmpPath = path.resolve(VAULT_DIR, '_index.json.tmp');
+    fs.writeFileSync(tmpPath, JSON.stringify(Array.from(vaultFiles.values())), 'utf8');
+    fs.renameSync(tmpPath, VAULT_INDEX_FILE);
+  } catch (err) {
+    console.error('Failed to save vault index:', err);
+  }
+}
+
+function deleteVaultFileFromDisk(id: string) {
+  const filePath = safeVaultPath(id);
+  if (filePath && fs.existsSync(filePath)) {
+    try {
+      fs.unlinkSync(filePath);
+    } catch {
+      // Already deleted
+    }
+  }
+  vaultFiles.delete(id);
+}
+
+function loadVaultIndex() {
+  try {
+    if (!fs.existsSync(VAULT_INDEX_FILE)) return;
+    const raw = fs.readFileSync(VAULT_INDEX_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as VaultFileMeta[];
+    const now = Date.now();
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item.id === 'string' && typeof item.expiresAt === 'number') {
+          if (item.expiresAt <= now) {
+            deleteVaultFileFromDisk(item.id);
+          } else {
+            const fp = safeVaultPath(item.id);
+            if (fp && fs.existsSync(fp)) {
+              vaultFiles.set(item.id, item);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupted index
+  }
+}
+
+function purgeExpiredFiles(): number {
+  const now = Date.now();
+  let removed = 0;
+
+  for (const [id, meta] of vaultFiles.entries()) {
+    if (meta.expiresAt <= now) {
+      deleteVaultFileFromDisk(id);
+      removed += 1;
+    }
+  }
+
+  // Sweep orphaned .bin files older than 7 days
+  try {
+    const entries = fs.readdirSync(VAULT_DIR);
+    for (const name of entries) {
+      if (!name.endsWith('.bin')) continue;
+      const id = name.slice(0, -4);
+      const resolved = safeVaultPath(id);
+      if (!resolved) continue;
+      if (!vaultFiles.has(id)) {
+        const stat = fs.statSync(resolved);
+        if (now - stat.mtimeMs > FILE_TTL_MS) {
+          fs.unlinkSync(resolved);
+          removed += 1;
+        }
+      }
+    }
+  } catch {
+    // Ignore read errors
+  }
+
+  // Also prune expired revoked tokens and expired sessions
+  for (const [tok, exp] of revokedTokens.entries()) {
+    if (exp <= now) revokedTokens.delete(tok);
+  }
+  let sessionsPruned = false;
+  for (const [hash, s] of sessionsByHash.entries()) {
+    if (s.expiresAt <= now) {
+      sessionsByHash.delete(hash);
+      sessionsPruned = true;
+    }
+  }
+  for (const [key, exp] of revokedSessionKeys.entries()) {
+    if (exp <= now) {
+      revokedSessionKeys.delete(key);
+      sessionsPruned = true;
+    }
+  }
+  if (sessionsPruned) saveSessions();
+
+  if (removed > 0) {
+    saveVaultIndex();
+  }
+  return removed;
+}
+
+loadUsers();
+loadSiteConfig();
+loadCmsContent();
+loadErrorLogs();
+loadVaultIndex();
+loadSessions();
+purgeExpiredFiles();
+console.log(
+  `[auth] Loaded ${sessionsByHash.size} active session(s); persistent signed sessions: ${
+    HAS_PERSISTENT_SESSION_SECRET ? 'enabled' : 'disabled (set SESSION_SECRET in host env to survive folder wipes)'
+  }; external data dir: ${process.env.YADVI_DATA_DIR ? 'enabled' : 'default'}.`
+);
+
+const cleanupTimer = setInterval(() => {
+  purgeExpiredFiles();
+}, CLEANUP_INTERVAL_MS);
+cleanupTimer.unref();
+
+// Password hashing via scrypt
+function hashPassword(password: string): { salt: string; hash: string } {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPassword(password: string, salt: string, expectedHex: string): boolean {
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+// HMAC-signed stateless Bearer tokens
+function signPayload(payload: object): string {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifySignedToken<T>(token: string): T | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    return JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeFilename(input: string): string {
+  const base = path.basename(input || 'document.pdf');
+  const cleaned = base
+    .replace(/[\r\n"\\/<>:*?|]/g, '_')
+    .replace(/[^\x20-\x7E]/g, '_')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'document.pdf';
+  return cleaned.slice(0, 140);
+}
+
+function sanitizeMime(input: string): string {
+  const allowedPrefixes = [
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.ms-excel',
+    'application/vnd.oasis.opendocument.text',
+    'application/vnd.oasis.opendocument.spreadsheet',
+    'application/vnd.oasis.opendocument.presentation',
+    'application/msword',
+    'application/epub+zip',
+    'application/zip',
+    'application/gzip',
+    'application/x-tar',
+    'application/rtf',
+    'application/json',
+    'application/xml',
+    'application/octet-stream',
+    'audio/mpeg',
+    'audio/wav',
+    'audio/x-wav',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'image/gif',
+    'image/bmp',
+    'image/tiff',
+    'image/avif',
+    'image/x-icon',
+    'image/vnd.microsoft.icon',
+    'image/svg+xml',
+    'text/plain',
+    'text/csv',
+    'text/tab-separated-values',
+    'text/yaml',
+    'text/xml',
+    'text/html',
+    'text/markdown',
+  ];
+  const base = (input || '').split(';')[0].trim().toLowerCase();
+  if (allowedPrefixes.includes(base)) return base;
+  return 'application/octet-stream';
+}
+
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 200;
+}
+
+function checkRateLimit(ip: string, maxRequests = 20, windowMs = 60_000): boolean {
+  const now = Date.now();
+  const hits = (authRateMap.get(ip) || []).filter((t) => now - t < windowMs);
+  if (hits.length >= maxRequests) return false;
+  hits.push(now);
+  authRateMap.set(ip, hits);
+  return true;
+}
+
+function refreshSessionCookieIfNeeded(
+  req: Request,
+  res: Response,
+  token: string,
+  tokenHash: string,
+  storedSession: StoredSession,
+  name: string,
+  email: string,
+  role: UserRole,
+  force = false
+): { token: string; tokenHash: string; expiresAt: number; renewed: boolean } {
+  const now = Date.now();
+  if (!storedSession.rememberMe) {
+    return { token, tokenHash, expiresAt: storedSession.expiresAt, renewed: false };
+  }
+  if (!force && now - storedSession.lastSeenAt < SESSION_RENEW_THROTTLE_MS) {
+    return { token, tokenHash, expiresAt: storedSession.expiresAt, renewed: false };
+  }
+  const newExpiresAt = now + REMEMBER_SESSION_TTL_MS;
+  const jti = storedSession.jti || crypto.randomBytes(16).toString('base64url');
+  let nextToken = token;
+  let nextHash = tokenHash;
+  // Re-sign s2. tokens so stateless deploy survival also keeps extending for 30 days
+  if (HAS_PERSISTENT_SESSION_SECRET && token.startsWith(SIGNED_SESSION_PREFIX)) {
+    nextToken = signSessionToken({
+      v: 2,
+      uid: storedSession.uid,
+      name,
+      email,
+      role,
+      rememberMe: true,
+      iat: now,
+      exp: newExpiresAt,
+      jti,
+    });
+    nextHash = sha256HexServer(nextToken);
+    if (nextHash !== tokenHash) {
+      sessionsByHash.delete(tokenHash);
+    }
+  }
+  const updated: StoredSession = {
+    ...storedSession,
+    name,
+    email,
+    role,
+    jti,
+    lastSeenAt: now,
+    expiresAt: newExpiresAt,
+  };
+  sessionsByHash.set(nextHash, updated);
+  saveSessions();
+  setSessionCookie(req, res, nextToken, true);
+  return { token: nextToken, tokenHash: nextHash, expiresAt: newExpiresAt, renewed: true };
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const found = getRequestSessionToken(req);
+  if (!found) {
+    res.status(401).json({ error: 'Authentication required. Please sign in.' });
+    return;
+  }
+  const { token, viaCookie } = found;
+  if (viaCookie && !isSafeCookieMutation(req)) {
+    res.status(403).json({ error: 'Invalid request origin.' });
+    return;
+  }
+  if (!token) {
+    res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    return;
+  }
+
+  const now = Date.now();
+  const tokenHash = sha256HexServer(token);
+  let storedSession = sessionsByHash.get(tokenHash);
+  let signedPayload: SignedSessionPayload | null = null;
+  let signedFallback = false;
+
+  if (isSessionRevoked(token, tokenHash, storedSession?.jti)) {
+    res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    return;
+  }
+
+  // Fallback to HMAC-signed token when sessions.json was wiped by a GitHub deploy
+  if (!storedSession && HAS_PERSISTENT_SESSION_SECRET && token.startsWith(SIGNED_SESSION_PREFIX)) {
+    signedPayload = verifySignedSessionToken(token);
+    if (signedPayload && signedPayload.exp > now) {
+      if (isSessionRevoked(token, tokenHash, signedPayload.jti)) {
+        res.status(401).json({ error: 'Session expired. Please sign in again.' });
+        return;
+      }
+      storedSession = {
+        uid: signedPayload.uid,
+        name: signedPayload.name,
+        email: signedPayload.email,
+        role: signedPayload.role,
+        rememberMe: signedPayload.rememberMe,
+        createdAt: signedPayload.iat,
+        lastSeenAt: now,
+        expiresAt: signedPayload.exp,
+        jti: signedPayload.jti,
+      };
+      sessionsByHash.set(tokenHash, storedSession);
+      saveSessions();
+    }
+  }
+
+  if (!storedSession || storedSession.expiresAt <= now) {
+    if (storedSession) {
+      sessionsByHash.delete(tokenHash);
+      saveSessions();
+    }
+    res.status(401).json({ error: 'Session expired. Please sign in again.' });
+    return;
+  }
+
+  if (storedSession.uid === ENV_ADMIN_ID && ADMIN_ENV_PASSCODE) {
+    const refreshed = refreshSessionCookieIfNeeded(
+      req,
+      res,
+      token,
+      tokenHash,
+      storedSession,
+      'Administrator',
+      ADMIN_ENV_EMAIL || 'admin@local',
+      'admin'
+    );
+    req.user = {
+      id: ENV_ADMIN_ID,
+      name: 'Administrator',
+      email: ADMIN_ENV_EMAIL || 'admin@local',
+      role: 'admin',
+      token: refreshed.token,
+      tokenHash: refreshed.tokenHash,
+      rememberMe: storedSession.rememberMe,
+      expiresAt: refreshed.expiresAt,
+      viaCookie,
+      jti: storedSession.jti,
+      renewed: refreshed.renewed,
+    };
+    next();
+    return;
+  }
+
+  const user = usersById.get(storedSession.uid);
+  if (!user) {
+    // If users.json itself was wiped during deploy and we have a server-signed s2. token,
+    // keep verifying it on every request so the user stays signed in rather than getting logged out.
+    if (
+      HAS_PERSISTENT_SESSION_SECRET &&
+      usersById.size === 0 &&
+      storedSession.uid !== ENV_ADMIN_ID &&
+      token.startsWith(SIGNED_SESSION_PREFIX)
+    ) {
+      const verified = signedPayload || verifySignedSessionToken(token);
+      if (verified && verified.exp > now && !isSessionRevoked(token, tokenHash, verified.jti)) {
+        signedFallback = true;
+        const refreshed = refreshSessionCookieIfNeeded(
+          req,
+          res,
+          token,
+          tokenHash,
+          storedSession,
+          verified.name,
+          verified.email,
+          verified.role
+        );
+        req.user = {
+          id: verified.uid,
+          name: verified.name,
+          email: verified.email,
+          role: verified.role,
+          token: refreshed.token,
+          tokenHash: refreshed.tokenHash,
+          rememberMe: storedSession.rememberMe,
+          expiresAt: refreshed.expiresAt,
+          viaCookie,
+          jti: verified.jti,
+          renewed: refreshed.renewed,
+          signedFallback,
+        };
+        next();
+        return;
+      }
+    }
+    sessionsByHash.delete(tokenHash);
+    saveSessions();
+    res.status(401).json({ error: 'Account not found. Please sign in again.' });
+    return;
+  }
+
+  const role = getUserRole(user);
+  const refreshed = refreshSessionCookieIfNeeded(
+    req,
+    res,
+    token,
+    tokenHash,
+    storedSession,
+    user.name,
+    user.email,
+    role
+  );
+  req.user = {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role,
+    token: refreshed.token,
+    tokenHash: refreshed.tokenHash,
+    rememberMe: storedSession.rememberMe,
+    expiresAt: refreshed.expiresAt,
+    viaCookie,
+    jti: storedSession.jti,
+    renewed: refreshed.renewed,
+  };
+  next();
+}
+
+function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  requireAuth(req, res, () => {
+    if (req.user?.role !== 'admin') {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    next();
+  });
+}
+
+function serializeFileMeta(meta: VaultFileMeta) {
+  const now = Date.now();
+  return {
+    id: meta.id,
+    name: meta.originalName,
+    mimeType: meta.mimeType,
+    size: meta.size,
+    tool: meta.tool,
+    createdAt: meta.createdAt,
+    expiresAt: meta.expiresAt,
+    remainingMs: Math.max(0, meta.expiresAt - now),
+    shareActive: meta.shareActive,
+  };
+}
+
+function createShareToken(meta: VaultFileMeta): string {
+  return signPayload({
+    fid: meta.id,
+    nonce: meta.shareNonce,
+    exp: meta.expiresAt,
+  });
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(cookieParser());
+  loadAuthEmailConfig();
+
+  // Security headers (allow visitors on whichever protocol they open: HTTP or HTTPS)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    const httpsReq = detectHttpsRequest(req);
+    if (httpsReq) {
+      // Clear any previously cached HSTS so HTTP remains accessible
+      res.setHeader('Strict-Transport-Security', 'max-age=0');
+      if (siteConfig.sslUpgradeAssets) {
+        res.setHeader('Content-Security-Policy', 'upgrade-insecure-requests');
+      }
+    }
+
+    next();
+  });
+
+  // JSON parser for API endpoints except raw binary upload
+  const jsonParser = express.json({ limit: '5mb' });
+
+  // Health check
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      retentionMinutes: 7 * 24 * 60,
+      activeFiles: vaultFiles.size,
+    });
+  });
+
+  // --- Public Auth Configuration (non-secret enabled methods + active login design) ---
+  app.get('/api/auth/config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(getPublicAuthConfig());
+  });
+
+  // --- Authentication Endpoints ---
+  app.post('/api/auth/register', jsonParser, (req, res) => {
+    if (!authMethodsConfig.registrationEnabled) {
+      res.status(403).json({ error: 'New account registration is currently disabled by the administrator.' });
+      return;
+    }
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(ip, 15, 60_000)) {
+      res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
+      return;
+    }
+
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (rawName.length < 2 || rawName.length > 80) {
+      res.status(400).json({ error: 'Please enter your name (2 to 80 characters).' });
+      return;
+    }
+    if (!isValidEmail(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (rawPassword.length < 8 || rawPassword.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+      return;
+    }
+    if (usersByEmail.has(rawEmail)) {
+      res.status(409).json({ error: 'An account with this email already exists. Try signing in.' });
+      return;
+    }
+
+    const { salt, hash } = hashPassword(rawPassword);
+    const user: StoredUser = {
+      id: crypto.randomUUID(),
+      name: rawName,
+      email: rawEmail,
+      role: ADMIN_ENV_EMAIL && rawEmail === ADMIN_ENV_EMAIL ? 'admin' : 'customer',
+      phone: '',
+      company: '',
+      notes: '',
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: Date.now(),
+    };
+    usersByEmail.set(rawEmail, user);
+    usersById.set(user.id, user);
+    saveUsers();
+
+    void sendAuthEmailSafe('signup_welcome', user.email, user.name, {
+      actionUrl: `${getExpectedOrigin(req)}/pdf-editor`,
+    });
+
+    const rememberMe = req.body?.rememberMe !== false;
+    res.status(201).json(issueUserSession(req, res, user, rememberMe));
+  });
+
+  app.post('/api/auth/login', jsonParser, (req, res) => {
+    if (!authMethodsConfig.emailPasswordEnabled) {
+      res.status(403).json({ error: 'Email & password sign-in is disabled. Use another sign-in option.' });
+      return;
+    }
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(ip, 20, 60_000)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
+      return;
+    }
+
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!isValidEmail(rawEmail) || !rawPassword) {
+      res.status(400).json({ error: 'Please enter both your email and password.' });
+      return;
+    }
+
+    const user = usersByEmail.get(rawEmail);
+    if (!user || !verifyPassword(rawPassword, user.passwordSalt, user.passwordHash)) {
+      logSystemError('warn', 'auth', `Failed sign-in attempt for ${rawEmail}`, '/api/auth/login');
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const rememberMe = req.body?.rememberMe !== false;
+    res.json(issueUserSession(req, res, user, rememberMe));
+  });
+
+  // --- Email OTP / Magic Code Sign-In ---
+  app.post('/api/auth/otp/request', jsonParser, async (req, res) => {
+    if (!authMethodsConfig.magicLinkOtpEnabled) {
+      res.status(403).json({ error: 'Email code sign-in is currently disabled.' });
+      return;
+    }
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`otp:${ip}`, 10, 60_000)) {
+      res.status(429).json({ error: 'Too many code requests. Please wait a minute.' });
+      return;
+    }
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!isValidEmail(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    const user = usersByEmail.get(rawEmail);
+    const code = String(crypto.randomInt(100000, 999999));
+    const expiresMinutes = authMethodsConfig.otpExpiryMinutes || 15;
+    if (user || authMethodsConfig.registrationEnabled) {
+      emailOtpStore.set(rawEmail, {
+        email: rawEmail,
+        userId: user?.id,
+        hash: sha256HexServer(code),
+        expiresAt: Date.now() + expiresMinutes * 60_000,
+        attempts: 0,
+      });
+      await sendAuthEmailSafe('signin_code', rawEmail, user?.name || rawEmail.split('@')[0], {
+        code,
+        actionUrl: `${getExpectedOrigin(req)}/login`,
+        expiresMinutes,
+      });
+    }
+    res.json({
+      ok: true,
+      message: 'If your email is eligible, a 6-digit sign-in code has been sent.',
+    });
+  });
+
+  app.post('/api/auth/otp/verify', jsonParser, (req, res) => {
+    if (!authMethodsConfig.magicLinkOtpEnabled) {
+      res.status(403).json({ error: 'Email code sign-in is currently disabled.' });
+      return;
+    }
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`otpv:${ip}`, 20, 60_000)) {
+      res.status(429).json({ error: 'Too many verification attempts. Please wait a minute.' });
+      return;
+    }
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
+    if (!isValidEmail(rawEmail) || rawCode.length !== 6) {
+      res.status(400).json({ error: 'Enter your email and the 6-digit verification code.' });
+      return;
+    }
+
+    const record = emailOtpStore.get(rawEmail);
+    if (!record || record.expiresAt <= Date.now()) {
+      emailOtpStore.delete(rawEmail);
+      res.status(401).json({ error: 'Verification code expired or invalid. Request a new code.' });
+      return;
+    }
+    record.attempts += 1;
+    if (record.attempts > 5) {
+      emailOtpStore.delete(rawEmail);
+      res.status(429).json({ error: 'Too many incorrect attempts. Request a new code.' });
+      return;
+    }
+    const expected = Buffer.from(record.hash, 'hex');
+    const actual = Buffer.from(sha256HexServer(rawCode), 'hex');
+    if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+      res.status(401).json({ error: 'Incorrect verification code.' });
+      return;
+    }
+    emailOtpStore.delete(rawEmail);
+
+    let user = usersByEmail.get(rawEmail);
+    if (!user) {
+      if (!authMethodsConfig.registrationEnabled) {
+        res.status(403).json({ error: 'Account registration is disabled.' });
+        return;
+      }
+      const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
+      user = {
+        id: crypto.randomUUID(),
+        name: rawEmail.split('@')[0],
+        email: rawEmail,
+        role: ADMIN_ENV_EMAIL && rawEmail === ADMIN_ENV_EMAIL ? 'admin' : 'customer',
+        phone: '',
+        company: '',
+        notes: 'Signed up via email code',
+        passwordSalt: salt,
+        passwordHash: hash,
+        createdAt: Date.now(),
+      };
+      usersByEmail.set(rawEmail, user);
+      usersById.set(user.id, user);
+      saveUsers();
+    }
+    const rememberMe = req.body?.rememberMe !== false;
+    res.json(issueUserSession(req, res, user, rememberMe));
+  });
+
+  // --- Forgot & Reset Password ---
+  app.post('/api/auth/forgot-password', jsonParser, async (req, res) => {
+    if (!authMethodsConfig.forgotPasswordEnabled) {
+      res.status(403).json({ error: 'Password reset is currently disabled by the administrator.' });
+      return;
+    }
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`fp:${ip}`, 10, 60_000)) {
+      res.status(429).json({ error: 'Too many requests. Please wait a minute.' });
+      return;
+    }
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!isValidEmail(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    const user = usersByEmail.get(rawEmail);
+    if (user) {
+      const token = crypto.randomBytes(24).toString('base64url');
+      const code = String(crypto.randomInt(100000, 999999));
+      const expiresMinutes = authMethodsConfig.resetExpiryMinutes || 30;
+      const hash = sha256HexServer(token);
+      passwordResetStore.set(hash, {
+        email: user.email,
+        userId: user.id,
+        hash,
+        expiresAt: Date.now() + expiresMinutes * 60_000,
+        attempts: 0,
+      });
+      await sendAuthEmailSafe('forgot_password', user.email, user.name, {
+        code,
+        actionUrl: `${getExpectedOrigin(req)}/reset-password?token=${encodeURIComponent(token)}`,
+        expiresMinutes,
+      });
+    }
+    res.json({
+      ok: true,
+      message: 'If an account exists for that email, a password reset link has been sent.',
+    });
+  });
+
+  app.post('/api/auth/reset-password', jsonParser, async (req, res) => {
+    if (!authMethodsConfig.forgotPasswordEnabled) {
+      res.status(403).json({ error: 'Password reset is currently disabled.' });
+      return;
+    }
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+    if (!token || newPassword.length < 8 || newPassword.length > 128) {
+      res.status(400).json({ error: 'Provide a valid reset token and a password of at least 8 characters.' });
+      return;
+    }
+    const hash = sha256HexServer(token);
+    const entry = passwordResetStore.get(hash);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      passwordResetStore.delete(hash);
+      res.status(400).json({ error: 'This password reset link is invalid or has expired.' });
+      return;
+    }
+    passwordResetStore.delete(hash);
+    const user = entry.userId ? usersById.get(entry.userId) : usersByEmail.get(entry.email);
+    if (!user) {
+      res.status(400).json({ error: 'Account not found.' });
+      return;
+    }
+    const { salt, hash: pwHash } = hashPassword(newPassword);
+    user.passwordSalt = salt;
+    user.passwordHash = pwHash;
+    saveUsers();
+
+    await sendAuthEmailSafe('password_changed', user.email, user.name, {
+      actionUrl: `${getExpectedOrigin(req)}/login`,
+    });
+
+    res.json({ ok: true, message: 'Your password has been updated. You can now sign in.' });
+  });
+
+  // --- OAuth 2.0 Popup Sign-In (10 Providers) ---
+  app.get('/api/auth/oauth/:provider/url', (req, res) => {
+    const providerId = String(req.params.provider) as OAuthProviderId;
+    if (!VALID_OAUTH_IDS.has(providerId)) {
+      res.status(404).json({ error: 'Unknown sign-in provider.' });
+      return;
+    }
+    const toggle = authMethodsConfig.oauthProviders.find((p) => p.id === providerId);
+    if (!toggle?.enabled) {
+      res.status(403).json({ error: `${OAUTH_PROVIDER_DEFS[providerId].label} sign-in is disabled.` });
+      return;
+    }
+    try {
+      const url = buildAuthorizeUrl(providerId, req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ url, provider: providerId });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'OAuth provider is not configured yet.',
+      });
+    }
+  });
+
+  const handleOAuthCallback = async (req: Request, res: Response) => {
+    const expectedOrigin = getExpectedOrigin(req);
+    const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+    const code = typeof req.query.code === 'string' ? req.query.code : undefined;
+    const providerError = typeof req.query.error === 'string' ? req.query.error : undefined;
+    const nonceCookie = (req.cookies as Record<string, string | undefined> | undefined)?.[
+      OAUTH_NONCE_COOKIE
+    ];
+
+    const stateInfo = consumeOAuthState(state, nonceCookie, req, res);
+    if (providerError) {
+      res
+        .status(400)
+        .setHeader('Content-Type', 'text/html; charset=utf-8')
+        .send(renderOAuthCallbackHtml(false, 'Sign-in was canceled or denied by the provider.', expectedOrigin));
+      return;
+    }
+    if (!stateInfo || !code) {
+      res
+        .status(400)
+        .setHeader('Content-Type', 'text/html; charset=utf-8')
+        .send(renderOAuthCallbackHtml(false, 'Invalid or expired sign-in state. Please try again.', expectedOrigin));
+      return;
+    }
+
+    try {
+      const profile = await exchangeCodeForProfile(
+        stateInfo.provider,
+        code,
+        getOAuthRedirectUri(req),
+        stateInfo.codeVerifier
+      );
+      let user = usersByEmail.get(profile.email);
+      if (!user) {
+        if (!authMethodsConfig.registrationEnabled) {
+          res
+            .status(403)
+            .setHeader('Content-Type', 'text/html; charset=utf-8')
+            .send(renderOAuthCallbackHtml(false, 'New account registration is disabled.', expectedOrigin));
+          return;
+        }
+        const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
+        user = {
+          id: crypto.randomUUID(),
+          name: profile.name.slice(0, 80) || profile.email.split('@')[0],
+          email: profile.email,
+          role: ADMIN_ENV_EMAIL && profile.email === ADMIN_ENV_EMAIL ? 'admin' : 'customer',
+          phone: '',
+          company: '',
+          notes: `Signed up via ${OAUTH_PROVIDER_DEFS[stateInfo.provider].label}`,
+          passwordSalt: salt,
+          passwordHash: hash,
+          createdAt: Date.now(),
+        };
+        usersByEmail.set(user.email, user);
+        usersById.set(user.id, user);
+        saveUsers();
+        void sendAuthEmailSafe('signup_welcome', user.email, user.name, {
+          actionUrl: `${expectedOrigin}/pdf-editor`,
+        });
+      }
+
+      saveOAuthLoginCookie(user.id, stateInfo.provider, req, res);
+      res
+        .status(200)
+        .setHeader('Content-Type', 'text/html; charset=utf-8')
+        .send(renderOAuthCallbackHtml(true, `Signed in as ${user.email}. Returning to Yadvi Galaxy...`, expectedOrigin));
+    } catch (err) {
+      logSystemError(
+        'warn',
+        'auth',
+        `OAuth ${stateInfo.provider} failed: ${err instanceof Error ? err.message : 'unknown'}`,
+        '/auth/callback'
+      );
+      res
+        .status(400)
+        .setHeader('Content-Type', 'text/html; charset=utf-8')
+        .send(
+          renderOAuthCallbackHtml(
+            false,
+            err instanceof Error ? err.message : 'Could not complete sign-in.',
+            expectedOrigin
+          )
+        );
+    }
+  };
+
+  app.get('/auth/callback', handleOAuthCallback);
+  app.get('/auth/callback/', handleOAuthCallback);
+
+  app.post('/api/auth/oauth/exchange', jsonParser, (req, res) => {
+    if (!isAllowedRequestOrigin(req)) {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+    const login = consumeOAuthLoginCookie(req, res);
+    if (!login) {
+      res.status(401).json({ error: 'No pending sign-in session found.' });
+      return;
+    }
+    const user = usersById.get(login.userId);
+    if (!user) {
+      res.status(401).json({ error: 'Account no longer exists.' });
+      return;
+    }
+    const rememberMe = req.body?.rememberMe !== false;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(issueUserSession(req, res, user, rememberMe));
+  });
+
+  app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
+    const found = getRequestSessionToken(req);
+    if (found) {
+      if (found.viaCookie && !isSafeCookieMutation(req)) {
+        res.status(403).json({ error: 'Invalid request origin.' });
+        return;
+      }
+      const tokenHash = sha256HexServer(found.token);
+      const existing = sessionsByHash.get(tokenHash);
+      const signed = existing?.jti ? null : verifySignedSessionToken(found.token);
+      const jti = existing?.jti || signed?.jti;
+      const exp = existing?.expiresAt || signed?.exp;
+      sessionsByHash.delete(tokenHash);
+      revokeSessionKey(found.token, tokenHash, jti, exp);
+      saveSessions();
+    }
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    const session = req.user!;
+    // Always refresh the sliding 30-day expiry on page load / refresh when Remember Me is on
+    if (session.rememberMe && !session.renewed) {
+      const stored = sessionsByHash.get(session.tokenHash);
+      if (stored) {
+        const refreshed = refreshSessionCookieIfNeeded(
+          req,
+          res,
+          session.token,
+          session.tokenHash,
+          stored,
+          session.name,
+          session.email,
+          session.role,
+          true
+        );
+        session.token = refreshed.token;
+        session.tokenHash = refreshed.tokenHash;
+        session.expiresAt = refreshed.expiresAt;
+      }
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    if (session.id === ENV_ADMIN_ID && ADMIN_ENV_PASSCODE) {
+      res.json({
+        token: session.token,
+        expiresAt: session.expiresAt,
+        rememberMe: session.rememberMe,
+        user: {
+          id: ENV_ADMIN_ID,
+          name: 'Administrator',
+          email: ADMIN_ENV_EMAIL || 'admin@local',
+          role: 'admin',
+          createdAt: Date.now(),
+        },
+      });
+      return;
+    }
+    const user = usersById.get(session.id);
+    if (!user) {
+      if (session.signedFallback) {
+        res.json({
+          token: session.token,
+          expiresAt: session.expiresAt,
+          rememberMe: session.rememberMe,
+          user: {
+            id: session.id,
+            name: session.name,
+            email: session.email,
+            role: session.role,
+            createdAt: Date.now(),
+          },
+        });
+        return;
+      }
+      sessionsByHash.delete(session.tokenHash);
+      saveSessions();
+      clearSessionCookie(req, res);
+      res.status(401).json({ error: 'Session invalid.' });
+      return;
+    }
+    res.json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      rememberMe: session.rememberMe,
+      user: serializePublicUser(user),
+    });
+  });
+
+  // --- Public Site Config, CMS Posts/Pages & Client Error Telemetry ---
+  app.get('/api/site-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ config: getPublicSiteConfigForClient() });
+  });
+
+  app.get('/api/cms/public', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ items: getPublishedCmsItems() });
+  });
+
+  app.get('/api/cms/public/:type/:slug', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const type = req.params.type === 'page' ? 'page' : req.params.type === 'post' ? 'post' : null;
+    const slug = slugifyText(req.params.slug || '');
+    if (!type || !slug) {
+      res.status(404).json({ error: 'Not found.' });
+      return;
+    }
+    const found = getPublishedCmsItems().find((it) => it.type === type && it.slug === slug);
+    if (!found) {
+      res.status(404).json({ error: 'Content not found.' });
+      return;
+    }
+    res.json({ item: found });
+  });
+
+  // --- Admin CMS Posts & Pages CRUD ---
+  app.get('/api/admin/cms', requireAdmin, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const filterType = req.query.type === 'post' || req.query.type === 'page' ? req.query.type : null;
+    const items = Array.from(cmsItems.values())
+      .filter((it) => !filterType || it.type === filterType)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    res.json({ items });
+  });
+
+  app.post('/api/admin/cms', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const result = sanitizeCmsPayload({
+      ...req.body,
+      author: req.body?.author || req.user?.name || 'Admin',
+    });
+    if (!result.item) {
+      res.status(400).json({ error: result.error || 'Could not create content.' });
+      return;
+    }
+    cmsItems.set(result.item.id, result.item);
+    saveCmsContent();
+    logSystemError(
+      'info',
+      'admin',
+      `Created ${result.item.type} "${result.item.title}" (/${result.item.slug})`,
+      '/api/admin/cms'
+    );
+    res.status(201).json({ item: result.item });
+  });
+
+  app.put('/api/admin/cms/:id', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const existing = cmsItems.get(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Item not found.' });
+      return;
+    }
+    const result = sanitizeCmsPayload(req.body || {}, existing);
+    if (!result.item) {
+      res.status(400).json({ error: result.error || 'Could not update content.' });
+      return;
+    }
+    cmsItems.set(result.item.id, result.item);
+    saveCmsContent();
+    logSystemError(
+      'info',
+      'admin',
+      `Updated ${result.item.type} "${result.item.title}" (/${result.item.slug})`,
+      `/api/admin/cms/${result.item.id}`
+    );
+    res.json({ item: result.item });
+  });
+
+  app.delete('/api/admin/cms/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const existing = cmsItems.get(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Item not found.' });
+      return;
+    }
+    cmsItems.delete(req.params.id);
+    saveCmsContent();
+    logSystemError(
+      'info',
+      'admin',
+      `Deleted ${existing.type} "${existing.title}"`,
+      `/api/admin/cms/${req.params.id}`
+    );
+    res.json({ ok: true });
+  });
+
+  app.post('/api/client-error', jsonParser, (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`err:${ip}`, 30, 60_000)) {
+      res.status(429).json({ ok: false });
+      return;
+    }
+    const msg = typeof req.body?.message === 'string' ? req.body.message : '';
+    const level = req.body?.level === 'warn' ? 'warn' : 'error';
+    const pathVal = typeof req.body?.path === 'string' ? req.body.path : '/';
+    if (msg.trim()) {
+      logSystemError(level, 'client', msg, pathVal);
+    }
+    res.status(204).end();
+  });
+
+  // --- Admin Panel APIs (WordPress-style backend, strictly role-verified on server) ---
+  app.get('/api/admin/status', (_req, res) => {
+    res.json({
+      hasAdmin: hasAnyAdmin(),
+      passcodeConfigured: Boolean(ADMIN_ENV_PASSCODE),
+    });
+  });
+
+  // One-time first-run admin claim (locks permanently once any admin exists or ADMIN_PASSCODE is set)
+  app.post('/api/admin/bootstrap', jsonParser, (req, res) => {
+    if (ADMIN_ENV_PASSCODE) {
+      res.status(403).json({ error: 'Admin passcode is configured on the server. Use passcode sign-in instead.' });
+      return;
+    }
+    if (hasAnyAdmin()) {
+      res.status(403).json({ error: 'An administrator account already exists. Please sign in.' });
+      return;
+    }
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`boot:${ip}`, 10, 60_000)) {
+      res.status(429).json({ error: 'Too many requests. Please wait a minute.' });
+      return;
+    }
+
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (rawName.length < 2 || rawName.length > 80) {
+      res.status(400).json({ error: 'Please enter a valid admin name (2–80 characters).' });
+      return;
+    }
+    if (!isValidEmail(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid admin email address.' });
+      return;
+    }
+    if (rawPassword.length < 8 || rawPassword.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 8 characters long.' });
+      return;
+    }
+
+    let adminUser = usersByEmail.get(rawEmail);
+    const { salt, hash } = hashPassword(rawPassword);
+    if (adminUser) {
+      adminUser.role = 'admin';
+      adminUser.name = rawName;
+      adminUser.passwordSalt = salt;
+      adminUser.passwordHash = hash;
+    } else {
+      adminUser = {
+        id: crypto.randomUUID(),
+        name: rawName,
+        email: rawEmail,
+        role: 'admin',
+        phone: '',
+        company: '',
+        notes: 'Initial site administrator',
+        passwordSalt: salt,
+        passwordHash: hash,
+        createdAt: Date.now(),
+      };
+      usersByEmail.set(rawEmail, adminUser);
+      usersById.set(adminUser.id, adminUser);
+    }
+    saveUsers();
+    logSystemError('info', 'admin', `Initial admin account claimed by ${rawEmail}`, '/api/admin/bootstrap');
+
+    const rememberMe = req.body?.rememberMe !== false;
+    res.status(201).json(issueUserSession(req, res, adminUser, rememberMe));
+  });
+
+  app.post('/api/admin/passcode-login', jsonParser, (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`apass:${ip}`, 15, 60_000)) {
+      res.status(429).json({ error: 'Too many attempts. Please wait a minute.' });
+      return;
+    }
+    if (!ADMIN_ENV_PASSCODE) {
+      res.status(400).json({ error: 'Server ADMIN_PASSCODE is not configured.' });
+      return;
+    }
+    const rawPass = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const a = crypto.createHash('sha256').update(rawPass).digest();
+    const b = crypto.createHash('sha256').update(ADMIN_ENV_PASSCODE).digest();
+    if (!crypto.timingSafeEqual(a, b)) {
+      logSystemError('warn', 'admin', 'Invalid admin passcode login attempt', '/api/admin/passcode-login');
+      res.status(401).json({ error: 'Invalid admin passcode.' });
+      return;
+    }
+    const rememberMe = req.body?.rememberMe !== false;
+    const session = createPersistentSession(
+      req,
+      res,
+      ENV_ADMIN_ID,
+      ADMIN_ENV_EMAIL || 'admin@local',
+      'admin',
+      rememberMe,
+      'Administrator'
+    );
+    res.json({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      rememberMe: session.rememberMe,
+      user: {
+        id: ENV_ADMIN_ID,
+        name: 'Administrator',
+        email: ADMIN_ENV_EMAIL || 'admin@local',
+        role: 'admin',
+        createdAt: Date.now(),
+      },
+    });
+  });
+
+  app.get('/api/admin/overview', requireAdmin, (_req, res) => {
+    purgeExpiredFiles();
+    let totalAdmins = 0;
+    for (const u of usersById.values()) {
+      if (getUserRole(u) === 'admin') totalAdmins += 1;
+    }
+    let totalVaultBytes = 0;
+    for (const f of vaultFiles.values()) totalVaultBytes += f.size;
+    res.json({
+      totalCustomers: usersById.size,
+      totalAdmins,
+      activeFiles: vaultFiles.size,
+      totalVaultBytes,
+      enabledAds: siteConfig.adSlots.filter((s) => s.enabled).length,
+      errorCount: errorLogs.filter((l) => l.level === 'error').length,
+      retentionMinutes: 7 * 24 * 60,
+    });
+  });
+
+  app.put('/api/admin/settings', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    try {
+      siteConfig = mergeAndSanitizeSiteConfig(req.body || {}, siteConfig);
+      saveSiteConfig();
+      logSystemError('info', 'admin', `Site settings updated by ${req.user!.email}`, '/api/admin/settings');
+      res.json({ config: siteConfig });
+    } catch (err: any) {
+      logSystemError('error', 'admin', err?.message || 'Failed to update site settings', '/api/admin/settings');
+      res.status(400).json({ error: 'Could not save site settings.' });
+    }
+  });
+
+  // Live SSL diagnostics for the Admin Panel
+  app.get('/api/admin/ssl-status', requireAdmin, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const host = getSafeRequestHost(req);
+    const localReq = isLocalhostHostname(host);
+    const httpsReq = detectHttpsRequest(req);
+    res.json({
+      forceSsl: Boolean(siteConfig.forceSsl),
+      sslUpgradeAssets: Boolean(siteConfig.sslUpgradeAssets),
+      sslHstsEnabled: Boolean(siteConfig.sslHstsEnabled),
+      requestProtocol: httpsReq ? 'https' : 'http',
+      requestHost: host,
+      isLocalhost: localReq,
+      proxyForwardedProto: String(req.get('x-forwarded-proto') || ''),
+      cfVisitor: String(req.get('cf-visitor') || ''),
+      forwardedSsl: String(req.get('x-forwarded-ssl') || ''),
+      appUrlEnv: (process.env.APP_URL || '').trim(),
+      cookieMode: httpsReq ? 'secure' : 'http-only',
+      effectiveOrigin: getBaseOrigin(req),
+      hstsActive: Boolean(siteConfig.forceSsl && siteConfig.sslHstsEnabled && httpsReq),
+      upgradeInsecureHeaderActive: Boolean(siteConfig.sslUpgradeAssets && (siteConfig.forceSsl || httpsReq)),
+    });
+  });
+
+  // Safe self-probe checking whether HTTPS responds on this server's own public hostname
+  app.post('/api/admin/ssl-test', requireAdmin, async (req, res) => {
+    const host = getSafeRequestHost(req);
+    const hostnameOnly = host.replace(/:\d+$/, '').toLowerCase();
+    const targetUrl = `https://${hostnameOnly}/api/health`;
+
+    if (isLocalhostHostname(hostnameOnly)) {
+      res.json({
+        ok: false,
+        url: targetUrl,
+        message: 'Running on localhost. Deploy to your domain (e.g. yadvi.com) to test a live SSL certificate.',
+      });
+      return;
+    }
+
+    try {
+      if (net.isIP(hostnameOnly)) {
+        if (isPrivateAddress(hostnameOnly)) {
+          res.json({ ok: false, url: targetUrl, message: 'Cannot probe private IP addresses.' });
+          return;
+        }
+      } else {
+        const records = await dns.lookup(hostnameOnly, { all: true });
+        if (records.length === 0 || records.some((r) => isPrivateAddress(r.address))) {
+          res.json({ ok: false, url: targetUrl, message: 'Domain resolves to a private network address.' });
+          return;
+        }
+      }
+    } catch {
+      res.json({ ok: false, url: targetUrl, message: `Could not resolve DNS for ${hostnameOnly}.` });
+      return;
+    }
+
+    const started = Date.now();
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const upstream = await fetch(targetUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'YadviGalaxy-SSL-Check/1.0' },
+      }).finally(() => clearTimeout(timeout));
+      const latencyMs = Date.now() - started;
+      if (upstream.status >= 200 && upstream.status < 400) {
+        res.json({
+          ok: true,
+          url: targetUrl,
+          statusCode: upstream.status,
+          latencyMs,
+          message: `SSL certificate is active and ${targetUrl} responded with HTTP ${upstream.status} (${latencyMs}ms). Safe to turn Force SSL ON.`,
+        });
+      } else {
+        res.json({
+          ok: false,
+          url: targetUrl,
+          statusCode: upstream.status,
+          latencyMs,
+          message: `${targetUrl} responded with HTTP ${upstream.status}. Verify HTTPS configuration on your host before forcing SSL.`,
+        });
+      }
+    } catch (err: any) {
+      res.json({
+        ok: false,
+        url: targetUrl,
+        latencyMs: Date.now() - started,
+        message: `HTTPS check failed for ${hostnameOnly}: ${err?.cause?.code || err?.message || 'connection refused or invalid SSL certificate'}. Keep Force SSL OFF until SSL is installed on your domain.`,
+      });
+    }
+  });
+
+  app.get('/api/admin/customers', requireAdmin, (_req, res) => {
+    purgeExpiredFiles();
+    const fileStats = new Map<string, { count: number; bytes: number }>();
+    for (const f of vaultFiles.values()) {
+      const cur = fileStats.get(f.ownerId) || { count: 0, bytes: 0 };
+      cur.count += 1;
+      cur.bytes += f.size;
+      fileStats.set(f.ownerId, cur);
+    }
+    const customers = Array.from(usersById.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((u) => {
+        const st = fileStats.get(u.id) || { count: 0, bytes: 0 };
+        return {
+          ...serializePublicUser(u),
+          activeFiles: st.count,
+          activeBytes: st.bytes,
+        };
+      });
+    res.json({ customers });
+  });
+
+  app.post('/api/admin/customers', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const rawName = cleanStr(req.body?.name, '', 80);
+    const rawEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    const role: UserRole = req.body?.role === 'admin' ? 'admin' : 'customer';
+
+    if (rawName.length < 2) {
+      res.status(400).json({ error: 'Name must be at least 2 characters.' });
+      return;
+    }
+    if (!isValidEmail(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (rawPassword.length < 8 || rawPassword.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 8 characters.' });
+      return;
+    }
+    if (usersByEmail.has(rawEmail)) {
+      res.status(409).json({ error: 'A customer with this email already exists.' });
+      return;
+    }
+
+    const { salt, hash } = hashPassword(rawPassword);
+    const user: StoredUser = {
+      id: crypto.randomUUID(),
+      name: rawName,
+      email: rawEmail,
+      role,
+      phone: cleanStr(req.body?.phone, '', 40),
+      company: cleanStr(req.body?.company, '', 80),
+      notes: cleanStr(req.body?.notes, '', 500),
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: Date.now(),
+    };
+    usersByEmail.set(rawEmail, user);
+    usersById.set(user.id, user);
+    saveUsers();
+    logSystemError('info', 'admin', `Customer ${rawEmail} added manually by ${req.user!.email}`, '/api/admin/customers');
+    res.status(201).json({
+      customer: { ...serializePublicUser(user), activeFiles: 0, activeBytes: 0 },
+    });
+  });
+
+  app.put('/api/admin/customers/:id', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id);
+    const user = usersById.get(id);
+    if (!user) {
+      res.status(404).json({ error: 'Customer not found.' });
+      return;
+    }
+    if (typeof req.body?.name === 'string') {
+      const n = cleanStr(req.body.name, '', 80);
+      if (n.length < 2) {
+        res.status(400).json({ error: 'Name must be at least 2 characters.' });
+        return;
+      }
+      user.name = n;
+    }
+    if (typeof req.body?.email === 'string') {
+      const nextEmail = req.body.email.trim().toLowerCase();
+      if (!isValidEmail(nextEmail)) {
+        res.status(400).json({ error: 'Invalid email address.' });
+        return;
+      }
+      const existing = usersByEmail.get(nextEmail);
+      if (existing && existing.id !== user.id) {
+        res.status(409).json({ error: 'Another account already uses this email.' });
+        return;
+      }
+      if (nextEmail !== user.email.toLowerCase()) {
+        usersByEmail.delete(user.email.toLowerCase());
+        user.email = nextEmail;
+        usersByEmail.set(nextEmail, user);
+      }
+    }
+    if (req.body?.role === 'admin' || req.body?.role === 'customer') {
+      if (user.id === req.user!.id && req.body.role === 'customer') {
+        res.status(400).json({ error: 'You cannot remove your own admin access.' });
+        return;
+      }
+      user.role = req.body.role;
+    }
+    if (typeof req.body?.phone === 'string') user.phone = cleanStr(req.body.phone, '', 40);
+    if (typeof req.body?.company === 'string') user.company = cleanStr(req.body.company, '', 80);
+    if (typeof req.body?.notes === 'string') user.notes = cleanStr(req.body.notes, '', 500);
+    if (typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0) {
+      if (req.body.newPassword.length < 8 || req.body.newPassword.length > 128) {
+        res.status(400).json({ error: 'New password must be at least 8 characters.' });
+        return;
+      }
+      const { salt, hash } = hashPassword(req.body.newPassword);
+      user.passwordSalt = salt;
+      user.passwordHash = hash;
+    }
+    saveUsers();
+
+    const userFiles = Array.from(vaultFiles.values()).filter((f) => f.ownerId === user.id);
+    res.json({
+      customer: {
+        ...serializePublicUser(user),
+        activeFiles: userFiles.length,
+        activeBytes: userFiles.reduce((s, f) => s + f.size, 0),
+      },
+    });
+  });
+
+  app.delete('/api/admin/customers/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id);
+    if (id === req.user!.id) {
+      res.status(400).json({ error: 'You cannot delete the currently signed-in admin account.' });
+      return;
+    }
+    const user = usersById.get(id);
+    if (!user) {
+      res.status(404).json({ error: 'Customer not found.' });
+      return;
+    }
+    // Delete all active 7-day files owned by this customer
+    let deletedFiles = 0;
+    for (const [fid, meta] of vaultFiles.entries()) {
+      if (meta.ownerId === id) {
+        deleteVaultFileFromDisk(fid);
+        deletedFiles += 1;
+      }
+    }
+    if (deletedFiles > 0) saveVaultIndex();
+    usersByEmail.delete(user.email.toLowerCase());
+    usersById.delete(id);
+    saveUsers();
+    logSystemError(
+      'info',
+      'admin',
+      `Deleted customer ${user.email} and ${deletedFiles} file(s)`,
+      '/api/admin/customers'
+    );
+    res.json({ ok: true, deletedFiles });
+  });
+
+  app.get('/api/admin/files', requireAdmin, (_req, res) => {
+    purgeExpiredFiles();
+    const list = Array.from(vaultFiles.values())
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((f) => {
+        const owner = usersById.get(f.ownerId);
+        return {
+          ...serializeFileMeta(f),
+          ownerId: f.ownerId,
+          ownerEmail: f.ownerEmail,
+          ownerName: owner?.name || f.ownerEmail,
+        };
+      });
+    res.json({ files: list });
+  });
+
+  app.get('/api/admin/files/:id/download', requireAdmin, (req, res) => {
+    purgeExpiredFiles();
+    const meta = vaultFiles.get(String(req.params.id));
+    if (!meta) {
+      res.status(404).json({ error: 'File not found or expired.' });
+      return;
+    }
+    const fp = safeVaultPath(meta.id);
+    if (!fp || !fs.existsSync(fp)) {
+      deleteVaultFileFromDisk(meta.id);
+      saveVaultIndex();
+      res.status(404).json({ error: 'File no longer exists on disk.' });
+      return;
+    }
+    res.setHeader('Content-Type', meta.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${meta.safeDownloadName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(fp);
+  });
+
+  app.delete('/api/admin/files/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id);
+    const meta = vaultFiles.get(id);
+    if (!meta) {
+      res.status(404).json({ error: 'File not found or already deleted.' });
+      return;
+    }
+    deleteVaultFileFromDisk(id);
+    saveVaultIndex();
+    logSystemError(
+      'info',
+      'admin',
+      `Manually deleted file "${meta.originalName}" (${meta.ownerEmail})`,
+      '/api/admin/files'
+    );
+    res.json({ ok: true });
+  });
+
+  app.post('/api/admin/files/purge', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const mode = req.body?.mode === 'all' ? 'all' : 'expired';
+    let deleted = 0;
+    if (mode === 'all') {
+      const ids = Array.from(vaultFiles.keys());
+      for (const id of ids) {
+        deleteVaultFileFromDisk(id);
+        deleted += 1;
+      }
+      saveVaultIndex();
+      logSystemError('warn', 'admin', `Admin purged ALL ${deleted} customer files`, '/api/admin/files/purge');
+    } else {
+      deleted = purgeExpiredFiles();
+    }
+    res.json({ deleted });
+  });
+
+  app.get('/api/admin/logs', requireAdmin, (_req, res) => {
+    res.json({ logs: errorLogs });
+  });
+
+  app.delete('/api/admin/logs', requireAdmin, (_req, res) => {
+    errorLogs = [];
+    saveErrorLogs();
+    res.json({ ok: true });
+  });
+
+  // --- Admin Auth Methods, Email Providers, Petal Templates & Outbox ---
+  app.get('/api/admin/auth-email', requireAdmin, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const oauthStatuses = OAUTH_PROVIDER_META.map((meta) => ({
+      id: meta.id,
+      label: meta.label,
+      envVars: [
+        { name: meta.clientIdEnv, configured: Boolean((process.env[meta.clientIdEnv] || '').trim()) },
+        { name: meta.clientSecretEnv, configured: Boolean((process.env[meta.clientSecretEnv] || '').trim()) },
+      ],
+      configured: getOAuthCredentials(meta.id).configured,
+    }));
+    res.json({
+      authMethods: authMethodsConfig,
+      oauthStatuses,
+      emailSettings: emailSettingsConfig,
+      emailProviderStatuses: getEmailProviderStatuses(),
+      emailTemplates: emailTemplatesConfig,
+      outbox: emailOutbox.slice(0, 40),
+      callbackUrl: getOAuthRedirectUri(req),
+    });
+  });
+
+  app.put('/api/admin/auth-methods', requireAdmin, jsonParser, (req, res) => {
+    authMethodsConfig = sanitizeAuthMethods(req.body, authMethodsConfig);
+    saveAuthEmailConfig();
+    logSystemError('info', 'admin', 'Updated sign-in methods / active login design', '/api/admin/auth-methods');
+    res.json({ authMethods: authMethodsConfig, publicAuthConfig: getPublicAuthConfig() });
+  });
+
+  app.put('/api/admin/email/settings', requireAdmin, jsonParser, (req, res) => {
+    emailSettingsConfig = sanitizeEmailSettings(req.body, emailSettingsConfig);
+    saveAuthEmailConfig();
+    logSystemError(
+      'info',
+      'admin',
+      `Updated email provider to ${emailSettingsConfig.activeProvider}`,
+      '/api/admin/email/settings'
+    );
+    res.json({ emailSettings: emailSettingsConfig });
+  });
+
+  app.put('/api/admin/email/templates', requireAdmin, jsonParser, (req, res) => {
+    emailTemplatesConfig = sanitizeEmailTemplates(req.body, emailTemplatesConfig);
+    saveAuthEmailConfig();
+    logSystemError('info', 'admin', 'Updated Petal email templates', '/api/admin/email/templates');
+    res.json({ emailTemplates: emailTemplatesConfig });
+  });
+
+  app.post('/api/admin/email/test', requireAdmin, jsonParser, async (req: AuthenticatedRequest, res) => {
+    const to = typeof req.body?.to === 'string' ? req.body.to.trim().toLowerCase() : '';
+    const rawTplId = typeof req.body?.templateId === 'string' ? req.body.templateId : 'signin_code';
+    const allowed: EmailTemplateId[] = ['signin_code', 'signup_welcome', 'forgot_password', 'password_changed'];
+    const tplId: EmailTemplateId = allowed.includes(rawTplId as EmailTemplateId)
+      ? (rawTplId as EmailTemplateId)
+      : 'signin_code';
+    if (!isValidEmail(to)) {
+      res.status(400).json({ error: 'Please enter a valid recipient email address.' });
+      return;
+    }
+    const baseTemplate = emailTemplatesConfig[tplId];
+    const overrideTpl = req.body?.template ? sanitizeEmailTemplate(req.body.template, baseTemplate) : baseTemplate;
+    const entry = await dispatchEmail({
+      provider: emailSettingsConfig.activeProvider,
+      settings: emailSettingsConfig,
+      template: overrideTpl,
+      templateId: 'test',
+      to,
+      vars: {
+        name: req.user?.name || 'Admin Preview',
+        email: to,
+        brandName: siteConfig?.brandName || 'Yadvi Galaxy',
+        code: '482915',
+        actionUrl: `${getExpectedOrigin(req)}/login`,
+        expiresMinutes: authMethodsConfig.otpExpiryMinutes || 15,
+      },
+      onLog: recordOutboxEntry,
+    });
+    res.json({
+      entry,
+      previewHtml: renderPetalEmailHtml(overrideTpl, {
+        name: req.user?.name || 'Admin Preview',
+        email: to,
+        brandName: siteConfig?.brandName || 'Yadvi Galaxy',
+        code: '482915',
+        actionUrl: `${getExpectedOrigin(req)}/login`,
+        expiresMinutes: authMethodsConfig.otpExpiryMinutes || 15,
+      }),
+    });
+  });
+
+  app.get('/api/admin/email/outbox', requireAdmin, (_req, res) => {
+    res.json({ outbox: emailOutbox.slice(0, 60) });
+  });
+
+  app.delete('/api/admin/email/outbox', requireAdmin, (_req, res) => {
+    emailOutbox = [];
+    try {
+      if (fs.existsSync(EMAIL_OUTBOX_FILE)) fs.unlinkSync(EMAIL_OUTBOX_FILE);
+    } catch {
+      // ignore
+    }
+    res.json({ ok: true });
+  });
+
+  // --- Shared Hosting PHP + MySQL Bundle Export & Database Sync/Backup ---
+  const buildExportContext = (): HostingExportContext => {
+    const secretKeysToCheck = [
+      'GOOGLE_CLIENT_ID',
+      'GOOGLE_CLIENT_SECRET',
+      'MICROSOFT_CLIENT_ID',
+      'GITHUB_CLIENT_ID',
+      'SMTP_HOST',
+      'SMTP_USER',
+      'SMTP_PASS',
+      'GMAIL_USER',
+      'GMAIL_APP_PASSWORD',
+      'OUTLOOK_USER',
+      'RESEND_API_KEY',
+      'SENDGRID_API_KEY',
+      'MAILGUN_API_KEY',
+      'BREVO_API_KEY',
+      'POSTMARK_SERVER_TOKEN',
+      'DB_PASS',
+      'PG_PASSWORD',
+    ];
+    const configuredSecretNames = secretKeysToCheck.filter((k) =>
+      Boolean((process.env[k] || '').trim())
+    );
+    const oauthConfiguredCount = OAUTH_PROVIDER_META.filter(
+      (m) => getOAuthCredentials(m.id).configured
+    ).length;
+
+    return {
+      rootDir: ROOT_DIR,
+      dataDir: DATA_DIR,
+      siteConfig,
+      customers: Array.from(usersById.values()).map((u) => ({
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        role: getUserRole(u),
+        phone: u.phone,
+        company: u.company,
+        notes: u.notes,
+        createdAt: u.createdAt,
+      })),
+      authEmailSummary: {
+        activeEmailProvider: emailSettingsConfig.activeProvider,
+        emailPasswordEnabled: authMethodsConfig.emailPasswordEnabled,
+        registrationEnabled: authMethodsConfig.registrationEnabled,
+        forgotPasswordEnabled: authMethodsConfig.forgotPasswordEnabled,
+        magicLinkOtpEnabled: authMethodsConfig.magicLinkOtpEnabled,
+        loginDesignId: authMethodsConfig.loginDesignId,
+        oauthConfiguredCount,
+      },
+      configuredSecretNames,
+    };
+  };
+
+  app.get('/api/admin/php-bundle', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const files = buildPhpBundleFiles(buildExportContext());
+    res.json({ files });
+  });
+
+  app.get('/api/admin/download-bundle', requireAdmin, async (_req, res) => {
+    try {
+      const zipBuffer = await buildCompleteZipBuffer(buildExportContext());
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="php-website-with-db.zip"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(zipBuffer);
+    } catch (err) {
+      logSystemError(
+        'error',
+        'admin',
+        `ZIP bundle export failed: ${err instanceof Error ? err.message : 'unknown'}`,
+        '/api/admin/download-bundle'
+      );
+      res.status(500).json({ error: 'Could not generate PHP + MySQL ZIP bundle.' });
+    }
+  });
+
+  app.get('/api/admin/config-manual.pdf', requireAdmin, async (_req, res) => {
+    try {
+      const pdfBytes = await generateConfigurationManualPdf(buildExportContext());
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="Configuration-Manual.pdf"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(Buffer.from(pdfBytes));
+    } catch (err) {
+      res.status(500).json({ error: 'Could not generate PDF manual.' });
+    }
+  });
+
+  let dbSyncInFlight = false;
+
+  const buildDbSyncStatusPayload = (store = loadDbSyncStore(DATA_DIR)) => ({
+    activeEngine: 'nodejs',
+    activeLabel: 'Primary Node.js Store (JSON / CSV / SQL)',
+    targets: store.targets.map(toPublicDbSyncTarget),
+    schedule: {
+      ...store.schedule,
+      nextRunAt: computeNextScheduledRunAt(store),
+      serverClock: getServerClockLabel(),
+      serverTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    },
+    history: store.history,
+    isSyncing: dbSyncInFlight,
+    lastBackupAt: store.lastBackupAt,
+    lastSyncAt: store.lastSyncAt,
+    lastSyncSummary: store.lastSyncSummary,
+    hasLocalBackup: fs.existsSync(path.resolve(DATA_DIR, 'backups', 'latest_settings_backup.json')),
+  });
+
+  // Server-side automatic multi-DB sync scheduler (checks every 30s)
+  const dbScheduleTimer = setInterval(async () => {
+    if (dbSyncInFlight) return;
+    try {
+      const store = loadDbSyncStore(DATA_DIR);
+      const due = evaluateDueScheduledSync(store, new Date());
+      if (!due) return;
+      dbSyncInFlight = true;
+      if (due.trigger === 'daily-time' && due.slotKey) {
+        store.schedule.lastDailySlotKey = due.slotKey;
+      }
+      if (due.trigger === 'interval' || due.trigger === 'daily-time') {
+        store.schedule.lastScheduledRunAt = Date.now();
+      }
+      saveDbSyncStore(DATA_DIR, store);
+      await runMultiTargetSync({
+        store,
+        ctx: buildExportContext(),
+        sourceTargetId: store.schedule.sourceTargetId,
+        targetIds: due.targetIds,
+        trigger: due.trigger,
+      });
+      logSystemError('info', 'admin', `Auto-sync (${due.trigger}): ${store.lastSyncSummary}`, 'scheduler');
+    } catch (err) {
+      logSystemError(
+        'error',
+        'admin',
+        `Auto-sync error: ${err instanceof Error ? err.message.slice(0, 140) : 'unknown'}`,
+        'scheduler'
+      );
+    } finally {
+      dbSyncInFlight = false;
+    }
+  }, 30_000);
+  dbScheduleTimer.unref();
+
+  app.get('/api/admin/db-sync/status', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildDbSyncStatusPayload());
+  });
+
+  app.post('/api/admin/db-sync/targets', requireAdmin, jsonParser, (req, res) => {
+    const store = loadDbSyncStore(DATA_DIR);
+    if (!canAddDbTarget(store)) {
+      res.status(400).json({ error: 'Maximum of 25 sync database targets reached. Delete one before adding another.' });
+      return;
+    }
+    const created = normalizeDbSyncTarget({
+      ...(req.body || {}),
+      id: undefined,
+      builtIn: false,
+      createdAt: Date.now(),
+    });
+    if (created.engine !== 'nodejs' && (!created.host || !created.database || !created.user)) {
+      res.status(400).json({ error: 'Host, database name, and username are required for MySQL/PostgreSQL targets.' });
+      return;
+    }
+    store.targets.push(created);
+    saveDbSyncStore(DATA_DIR, store);
+    logSystemError('info', 'admin', `Added ${created.engine} sync DB: ${created.label}`, '/api/admin/db-sync/targets');
+    res.status(201).json({
+      target: toPublicDbSyncTarget(created),
+      status: buildDbSyncStatusPayload(store),
+    });
+  });
+
+  app.put('/api/admin/db-sync/targets/:id', requireAdmin, jsonParser, (req, res) => {
+    const targetId = String(req.params.id || '').trim();
+    const store = loadDbSyncStore(DATA_DIR);
+    const idx = store.targets.findIndex((t) => t.id === targetId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Sync database target not found.' });
+      return;
+    }
+    const existing = store.targets[idx];
+    const updated = normalizeDbSyncTarget({ ...(req.body || {}), id: existing.id, engine: existing.engine }, existing);
+    if (updated.engine !== 'nodejs' && (!updated.host || !updated.database || !updated.user)) {
+      res.status(400).json({ error: 'Host, database name, and username are required.' });
+      return;
+    }
+    store.targets[idx] = updated;
+    saveDbSyncStore(DATA_DIR, store);
+    res.json({
+      target: toPublicDbSyncTarget(updated),
+      status: buildDbSyncStatusPayload(store),
+    });
+  });
+
+  app.delete('/api/admin/db-sync/targets/:id', requireAdmin, (req, res) => {
+    const targetId = String(req.params.id || '').trim();
+    const store = loadDbSyncStore(DATA_DIR);
+    const target = store.targets.find((t) => t.id === targetId);
+    if (!target) {
+      res.status(404).json({ error: 'Sync database target not found.' });
+      return;
+    }
+    if (target.builtIn) {
+      res.status(400).json({ error: 'The built-in Primary Node.js Store cannot be deleted (you can pause it instead).' });
+      return;
+    }
+    store.targets = store.targets.filter((t) => t.id !== targetId);
+    if (store.schedule.sourceTargetId === targetId) {
+      store.schedule.sourceTargetId = 'local';
+    }
+    saveDbSyncStore(DATA_DIR, store);
+    logSystemError('info', 'admin', `Deleted ${target.engine} sync DB: ${target.label}`, `/api/admin/db-sync/targets/${targetId}`);
+    res.json({ ok: true, status: buildDbSyncStatusPayload(store) });
+  });
+
+  app.put('/api/admin/db-sync/schedule', requireAdmin, jsonParser, (req, res) => {
+    const store = loadDbSyncStore(DATA_DIR);
+    if (req.body?.enabled !== undefined) {
+      store.schedule.enabled = Boolean(req.body.enabled);
+    }
+    if (req.body?.defaultIntervalMinutes !== undefined) {
+      store.schedule.defaultIntervalMinutes = Math.max(
+        1,
+        Math.min(1440, Math.round(Number(req.body.defaultIntervalMinutes) || 15))
+      );
+    }
+    if (req.body?.dailyTimes !== undefined) {
+      store.schedule.dailyTimes = sanitizeDailyTimes(req.body.dailyTimes);
+    }
+    if (typeof req.body?.sourceTargetId === 'string') {
+      const cand = req.body.sourceTargetId.trim();
+      store.schedule.sourceTargetId =
+        cand === 'local' || store.targets.some((t) => t.id === cand) ? cand : 'local';
+    }
+    saveDbSyncStore(DATA_DIR, store);
+    res.json({ status: buildDbSyncStatusPayload(store) });
+  });
+
+  app.post('/api/admin/db-sync/test', requireAdmin, jsonParser, async (req, res) => {
+    const store = loadDbSyncStore(DATA_DIR);
+    const saved =
+      typeof req.body?.targetId === 'string'
+        ? store.targets.find((t) => t.id === req.body.targetId.trim())
+        : undefined;
+    const candidate = normalizeDbSyncTarget(req.body || saved || {}, saved);
+    const result = await testDbSyncTarget(candidate, DATA_DIR);
+    res.json(result);
+  });
+
+  app.post('/api/admin/db-sync/run', requireAdmin, jsonParser, async (req, res) => {
+    if (dbSyncInFlight) {
+      res.status(409).json({ error: 'Another database sync is currently running. Please wait a moment.' });
+      return;
+    }
+    const store = loadDbSyncStore(DATA_DIR);
+    const sourceTargetId =
+      typeof req.body?.sourceTargetId === 'string' && req.body.sourceTargetId.trim()
+        ? req.body.sourceTargetId.trim()
+        : store.schedule.sourceTargetId || 'local';
+    const targetIds = Array.isArray(req.body?.targetIds)
+      ? req.body.targetIds.filter((x: unknown): x is string => typeof x === 'string')
+      : undefined;
+
+    dbSyncInFlight = true;
+    try {
+      const out = await runMultiTargetSync({
+        store,
+        ctx: buildExportContext(),
+        sourceTargetId,
+        targetIds,
+        trigger: 'manual',
+      });
+      logSystemError('info', 'admin', `Ran cross-DB sync: ${store.lastSyncSummary}`, '/api/admin/db-sync/run');
+      res.json({
+        ...out,
+        status: buildDbSyncStatusPayload(store),
+      });
+    } finally {
+      dbSyncInFlight = false;
+    }
+  });
+
+  app.delete('/api/admin/db-sync/history', requireAdmin, (_req, res) => {
+    const store = loadDbSyncStore(DATA_DIR);
+    store.history = [];
+    saveDbSyncStore(DATA_DIR, store);
+    res.json({ ok: true, status: buildDbSyncStatusPayload(store) });
+  });
+
+  app.post('/api/admin/db-sync/restore', requireAdmin, (_req, res) => {
+    const backupFile = path.resolve(DATA_DIR, 'backups', 'latest_settings_backup.json');
+    if (!fs.existsSync(backupFile)) {
+      res.status(404).json({ error: 'No local JSON backup found yet. Run a sync/backup first.' });
+      return;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
+      if (parsed?.siteConfig && typeof parsed.siteConfig === 'object') {
+        siteConfig = mergeAndSanitizeSiteConfig(parsed.siteConfig, siteConfig);
+        saveSiteConfig();
+      }
+      logSystemError('info', 'admin', 'Restored site settings from latest_settings_backup.json', '/api/admin/db-sync/restore');
+      res.json({ ok: true, config: siteConfig, restoredAt: Date.now() });
+    } catch {
+      res.status(500).json({ error: 'Backup file could not be parsed.' });
+    }
+  });
+
+  // --- Ephemeral 7-Day Vault Endpoints ---
+  app.post(
+    '/api/vault/upload',
+    requireAuth,
+    express.raw({ type: '*/*', limit: `${MAX_UPLOAD_BYTES}b` }),
+    (req: AuthenticatedRequest, res) => {
+      purgeExpiredFiles();
+
+      const userFiles = Array.from(vaultFiles.values()).filter((f) => f.ownerId === req.user!.id);
+      if (userFiles.length >= MAX_FILES_PER_USER) {
+        res.status(429).json({
+          error: `Vault limit reached (${MAX_FILES_PER_USER} active files). Delete an older file or wait for auto-cleanup.`,
+        });
+        return;
+      }
+
+      const body = req.body as Buffer;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        res.status(400).json({ error: 'No file content received.' });
+        return;
+      }
+      if (body.length > MAX_UPLOAD_BYTES) {
+        res.status(413).json({ error: 'File exceeds the 40 MB limit.' });
+        return;
+      }
+
+      const rawNameHeader = String(req.headers['x-file-name'] || 'document.pdf');
+      let decodedName = rawNameHeader;
+      try {
+        decodedName = decodeURIComponent(rawNameHeader);
+      } catch {
+        decodedName = rawNameHeader;
+      }
+      const safeName = sanitizeFilename(decodedName);
+      const mimeType = sanitizeMime(String(req.headers['x-file-mime'] || 'application/octet-stream'));
+      const tool = String(req.headers['x-file-tool'] || 'studio').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'studio';
+
+      const id = crypto.randomUUID();
+      const targetPath = safeVaultPath(id);
+      if (!targetPath) {
+        res.status(500).json({ error: 'Could not allocate secure file path.' });
+        return;
+      }
+
+      try {
+        fs.writeFileSync(targetPath, body);
+      } catch {
+        res.status(500).json({ error: 'Failed to store file temporarily on the server.' });
+        return;
+      }
+
+      const now = Date.now();
+      const meta: VaultFileMeta = {
+        id,
+        ownerId: req.user!.id,
+        ownerEmail: req.user!.email,
+        originalName: safeName,
+        safeDownloadName: safeName,
+        mimeType,
+        size: body.length,
+        tool,
+        createdAt: now,
+        expiresAt: now + FILE_TTL_MS,
+        shareNonce: crypto.randomBytes(12).toString('hex'),
+        shareActive: false,
+      };
+      vaultFiles.set(id, meta);
+      saveVaultIndex();
+
+      res.status(201).json({
+        file: serializeFileMeta(meta),
+        retentionMs: FILE_TTL_MS,
+      });
+    }
+  );
+
+  app.get('/api/vault/files', requireAuth, (req: AuthenticatedRequest, res) => {
+    purgeExpiredFiles();
+    const list = Array.from(vaultFiles.values())
+      .filter((f) => f.ownerId === req.user!.id)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(serializeFileMeta);
+    res.json({ files: list, serverTime: Date.now() });
+  });
+
+  app.get('/api/vault/files/:id/download', requireAuth, (req: AuthenticatedRequest, res) => {
+    purgeExpiredFiles();
+    const meta = vaultFiles.get(String(req.params.id));
+    if (!meta || meta.ownerId !== req.user!.id) {
+      res.status(404).json({ error: 'File not found or already deleted after 7 days.' });
+      return;
+    }
+    const filePath = safeVaultPath(meta.id);
+    if (!filePath || !fs.existsSync(filePath)) {
+      deleteVaultFileFromDisk(meta.id);
+      res.status(404).json({ error: 'File has already been deleted from the server.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', meta.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${meta.safeDownloadName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(filePath);
+  });
+
+  app.post('/api/vault/files/:id/share-link', requireAuth, jsonParser, (req: AuthenticatedRequest, res) => {
+    purgeExpiredFiles();
+    const meta = vaultFiles.get(String(req.params.id));
+    if (!meta || meta.ownerId !== req.user!.id) {
+      res.status(404).json({ error: 'File not found or expired.' });
+      return;
+    }
+    meta.shareActive = true;
+    saveVaultIndex();
+
+    const shareToken = createShareToken(meta);
+    const relativePath = `/api/vault/share/${encodeURIComponent(shareToken)}`;
+    const origin = getBaseOrigin(req);
+    const shareUrl = upgradeUrlIfSsl(
+      `${origin}${relativePath}`,
+      Boolean(siteConfig.forceSsl && siteConfig.sslUpgradeAssets)
+    );
+
+    res.json({
+      shareUrl,
+      relativePath,
+      expiresAt: meta.expiresAt,
+      fileName: meta.originalName,
+    });
+  });
+
+  app.post('/api/vault/files/:id/revoke-share', requireAuth, jsonParser, (req: AuthenticatedRequest, res) => {
+    purgeExpiredFiles();
+    const meta = vaultFiles.get(String(req.params.id));
+    if (!meta || meta.ownerId !== req.user!.id) {
+      res.status(404).json({ error: 'File not found or expired.' });
+      return;
+    }
+    meta.shareNonce = crypto.randomBytes(12).toString('hex');
+    meta.shareActive = false;
+    saveVaultIndex();
+    res.json({ ok: true });
+  });
+
+  // Expiring share download endpoint for external cloud drive apps / remote upload / mobile QR
+  app.get('/api/vault/share/:shareToken', (req, res) => {
+    purgeExpiredFiles();
+    const token = String(req.params.shareToken || '');
+    const decoded = verifySignedToken<{ fid: string; nonce: string; exp: number }>(token);
+    if (!decoded || Date.now() >= decoded.exp) {
+      res.status(410).json({ error: 'This 7-day share link has expired and the file has been deleted.' });
+      return;
+    }
+    const meta = vaultFiles.get(decoded.fid);
+    if (!meta || !meta.shareActive || meta.shareNonce !== decoded.nonce || Date.now() >= meta.expiresAt) {
+      res.status(410).json({ error: 'This share link was revoked or the file has expired.' });
+      return;
+    }
+    const filePath = safeVaultPath(meta.id);
+    if (!filePath || !fs.existsSync(filePath)) {
+      deleteVaultFileFromDisk(meta.id);
+      res.status(410).json({ error: 'This file has been deleted from the server.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', meta.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${meta.safeDownloadName}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-File-Expires-At', String(meta.expiresAt));
+    res.sendFile(filePath);
+  });
+
+  app.delete('/api/vault/files/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const meta = vaultFiles.get(String(req.params.id));
+    if (!meta || meta.ownerId !== req.user!.id) {
+      res.status(404).json({ error: 'File not found or already deleted.' });
+      return;
+    }
+    deleteVaultFileFromDisk(meta.id);
+    saveVaultIndex();
+    res.json({ ok: true });
+  });
+
+  // SSRF-hardened URL-to-text fetcher for #12 HTML / URL -> PDF
+  const isPrivateAddress = (addr: string): boolean => {
+    if (net.isIPv4(addr)) {
+      const parts = addr.split('.').map(Number);
+      if (parts[0] === 10 || parts[0] === 127 || parts[0] === 0) return true;
+      if (parts[0] === 169 && parts[1] === 254) return true;
+      if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+      if (parts[0] === 192 && parts[1] === 168) return true;
+      if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+      return false;
+    }
+    const lower = addr.toLowerCase();
+    if (lower === '::1' || lower === '::' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) {
+      return true;
+    }
+    if (lower.startsWith('::ffff:')) {
+      return isPrivateAddress(lower.slice(7));
+    }
+    return false;
+  };
+
+  app.post('/api/convert/fetch-url', jsonParser, async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`url:${ip}`, 15, 60_000)) {
+      res.status(429).json({ error: 'Too many URL requests. Please wait a minute.' });
+      return;
+    }
+
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'Please enter a valid http:// or https:// URL.' });
+      return;
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      res.status(400).json({ error: 'Only http:// and https:// URLs are allowed.' });
+      return;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+      res.status(400).json({ error: 'Local or private network URLs are blocked.' });
+      return;
+    }
+
+    try {
+      if (net.isIP(host)) {
+        if (isPrivateAddress(host)) {
+          res.status(400).json({ error: 'Private IP addresses are blocked.' });
+          return;
+        }
+      } else {
+        const records = await dns.lookup(host, { all: true });
+        if (records.length === 0 || records.some((r) => isPrivateAddress(r.address))) {
+          res.status(400).json({ error: 'This hostname resolves to a blocked private address.' });
+          return;
+        }
+      }
+    } catch {
+      res.status(400).json({ error: 'Could not resolve hostname.' });
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const upstream = await fetch(parsed.toString(), {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: { 'User-Agent': 'YadviGalaxy/1.0 (+PDF-Converter)' },
+      }).finally(() => clearTimeout(timeout));
+
+      if (!upstream.ok || upstream.status >= 300) {
+        res.status(400).json({ error: `Remote server returned status ${upstream.status}.` });
+        return;
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('text/html') && !contentType.includes('text/plain')) {
+        res.status(400).json({ error: 'URL must point to an HTML or plain-text page.' });
+        return;
+      }
+
+      const raw = await upstream.text();
+      if (raw.length > 2_000_000) {
+        res.status(413).json({ error: 'Remote page exceeds the 2 MB limit.' });
+        return;
+      }
+
+      const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title = (titleMatch?.[1] || parsed.hostname).replace(/\s+/g, ' ').trim().slice(0, 120);
+      const text = raw
+        .replace(/<(script|style|noscript|svg)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|div|h1|h2|h3|h4|li|tr)>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+
+      res.json({ title, text: text.slice(0, 80_000), sourceUrl: parsed.toString() });
+    } catch {
+      res.status(400).json({ error: 'Could not fetch this URL (timeout or connection error).' });
+    }
+  });
+
+  // Error handler for oversized uploads
+  app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (err?.type === 'entity.too.large') {
+      res.status(413).json({ error: 'File exceeds the 40 MB upload limit.' });
+      return;
+    }
+    next(err);
+  });
+
+  // SEO: robots.txt & dynamic sitemap.xml listing all editors, 10 menus & all individual converters
+  app.get('/robots.txt', (req, res) => {
+    const origin = getBaseOrigin(req);
+    res.type('text/plain; charset=utf-8');
+    res.send(
+      `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\n\nSitemap: ${origin}/sitemap.xml\n`
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = getBaseOrigin(req);
+    const today = new Date().toISOString().slice(0, 10);
+    const urls = getAllSeoRoutes(siteConfig.toolOverrides, getPublishedCmsItems())
+      .map((r) => {
+        const loc = escapeHtmlAttr(`${origin}${r.path}`);
+        return `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${r.changefreq}</changefreq>\n    <priority>${r.priority}</priority>\n  </url>`;
+      })
+      .join('\n');
+    res.type('application/xml; charset=utf-8');
+    res.send(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
+    );
+  });
+
+  const isHtmlRoute = (p: string) =>
+    !p.startsWith('/api/') &&
+    !p.startsWith('/auth/') &&
+    !p.startsWith('/@') &&
+    !p.startsWith('/src/') &&
+    !p.startsWith('/node_modules/') &&
+    !path.extname(p);
+
+  const distDir = path.resolve(ROOT_DIR, 'dist');
+  const distIndexPath = path.resolve(distDir, 'index.html');
+  const serveProduction =
+    isProduction || (process.env.DISABLE_HMR !== 'true' && fs.existsSync(distIndexPath));
+
+  if (!serveProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(async (req, res, next) => {
+      if (req.method === 'GET' && isHtmlRoute(req.path) && (req.headers.accept || '').includes('text/html')) {
+        try {
+          const template = fs.readFileSync(path.resolve(ROOT_DIR, 'index.html'), 'utf8');
+          const transformed = await vite.transformIndexHtml(req.originalUrl, template);
+          const withSeo = injectRouteSeo(transformed, req.path, getBaseOrigin(req));
+          res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(withSeo);
+          return;
+        } catch (err) {
+          next(err);
+          return;
+        }
+      }
+      next();
+    });
+    app.use(vite.middlewares);
+  } else {
+    if (fs.existsSync(distIndexPath)) {
+      const distIndex = fs.readFileSync(distIndexPath, 'utf8');
+      app.use(express.static(distDir, { index: false }));
+      app.get('*', (req, res) => {
+        const withSeo = injectRouteSeo(distIndex, req.path, getBaseOrigin(req));
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(withSeo);
+      });
+    } else {
+      console.error(
+        `Missing production build at ${distIndexPath}. Run "npm run build" before starting in production mode.`
+      );
+      app.get('*', (_req, res) => {
+        res
+          .status(503)
+          .type('text/html; charset=utf-8')
+          .send(
+            '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Build Required</title></head>' +
+              '<body style="font-family:system-ui,sans-serif;padding:2rem;max-width:640px;margin:0 auto">' +
+              '<h1>Production build missing</h1>' +
+              '<p>Run <code>npm run build</code> in your hosting panel terminal (or SSH), then restart the Node.js app.</p>' +
+              '</body></html>'
+          );
+      });
+    }
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `Yadvi Galaxy server running on http://localhost:${PORT} (mode: ${serveProduction ? 'production/dist' : 'dev/vite'}, 7-day auto-delete active)`
+    );
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

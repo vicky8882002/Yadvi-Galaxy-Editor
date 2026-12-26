@@ -1,0 +1,401 @@
+export type AppTab =
+  | 'home'
+  | 'pdf-editor'
+  | 'word-studio'
+  | 'converter'
+  | 'bg-remover'
+  | 'resizer'
+  | 'vault'
+  | 'blog'
+  | 'post'
+  | 'page'
+  | 'admin'
+  | 'auth';
+
+export type UserRole = 'admin' | 'customer';
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  phone?: string;
+  company?: string;
+  notes?: string;
+  createdAt: number;
+}
+
+export interface VaultFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  tool: string;
+  createdAt: number;
+  expiresAt: number;
+  remainingMs: number;
+  shareActive: boolean;
+}
+
+export interface AdminVaultFile extends VaultFile {
+  ownerId: string;
+  ownerName: string;
+  ownerEmail: string;
+}
+
+export interface AdminCustomerRecord {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  phone: string;
+  company: string;
+  notes: string;
+  createdAt: number;
+  activeFiles: number;
+  activeBytes: number;
+}
+
+export interface SystemErrorLog {
+  id: string;
+  timestamp: number;
+  level: 'error' | 'warn' | 'info';
+  source: 'server' | 'client' | 'auth' | 'vault' | 'converter' | 'admin';
+  message: string;
+  path?: string;
+}
+
+export type AdPlacementId =
+  | 'header_below'
+  | 'home_mid'
+  | 'converter_top'
+  | 'editor_below'
+  | 'sidebar_slot'
+  | 'footer_above';
+
+export type AdFormat = 'auto' | 'horizontal' | 'rectangle' | 'vertical';
+
+export interface AdSlotConfig {
+  id: AdPlacementId;
+  label: string;
+  shortcode: string;
+  enabled: boolean;
+  slotId: string;
+  format: AdFormat;
+  fullWidthResponsive: boolean;
+  houseTitle?: string;
+  houseUrl?: string;
+}
+
+export interface FooterLinkItem {
+  label: string;
+  url: string;
+}
+
+export interface HeaderMenuItem {
+  id: string;
+  label: string;
+  url: string;
+  icon?: string;
+  color?: string;
+  activeColor?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  openInNewTab?: boolean;
+  visible?: boolean;
+  description?: string;
+  children?: HeaderMenuItem[];
+}
+
+export interface ToolOverride {
+  title?: string;
+  slug?: string;
+  description?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+}
+
+export type CmsContentType = 'post' | 'page';
+export type CmsContentStatus = 'published' | 'draft';
+
+export interface CmsContentItem {
+  id: string;
+  type: CmsContentType;
+  title: string;
+  slug: string;
+  excerpt: string;
+  contentHtml: string;
+  featuredImage: string;
+  videoUrl: string;
+  category: string;
+  tags: string[];
+  author: string;
+  status: CmsContentStatus;
+  seoTitle: string;
+  seoDescription: string;
+  showInFooter?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  publishedAt?: number;
+}
+
+export interface SiteConfig {
+  brandName: string;
+  brandFirst: string;
+  brandAccent: string;
+  accentColor: 'rose' | 'indigo' | 'emerald' | 'amber' | 'slate';
+  logoUrl: string;
+  announcementEnabled: boolean;
+  announcementText: string;
+  announcementUrl: string;
+  heroBadge: string;
+  heroTitle: string;
+  heroSubtitle: string;
+  heroPrimaryCta: string;
+  heroSecondaryCta: string;
+  heroImageUrl: string;
+  footerTagline: string;
+  footerCopyright: string;
+  contactEmail: string;
+  footerLinks: FooterLinkItem[];
+  seoDefaultTitle: string;
+  seoDefaultDescription: string;
+  adsenseEnabled: boolean;
+  adsenseClientId: string;
+  adSlots: AdSlotConfig[];
+  forceSsl: boolean;
+  sslUpgradeAssets: boolean;
+  sslHstsEnabled: boolean;
+  headerMenu?: HeaderMenuItem[];
+  toolOverrides?: Record<string, ToolOverride>;
+  loginDesignId?: string;
+  updatedAt: number;
+}
+
+export interface PendingSharePayload {
+  blob: Blob;
+  name: string;
+  mimeType: string;
+  tool: string;
+  vaultFile?: VaultFile;
+}
+
+export interface PendingAuthAction {
+  label: string;
+  run: (token: string, user: AuthUser) => Promise<void> | void;
+}
+
+export type OAuthProviderId =
+  | 'google'
+  | 'microsoft'
+  | 'github'
+  | 'apple'
+  | 'facebook'
+  | 'discord'
+  | 'twitter'
+  | 'linkedin'
+  | 'yahoo'
+  | 'slack';
+
+export interface OAuthProviderToggle {
+  id: OAuthProviderId;
+  label: string;
+  enabled: boolean;
+  order: number;
+  buttonText: string;
+  note?: string;
+}
+
+export interface AuthMethodsConfig {
+  emailPasswordEnabled: boolean;
+  registrationEnabled: boolean;
+  forgotPasswordEnabled: boolean;
+  magicLinkOtpEnabled: boolean;
+  otpExpiryMinutes: number;
+  resetExpiryMinutes: number;
+  requireVerificationNotice: boolean;
+  loginDesignId: string;
+  oauthProviders: OAuthProviderToggle[];
+  updatedAt: number;
+}
+
+export interface PublicOAuthProviderInfo {
+  id: OAuthProviderId;
+  label: string;
+  buttonText: string;
+  enabled: boolean;
+  configured: boolean;
+  order: number;
+}
+
+export interface PublicAuthConfig {
+  emailPasswordEnabled: boolean;
+  registrationEnabled: boolean;
+  forgotPasswordEnabled: boolean;
+  magicLinkOtpEnabled: boolean;
+  loginDesignId: string;
+  oauthProviders: PublicOAuthProviderInfo[];
+}
+
+export type EmailProviderId =
+  | 'preview_outbox'
+  | 'custom_smtp'
+  | 'gmail_smtp'
+  | 'outlook_smtp'
+  | 'yahoo_smtp'
+  | 'zoho_smtp'
+  | 'icloud_smtp'
+  | 'amazon_ses_smtp'
+  | 'resend'
+  | 'sendgrid'
+  | 'mailgun'
+  | 'brevo'
+  | 'postmark'
+  | 'mailjet'
+  | 'outlook_graph';
+
+export interface EmailSettingsConfig {
+  activeProvider: EmailProviderId;
+  fromName: string;
+  fromEmail: string;
+  replyTo: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  mailgunDomain: string;
+  mailgunRegion: 'us' | 'eu';
+  updatedAt: number;
+}
+
+export type EmailTemplateId =
+  | 'signin_code'
+  | 'signup_welcome'
+  | 'forgot_password'
+  | 'password_changed';
+
+export type EmailLayoutPresetId =
+  | 'petal_minimal'
+  | 'petal_brand_header'
+  | 'petal_soft_gradient'
+  | 'petal_split_accent'
+  | 'petal_editorial'
+  | 'petal_dark_card'
+  | 'petal_outline'
+  | 'petal_badge_center'
+  | 'petal_compact'
+  | 'petal_two_col_footer';
+
+export interface EmailTemplateConfig {
+  id: EmailTemplateId;
+  label: string;
+  layout: EmailLayoutPresetId;
+  subject: string;
+  preheader: string;
+  badgeText: string;
+  greeting: string;
+  heading: string;
+  bodyText: string;
+  secondaryText: string;
+  ctaLabel: string;
+  footerNote: string;
+  brandColor: string;
+  bgColor: string;
+  cardBgColor: string;
+  textColor: string;
+  buttonTextColor: string;
+  logoUrl: string;
+  borderRadius: number;
+  showCodeBox: boolean;
+  fontFamily: 'system' | 'inter' | 'georgia' | 'mono';
+}
+
+export interface EmailTemplatesMap {
+  signin_code: EmailTemplateConfig;
+  signup_welcome: EmailTemplateConfig;
+  forgot_password: EmailTemplateConfig;
+  password_changed: EmailTemplateConfig;
+}
+
+export interface EmailOutboxEntry {
+  id: string;
+  timestamp: number;
+  to: string;
+  from: string;
+  subject: string;
+  templateId: EmailTemplateId | 'test';
+  provider: EmailProviderId;
+  status: 'captured' | 'sent' | 'failed';
+  error?: string;
+  html: string;
+}
+
+export interface AdminProviderStatusItem {
+  id: string;
+  label: string;
+  envVars: Array<{ name: string; configured: boolean }>;
+  configured: boolean;
+}
+
+export type LoginDesignCategory =
+  | 'Minimal'
+  | 'Corporate'
+  | 'Gradient'
+  | 'Dark'
+  | 'Editorial'
+  | 'Split'
+  | 'Glass'
+  | 'Creative'
+  | 'Warm'
+  | 'Tech';
+
+export type LoginLayoutType =
+  | 'centered'
+  | 'split-left'
+  | 'split-right'
+  | 'floating-card'
+  | 'minimal-line'
+  | 'framed-border'
+  | 'top-banner'
+  | 'glass-overlay'
+  | 'editorial-grid'
+  | 'offset-right';
+
+export type LoginBgPattern =
+  | 'solid'
+  | 'mesh-gradient'
+  | 'dot-grid'
+  | 'line-grid'
+  | 'radial-glow'
+  | 'stripe'
+  | 'wave-band'
+  | 'spotlight'
+  | 'duotone'
+  | 'paper-grain';
+
+export type LoginCardShape = 'sharp' | 'soft' | 'rounded' | 'pill' | 'outlined' | 'elevated' | 'flat';
+
+export interface LoginDesignSpec {
+  id: string;
+  index: number;
+  name: string;
+  category: LoginDesignCategory;
+  description: string;
+  isDark: boolean;
+  layout: LoginLayoutType;
+  bgPattern: LoginBgPattern;
+  cardShape: LoginCardShape;
+  fontStyle: 'sans' | 'serif' | 'mono' | 'display';
+  primaryColor: string;
+  secondaryColor: string;
+  pageBg: string;
+  cardBg: string;
+  panelBg: string;
+  textColor: string;
+  mutedColor: string;
+  borderColor: string;
+  buttonText: string;
+  tagline: string;
+  badge: string;
+}
+

@@ -1,0 +1,6 @@
+{
+  "name": "FolioMint",
+  "description": "All-in-one PDF editor with 1,000+ Google Fonts, Word editor, format converter, batch background remover, precision image resizer, free cloud drive sharing, user login, dark mode, and 7-day auto-delete file storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
