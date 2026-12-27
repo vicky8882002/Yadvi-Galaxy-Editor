@@ -799,6 +799,80 @@ export async function syncLiveCurrencyRates(dataDir: string): Promise<FxSyncResu
   return { ok: true, source, updatedCount, store };
 }
 
+function convertMoneyValue(
+  amount: number,
+  oldRate: number,
+  newRate: number,
+  targetDecimals: number
+): number {
+  if (!Number.isFinite(amount) || amount <= 0 || oldRate <= 0 || newRate <= 0) return amount;
+  const usd = amount / oldRate;
+  const converted = usd * newRate;
+  const factor = Math.pow(10, Math.max(0, Math.min(3, targetDecimals)));
+  return Math.round(converted * factor) / factor;
+}
+
+export function convertAllCatalogPrices(
+  store: EcommerceStore,
+  oldDefaultCode: string,
+  newDefaultCode: string
+): { convertedCount: number; factor: number } {
+  const oldCur = store.currencies.find((c) => c.code === oldDefaultCode.toUpperCase());
+  const newCur = store.currencies.find((c) => c.code === newDefaultCode.toUpperCase());
+  if (!oldCur || !newCur || oldCur.rateFromUsd <= 0 || newCur.rateFromUsd <= 0) {
+    return { convertedCount: 0, factor: 1 };
+  }
+  const factor = newCur.rateFromUsd / oldCur.rateFromUsd;
+  const dec = Math.max(0, Math.min(3, newCur.decimals ?? 2));
+  let convertedCount = 0;
+
+  store.plans = store.plans.map((p) => {
+    if (p.interval === 'free' || p.price <= 0) return p;
+    convertedCount += 1;
+    return { ...p, price: convertMoneyValue(p.price, oldCur.rateFromUsd, newCur.rateFromUsd, dec) };
+  });
+
+  store.products = store.products.map((prod) => {
+    let next = { ...prod };
+    if (prod.price > 0) {
+      convertedCount += 1;
+      next.price = convertMoneyValue(prod.price, oldCur.rateFromUsd, newCur.rateFromUsd, dec);
+    }
+    if (typeof prod.comparePrice === 'number' && prod.comparePrice > 0) {
+      next.comparePrice = convertMoneyValue(prod.comparePrice, oldCur.rateFromUsd, newCur.rateFromUsd, dec);
+    }
+    if (prod.subscriptionOverride && prod.subscriptionOverride.price > 0) {
+      convertedCount += 1;
+      next.subscriptionOverride = {
+        ...prod.subscriptionOverride,
+        price: convertMoneyValue(prod.subscriptionOverride.price, oldCur.rateFromUsd, newCur.rateFromUsd, dec),
+      };
+    }
+    return next;
+  });
+
+  if (store.rules.oneTimeUnlockPrice > 0) {
+    convertedCount += 1;
+    store.rules.oneTimeUnlockPrice = convertMoneyValue(
+      store.rules.oneTimeUnlockPrice,
+      oldCur.rateFromUsd,
+      newCur.rateFromUsd,
+      dec
+    );
+  }
+  if (store.rules.highCompressionPrice > 0) {
+    convertedCount += 1;
+    store.rules.highCompressionPrice = convertMoneyValue(
+      store.rules.highCompressionPrice,
+      oldCur.rateFromUsd,
+      newCur.rateFromUsd,
+      dec
+    );
+  }
+
+  return { convertedCount, factor };
+}
+
 export function loadEcommerceStore(dataDir: string): EcommerceStore {
   const file = storeFilePath(dataDir);
   try {

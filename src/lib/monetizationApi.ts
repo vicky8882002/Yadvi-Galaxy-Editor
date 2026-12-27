@@ -251,8 +251,9 @@ export async function apiAdminSaveCurrencies(
     currencies?: CurrencyEntry[];
     autoSyncEnabled?: boolean;
     intervalHours?: number;
+    convertPrices?: boolean;
   }
-): Promise<AdminEcommerceStateResponse> {
+): Promise<AdminEcommerceStateResponse & { convertedPrices?: boolean; convertedCount?: number }> {
   return req('/api/admin/ecommerce/currencies', {
     method: 'PUT',
     headers: authHeaders(token, true),

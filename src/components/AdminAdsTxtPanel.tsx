@@ -15,6 +15,8 @@ interface AdminAdsTxtPanelProps {
   adsenseClientId: string;
   value: string;
   onChange: (next: string) => void;
+  onSaveNow?: (patch: { adsenseClientId?: string; adsTxtContent?: string }) => Promise<void> | void;
+  saving?: boolean;
   onNotify?: (msg: string, type?: 'ok' | 'err') => void;
 }
 
@@ -205,6 +207,8 @@ export const AdminAdsTxtPanel: React.FC<AdminAdsTxtPanelProps> = ({
   adsenseClientId,
   value,
   onChange,
+  onSaveNow,
+  saving = false,
   onNotify,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -235,9 +239,9 @@ export const AdminAdsTxtPanel: React.FC<AdminAdsTxtPanelProps> = ({
     onChange(trimmed ? `${trimmed}\n${line}` : line);
   };
 
-  const handleGenerateAdsense = () => {
+  const handleGenerateAdsense = async () => {
     if (!configuredPubId) {
-      onNotify?.('Enter a valid Google AdSense Publisher ID (ca-pub-...) above first.', 'err');
+      onNotify?.('Enter a valid Google AdSense Publisher ID (ca-pub-... or pub-...) above first.', 'err');
       return;
     }
     const adsenseLine = `google.com, ${configuredPubId}, DIRECT, f08c47fec0942fa0`;
@@ -246,12 +250,33 @@ export const AdminAdsTxtPanel: React.FC<AdminAdsTxtPanelProps> = ({
       .split('\n')
       .filter((l) => l.trim().length > 0);
     const hasLine = existingLines.some((l) => l.toLowerCase().includes(configuredPubId.toLowerCase()));
-    if (hasLine) {
-      onNotify?.('Your Google AdSense line is already included.', 'ok');
-      return;
+    const nextContent = hasLine ? value : [adsenseLine, ...existingLines].join('\n');
+    onChange(nextContent);
+    if (onSaveNow) {
+      await onSaveNow({
+        adsenseClientId: `ca-${configuredPubId}`,
+        adsTxtContent: nextContent,
+      });
+    } else {
+      onNotify?.('Google AdSense verification line added. Click Save Changes to publish /ads.txt.', 'ok');
     }
-    onChange([adsenseLine, ...existingLines].join('\n'));
-    onNotify?.('Google AdSense verification line added. Click Save Changes to publish /ads.txt.', 'ok');
+  };
+
+  const handleSaveAdsTxtNow = async () => {
+    if (!onSaveNow) return;
+    const normalizedClient = configuredPubId ? `ca-${configuredPubId}` : adsenseClientId.trim();
+    const contentToSave = value.trim()
+      ? value
+      : configuredPubId
+        ? `google.com, ${configuredPubId}, DIRECT, f08c47fec0942fa0`
+        : '';
+    if (contentToSave && contentToSave !== value) {
+      onChange(contentToSave);
+    }
+    await onSaveNow({
+      adsenseClientId: normalizedClient,
+      adsTxtContent: contentToSave,
+    });
   };
 
   const handleCopy = async () => {
@@ -351,14 +376,27 @@ export const AdminAdsTxtPanel: React.FC<AdminAdsTxtPanelProps> = ({
                   : `Valid ads.txt (${validation.sellerLines} seller line${validation.sellerLines === 1 ? '' : 's'}). Remember to click Save Changes.`}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={handleGenerateAdsense}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 cursor-pointer"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          Auto-Generate AdSense Line
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleGenerateAdsense()}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Auto-Generate &amp; Save AdSense Line
+          </button>
+          {onSaveNow && (
+            <button
+              type="button"
+              onClick={() => void handleSaveAdsTxtNow()}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              {saving ? 'Saving...' : 'Save ads.txt Now'}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Quick-add ad network presets */}

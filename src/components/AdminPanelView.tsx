@@ -33,9 +33,11 @@ import {
   FileText,
   ShoppingBag,
   LayoutTemplate,
+  Database,
 } from 'lucide-react';
 import { AdminAuthEmailPanels } from './AdminAuthEmailPanels';
 import { AdminPhpExportPanel } from './AdminPhpExportPanel';
+import { AdminBackupRestoreFailoverPanel } from './AdminBackupRestoreFailoverPanel';
 import { AdminMenuBuilderPanel } from './AdminMenuBuilderPanel';
 import { AdminCmsPanel } from './AdminCmsPanel';
 import { AdminToolSlugsPanel } from './AdminToolSlugsPanel';
@@ -95,7 +97,8 @@ type AdminSection =
   | 'email-providers'
   | 'email-designer'
   | 'login-designs'
-  | 'php-export';
+  | 'php-export'
+  | 'backups-failover';
 
 const ADMIN_SECTION_STORAGE_KEY = 'yadvi-galaxy-admin-section';
 const ADMIN_AUTO_REFRESH_KEY = 'yadvi-galaxy-admin-auto-refresh';
@@ -119,6 +122,7 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
   'email-designer',
   'login-designs',
   'php-export',
+  'backups-failover',
 ]);
 
 function readInitialAdminSection(): AdminSection {
@@ -697,6 +701,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     { id: 'email-designer', label: 'Email Designer', icon: Sparkles },
     { id: 'login-designs', label: 'Login Designs (200)', icon: LayoutGrid, badge: 200 },
     { id: 'php-export', label: 'PHP + MySQL Export', icon: FileArchive },
+    { id: 'backups-failover', label: 'Backups (30d) & Failover', icon: Database },
     { id: 'customers', label: 'Customers', icon: Users, badge: stats?.totalCustomers || 0 },
     { id: 'files', label: 'Customer Files', icon: HardDrive, badge: stats?.activeFiles || 0 },
     { id: 'logs', label: 'Error Logs', icon: AlertTriangle, badge: stats?.errorCount || 0 },
@@ -1423,12 +1428,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </label>
               </div>
               <label className="block space-y-1 max-w-md">
-                <span className="font-medium">Publisher ID (data-ad-client)</span>
+                <span className="font-medium">Publisher ID (accepts ca-pub-... or pub-...)</span>
                 <input
                   type="text"
                   value={draft.adsenseClientId}
                   onChange={(e) => setDraft((d) => ({ ...d, adsenseClientId: e.target.value.trim() }))}
-                  placeholder="ca-pub-1234567890123456"
+                  placeholder="ca-pub-1234567890123456 or pub-1234567890123456"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
                 />
               </label>
@@ -1475,6 +1480,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               adsenseClientId={draft.adsenseClientId}
               value={draft.adsTxtContent || ''}
               onChange={(val) => setDraft((d) => ({ ...d, adsTxtContent: val }))}
+              onSaveNow={(patch) => handleSaveSettings({ ...draft, ...patch })}
+              saving={busy}
               onNotify={flash}
             />
 
@@ -1985,6 +1992,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           <AdminPhpExportPanel
             token={token}
             brandName={siteConfig.brandName}
+            onConfigRestored={(next) => {
+              setDraft(next);
+              onConfigSaved(next);
+            }}
+            onNotify={flash}
+          />
+        )}
+
+        {section === 'backups-failover' && token && (
+          <AdminBackupRestoreFailoverPanel
+            token={token}
             onConfigRestored={(next) => {
               setDraft(next);
               onConfigSaved(next);

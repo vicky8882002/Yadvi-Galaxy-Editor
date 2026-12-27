@@ -10,6 +10,8 @@ import {
   AlertCircle,
   Globe,
   CheckCircle2,
+  ArrowRight,
+  X,
 } from 'lucide-react';
 import type { CurrencyEntry, FxSyncMeta } from '../types';
 import {
@@ -68,8 +70,10 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
   onNotifyRef.current = onNotify;
   onUpdatedRef.current = onUpdated;
 
+  const serverDefaultCode = (defaultCurrencyCode || 'USD').toUpperCase();
   const [draft, setDraft] = useState<CurrencyEntry[]>(() => mergeCurrenciesWithDefaults(currencies));
-  const [defaultCode, setDefaultCode] = useState<string>((defaultCurrencyCode || 'USD').toUpperCase());
+  const [defaultCode, setDefaultCode] = useState<string>(serverDefaultCode);
+  const [pendingDefaultModal, setPendingDefaultModal] = useState<string | null>(null);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(fxSync?.autoSyncEnabled ?? true);
   const [intervalHours, setIntervalHours] = useState<number>(fxSync?.intervalHours ?? 24);
   const [search, setSearch] = useState('');
@@ -116,9 +120,49 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
   };
 
   const handleSetDefault = (code: string) => {
-    setDirty(true);
-    setDefaultCode(code);
-    setDraft((prev) => prev.map((c) => (c.code === code ? { ...c, enabled: true } : c)));
+    const upper = code.toUpperCase();
+    if (upper === serverDefaultCode) {
+      setDefaultCode(upper);
+      return;
+    }
+    setPendingDefaultModal(upper);
+  };
+
+  const commitSave = async (targetDefaultCode: string, convertPrices: boolean) => {
+    setSaving(true);
+    try {
+      const normalized = draft.map((c) => ({
+        ...c,
+        rateFromUsd: c.code === 'USD' ? 1 : c.rateFromUsd > 0 ? c.rateFromUsd : 1,
+        enabled: c.code === targetDefaultCode ? true : c.enabled,
+      }));
+      const next = await apiAdminSaveCurrencies(token, {
+        defaultCurrencyCode: targetDefaultCode,
+        currencies: normalized,
+        autoSyncEnabled,
+        intervalHours,
+        convertPrices,
+      });
+      setDefaultCode(targetDefaultCode);
+      setPendingDefaultModal(null);
+      setDirty(false);
+      onUpdatedRef.current(next);
+      if (convertPrices && next.convertedPrices) {
+        onNotifyRef.current(
+          `Default currency changed to ${targetDefaultCode} and converted ${next.convertedCount || 0} subscription, product & unlock prices!`,
+          'ok'
+        );
+      } else {
+        onNotifyRef.current(
+          `Saved ${enabledCount} enabled currencies. Default currency set to ${targetDefaultCode}.`,
+          'ok'
+        );
+      }
+    } catch (err: any) {
+      onNotifyRef.current(err?.message || 'Failed to save currencies.', 'err');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleRateChange = (code: string, rawVal: string) => {
@@ -143,27 +187,11 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
   };
 
   const handleSave = async () => {
-    setSaving(true);
-    try {
-      const normalized = draft.map((c) => ({
-        ...c,
-        rateFromUsd: c.code === 'USD' ? 1 : c.rateFromUsd > 0 ? c.rateFromUsd : 1,
-        enabled: c.code === defaultCode ? true : c.enabled,
-      }));
-      const next = await apiAdminSaveCurrencies(token, {
-        defaultCurrencyCode: defaultCode,
-        currencies: normalized,
-        autoSyncEnabled,
-        intervalHours,
-      });
-      setDirty(false);
-      onUpdatedRef.current(next);
-      onNotifyRef.current(`Saved ${enabledCount} enabled currencies. Default set to ${defaultCode}.`, 'ok');
-    } catch (err: any) {
-      onNotifyRef.current(err?.message || 'Failed to save currencies.', 'err');
-    } finally {
-      setSaving(false);
+    if (defaultCode !== serverDefaultCode) {
+      setPendingDefaultModal(defaultCode);
+      return;
     }
+    await commitSave(defaultCode, false);
   };
 
   const handleSyncLive = async () => {
@@ -463,6 +491,103 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Confirmation Modal when Default Currency changes */}
+      {pendingDefaultModal && (() => {
+        const oldCur = draft.find((c) => c.code === serverDefaultCode) || draft[0];
+        const newCur = draft.find((c) => c.code === pendingDefaultModal) || draft[0];
+        const ratio = oldCur.rateFromUsd > 0 ? newCur.rateFromUsd / oldCur.rateFromUsd : 1;
+        const fmtSample = (amt: number, dec = newCur.decimals ?? 2) => {
+          const v = amt * ratio;
+          return `${newCur.symbol}${v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+        };
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Convert All Subscription &amp; Product Prices?
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    You are changing the store&apos;s default base currency:
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingDefaultModal(null)}
+                  className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3.5 flex items-center justify-center gap-3 text-sm font-bold">
+                <span>
+                  {oldCur.code} ({oldCur.symbol})
+                </span>
+                <ArrowRight className="w-4 h-4 text-rose-600" />
+                <span className="text-rose-600 dark:text-rose-400">
+                  {newCur.code} ({newCur.symbol})
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5 text-xs">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Conversion Preview (1 {oldCur.code} = {ratio.toFixed(ratio >= 10 ? 2 : 4)} {newCur.code})
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Sample {oldCur.symbol}9.99 plan</span>
+                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                    {oldCur.symbol}9.99 → {fmtSample(9.99)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600 dark:text-slate-400">Sample {oldCur.symbol}1.99 unlock</span>
+                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                    {oldCur.symbol}1.99 → {fmtSample(1.99)}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Choose <strong>Yes, Convert All Prices</strong> to automatically recalculate all subscription plans, shop products, per-product subscription overrides, and one-time unlock prices. Or keep the existing numbers and only switch the currency code/symbol.
+              </p>
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void commitSave(pendingDefaultModal, true)}
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                >
+                  {saving ? 'Converting & Saving...' : `Yes, Convert All Prices to ${newCur.code}`}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void commitSave(pendingDefaultModal, false)}
+                  className="w-full py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold cursor-pointer"
+                >
+                  No, Change Currency Only (Keep Numbers)
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setPendingDefaultModal(null)}
+                  className="w-full py-2 rounded-xl text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 text-xs font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

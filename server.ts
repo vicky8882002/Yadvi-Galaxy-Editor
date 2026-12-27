@@ -68,6 +68,7 @@ import {
   buildSandboxViewStore,
   computeMemberStatus,
   consumeDownloadQuota,
+  convertAllCatalogPrices,
   createDefaultSandboxStore,
   createOrderFromServerCatalog,
   createSandboxOrder,
@@ -89,6 +90,23 @@ import {
   type SandboxPersonaId,
   type SandboxStore,
 } from './server/ecommerceService.ts';
+import {
+  BACKUP_RETENTION_DAYS,
+  BACKUP_TABLES,
+  applyTableRestore,
+  createBackupSnapshot,
+  deleteBackupSnapshot,
+  isValidBackupTableKey,
+  listBackupSnapshots,
+  loadBackupSnapshot,
+  loadFailoverStore,
+  logFailoverEvent,
+  previewRestoreDiff,
+  saveFailoverStore,
+  type BackupTableKey,
+  type InsertPosition,
+  type RestoreMode,
+} from './server/backupFailoverService.ts';
 import type {
   AdFormat,
   AdPlacementId,
@@ -1011,7 +1029,11 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     : base.accentColor;
 
   const clientIdRaw = typeof raw?.adsenseClientId === 'string' ? raw.adsenseClientId.trim() : base.adsenseClientId;
-  const adsenseClientId = /^ca-pub-\d{10,20}$/.test(clientIdRaw) ? clientIdRaw : '';
+  let adsenseClientId = '';
+  const caPubMatch = /(?:ca-)?(pub-\d{10,20})/i.exec(clientIdRaw);
+  if (caPubMatch) {
+    adsenseClientId = `ca-${caPubMatch[1].toLowerCase()}`;
+  }
 
   const incomingSlots = Array.isArray(raw?.adSlots) ? raw.adSlots : [];
   const adSlots = DEFAULT_SITE_CONFIG.adSlots.map((def) => {
@@ -1226,10 +1248,18 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     seoDefaultDescription: cleanStr(raw?.seoDefaultDescription, base.seoDefaultDescription, 170),
     adsenseEnabled: raw?.adsenseEnabled !== undefined ? Boolean(raw.adsenseEnabled) : base.adsenseEnabled,
     adsenseClientId,
-    adsTxtContent:
-      raw?.adsTxtContent !== undefined
-        ? sanitizeAdsTxtContent(raw.adsTxtContent)
-        : base.adsTxtContent || '',
+    adsTxtContent: (() => {
+      const provided =
+        raw?.adsTxtContent !== undefined
+          ? sanitizeAdsTxtContent(raw.adsTxtContent)
+          : base.adsTxtContent || '';
+      if (provided.trim()) return provided;
+      if (adsenseClientId) {
+        const pubOnly = adsenseClientId.replace(/^ca-/i, '');
+        return `google.com, ${pubOnly}, DIRECT, f08c47fec0942fa0`;
+      }
+      return '';
+    })(),
     adSlots,
     forceSsl: false,
     sslUpgradeAssets:
@@ -3458,6 +3488,449 @@ async function startServer() {
     }
   });
 
+  // --- 30-Day Rotating Backup Store, Granular Restore & Auto-Failover Recovery Sync ---
+  const collectLiveBackupTables = (): Record<BackupTableKey, any> => {
+    const eco = loadEcommerceStore(DATA_DIR);
+    return {
+      siteConfig,
+      users: Array.from(usersById.values()),
+      cmsItems: Array.from(cmsItems.values()),
+      ecommerce_rules: eco.rules,
+      ecommerce_plans: eco.plans,
+      ecommerce_products: eco.products,
+      ecommerce_orders: eco.orders,
+      ecommerce_entitlements: Object.values(eco.entitlements),
+      ecommerce_currencies: eco.currencies,
+      errorLogs: errorLogs.slice(0, 500),
+    };
+  };
+
+  const applyRestoredTableToLive = (tableKey: BackupTableKey, nextVal: any) => {
+    if (tableKey === 'siteConfig') {
+      siteConfig = mergeAndSanitizeSiteConfig(nextVal, siteConfig);
+      saveSiteConfig();
+      return;
+    }
+    if (tableKey === 'users' && Array.isArray(nextVal)) {
+      usersById.clear();
+      usersByEmail.clear();
+      for (const u of nextVal) {
+        if (u && typeof u.id === 'string' && typeof u.email === 'string') {
+          usersById.set(u.id, u);
+          usersByEmail.set(u.email.toLowerCase(), u);
+        }
+      }
+      saveUsers();
+      return;
+    }
+    if (tableKey === 'cmsItems' && Array.isArray(nextVal)) {
+      cmsItems.clear();
+      for (const it of nextVal) {
+        if (it && typeof it.id === 'string' && typeof it.slug === 'string') {
+          cmsItems.set(it.id, it);
+        }
+      }
+      saveCmsContent();
+      return;
+    }
+    if (tableKey === 'errorLogs' && Array.isArray(nextVal)) {
+      errorLogs = nextVal.slice(0, 500);
+      saveErrorLogs();
+      return;
+    }
+    const eco = loadEcommerceStore(DATA_DIR);
+    if (tableKey === 'ecommerce_rules' && nextVal && typeof nextVal === 'object') {
+      eco.rules = sanitizeRules(nextVal, eco.rules);
+    } else if (tableKey === 'ecommerce_plans' && Array.isArray(nextVal)) {
+      eco.plans = nextVal.map((p: any) => sanitizePlan(p));
+    } else if (tableKey === 'ecommerce_products' && Array.isArray(nextVal)) {
+      eco.products = nextVal.map((p: any) => sanitizeProduct(p));
+    } else if (tableKey === 'ecommerce_orders' && Array.isArray(nextVal)) {
+      eco.orders = nextVal.slice(0, 1000);
+    } else if (tableKey === 'ecommerce_entitlements' && Array.isArray(nextVal)) {
+      const map: Record<string, any> = {};
+      for (const ent of nextVal) {
+        if (ent && typeof ent.key === 'string') map[ent.key] = ent;
+      }
+      eco.entitlements = map;
+    } else if (tableKey === 'ecommerce_currencies' && Array.isArray(nextVal)) {
+      eco.currencies = sanitizeCurrencies(nextVal, eco.rules.currencyCode);
+    }
+    saveEcommerceStore(DATA_DIR, eco);
+  };
+
+  app.get('/api/admin/backups', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const fo = loadFailoverStore(DATA_DIR);
+    const liveTables = collectLiveBackupTables();
+    const currentCounts: Record<string, number> = {};
+    for (const def of BACKUP_TABLES) {
+      const v = liveTables[def.key];
+      currentCounts[def.key] = def.kind === 'array' ? (Array.isArray(v) ? v.length : 0) : Object.keys(v || {}).length;
+    }
+    res.json({
+      retentionDays: BACKUP_RETENTION_DAYS,
+      lastAutoBackupAt: fo.lastAutoBackupAt,
+      tables: BACKUP_TABLES.map((t) => ({ ...t, currentCount: currentCounts[t.key] || 0 })),
+      backups: listBackupSnapshots(DATA_DIR),
+    });
+  });
+
+  app.post('/api/admin/backups/create', requireAdmin, jsonParser, (req, res) => {
+    const label = typeof req.body?.label === 'string' ? req.body.label.trim() : undefined;
+    const summary = createBackupSnapshot(DATA_DIR, collectLiveBackupTables(), 'manual', label);
+    logSystemError('info', 'admin', `Created 30-day backup snapshot ${summary.id}`, '/api/admin/backups/create');
+    res.status(201).json({ summary, backups: listBackupSnapshots(DATA_DIR) });
+  });
+
+  app.get('/api/admin/backups/:id/download', requireAdmin, (req, res) => {
+    const snap = loadBackupSnapshot(DATA_DIR, String(req.params.id || ''));
+    if (!snap) {
+      res.status(404).json({ error: 'Backup snapshot not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${snap.id}.json"`);
+    res.send(JSON.stringify(snap, null, 2));
+  });
+
+  app.delete('/api/admin/backups/:id', requireAdmin, (req, res) => {
+    const ok = deleteBackupSnapshot(DATA_DIR, String(req.params.id || ''));
+    if (!ok) {
+      res.status(404).json({ error: 'Backup snapshot not found.' });
+      return;
+    }
+    res.json({ ok: true, backups: listBackupSnapshots(DATA_DIR) });
+  });
+
+  app.post('/api/admin/backups/upload', requireAdmin, jsonParser, (req, res) => {
+    const incomingTables = req.body?.tables && typeof req.body.tables === 'object' ? req.body.tables : null;
+    if (!incomingTables) {
+      res.status(400).json({ error: 'Invalid backup JSON file: missing "tables" object.' });
+      return;
+    }
+    const sanitizedTables = {} as Record<BackupTableKey, any>;
+    const current = collectLiveBackupTables();
+    for (const def of BACKUP_TABLES) {
+      sanitizedTables[def.key] = incomingTables[def.key] !== undefined ? incomingTables[def.key] : current[def.key];
+    }
+    const label = typeof req.body?.label === 'string' && req.body.label.trim() ? req.body.label.trim() : 'Uploaded Backup File';
+    const summary = createBackupSnapshot(DATA_DIR, sanitizedTables, 'uploaded', label);
+    res.status(201).json({ summary, backups: listBackupSnapshots(DATA_DIR) });
+  });
+
+  app.post('/api/admin/backups/preview', requireAdmin, jsonParser, (req, res) => {
+    const backupId = String(req.body?.backupId || '').trim();
+    const rawScope = String(req.body?.scope || 'whole');
+    const rawMode = String(req.body?.mode || 'merge');
+    const mode: RestoreMode =
+      rawMode === 'replace' ? 'replace' : rawMode === 'append_new' ? 'append_new' : 'merge';
+    if (rawScope !== 'whole' && !isValidBackupTableKey(rawScope)) {
+      res.status(400).json({ error: 'Invalid table selected.' });
+      return;
+    }
+    const snap = loadBackupSnapshot(DATA_DIR, backupId);
+    if (!snap) {
+      res.status(404).json({ error: 'Backup snapshot not found.' });
+      return;
+    }
+    const diff = previewRestoreDiff(collectLiveBackupTables(), snap.tables, rawScope, mode);
+    res.json({ backupId: snap.id, backupLabel: snap.label, scope: rawScope, mode, diff });
+  });
+
+  app.post('/api/admin/backups/restore', requireAdmin, jsonParser, (req, res) => {
+    const backupId = String(req.body?.backupId || '').trim();
+    const rawScope = String(req.body?.scope || 'whole');
+    const rawMode = String(req.body?.mode || 'merge');
+    const rawPos = String(req.body?.insertPosition || 'end');
+    const mode: RestoreMode =
+      rawMode === 'replace' ? 'replace' : rawMode === 'append_new' ? 'append_new' : 'merge';
+    const insertPosition: InsertPosition =
+      rawPos === 'start' ? 'start' : rawPos === 'middle' ? 'middle' : 'end';
+
+    if (rawScope !== 'whole' && !isValidBackupTableKey(rawScope)) {
+      res.status(400).json({ error: 'Invalid restore table scope.' });
+      return;
+    }
+    const snap = loadBackupSnapshot(DATA_DIR, backupId);
+    if (!snap) {
+      res.status(404).json({ error: 'Backup snapshot not found.' });
+      return;
+    }
+
+    // ALWAYS create a Pre-Restore Safety Backup first so nothing can ever be lost
+    const currentTables = collectLiveBackupTables();
+    const safetyBackup = createBackupSnapshot(
+      DATA_DIR,
+      currentTables,
+      'pre_restore',
+      `Safety backup before restoring ${snap.id}`
+    );
+
+    const targetKeys: BackupTableKey[] =
+      rawScope === 'whole' ? BACKUP_TABLES.map((t) => t.key) : [rawScope as BackupTableKey];
+
+    for (const key of targetKeys) {
+      if (snap.tables[key] === undefined) continue;
+      const nextVal = applyTableRestore(currentTables[key], snap.tables[key], key, mode, insertPosition);
+      applyRestoredTableToLive(key, nextVal);
+    }
+
+    logSystemError(
+      'info',
+      'admin',
+      `Restored ${rawScope} (${mode}${mode === 'append_new' ? ` @ ${insertPosition}` : ''}) from ${snap.id}. Safety backup: ${safetyBackup.id}`,
+      '/api/admin/backups/restore'
+    );
+    res.json({
+      ok: true,
+      restoredScope: rawScope,
+      mode,
+      insertPosition,
+      safetyBackupId: safetyBackup.id,
+      config: siteConfig,
+      backups: listBackupSnapshots(DATA_DIR),
+    });
+  });
+
+  // --- Automatic Database Failover & Recovery Sync ---
+  const buildFailoverPayload = () => {
+    const syncStore = loadDbSyncStore(DATA_DIR);
+    const fo = loadFailoverStore(DATA_DIR);
+    const targetList = syncStore.targets.map(toPublicDbSyncTarget);
+    const validIds = new Set(targetList.map((t) => t.id));
+    if (!validIds.has(fo.activeTargetId)) fo.activeTargetId = 'local';
+    if (!validIds.has(fo.primaryTargetId)) fo.primaryTargetId = 'local';
+    const order = fo.standbyOrder.filter((id) => validIds.has(id));
+    for (const t of targetList) {
+      if (!order.includes(t.id)) order.push(t.id);
+    }
+    return {
+      ...fo,
+      standbyOrder: order,
+      targets: targetList.map((t) => ({
+        ...t,
+        health: fo.health[t.id] || {
+          targetId: t.id,
+          status: t.id === 'local' ? 'healthy' : 'unknown',
+          consecutiveFailures: 0,
+          lastCheckedAt: null,
+          lastLatencyMs: null,
+          lastError: '',
+          downSince: null,
+          needsResync: false,
+          lastResyncedAt: null,
+        },
+      })),
+    };
+  };
+
+  let failoverCheckInFlight = false;
+  const runFailoverHealthPass = async (forceCheck = false) => {
+    if (failoverCheckInFlight) return buildFailoverPayload();
+    const fo = loadFailoverStore(DATA_DIR);
+    if (!forceCheck && !fo.enabled) return buildFailoverPayload();
+
+    failoverCheckInFlight = true;
+    try {
+      const syncStore = loadDbSyncStore(DATA_DIR);
+      const validIds = new Set(syncStore.targets.map((t) => t.id));
+      const order = fo.standbyOrder.filter((id) => validIds.has(id));
+      for (const t of syncStore.targets) {
+        if (!order.includes(t.id)) order.push(t.id);
+      }
+      fo.standbyOrder = order;
+
+      for (const target of syncStore.targets) {
+        const started = Date.now();
+        const testRes = await testDbSyncTarget(target, DATA_DIR);
+        const latency = Date.now() - started;
+        const prev = fo.health[target.id] || {
+          targetId: target.id,
+          status: 'unknown' as const,
+          consecutiveFailures: 0,
+          lastCheckedAt: null,
+          lastLatencyMs: null,
+          lastError: '',
+          downSince: null,
+          needsResync: false,
+          lastResyncedAt: null,
+        };
+
+        if (testRes.ok) {
+          const wasDownOrDirty = prev.needsResync || prev.status === 'down';
+          fo.health[target.id] = {
+            ...prev,
+            status: 'healthy',
+            consecutiveFailures: 0,
+            lastCheckedAt: Date.now(),
+            lastLatencyMs: latency,
+            lastError: '',
+            downSince: null,
+          };
+
+          // Auto-resync recovered DB from the current healthy active DB
+          if (wasDownOrDirty && target.id !== fo.activeTargetId) {
+            fo.health[target.id].status = 'syncing';
+            saveFailoverStore(DATA_DIR, fo);
+            logFailoverEvent(fo, 'info', `Database "${target.label}" is back online — auto-resyncing latest data from active DB.`, fo.activeTargetId, target.id);
+            try {
+              await runMultiTargetSync({
+                store: syncStore,
+                ctx: buildExportContext(),
+                sourceTargetId: fo.activeTargetId,
+                targetIds: [target.id],
+                trigger: 'manual',
+              });
+              fo.health[target.id].status = 'healthy';
+              fo.health[target.id].needsResync = false;
+              fo.health[target.id].lastResyncedAt = Date.now();
+              logFailoverEvent(fo, 'ok', `Recovery resync complete for "${target.label}". Both databases are now synchronized.`, fo.activeTargetId, target.id);
+
+              if (fo.autoFailback && target.id === fo.primaryTargetId) {
+                const oldActive = fo.activeTargetId;
+                fo.activeTargetId = target.id;
+                logFailoverEvent(fo, 'ok', `Auto-failback switched active traffic back to primary "${target.label}".`, oldActive, target.id);
+              }
+            } catch (err: any) {
+              fo.health[target.id].status = 'degraded';
+              fo.health[target.id].lastError = String(err?.message || 'Resync failed').slice(0, 180);
+              logFailoverEvent(fo, 'warn', `Recovery resync failed for "${target.label}": ${fo.health[target.id].lastError}`);
+            }
+          }
+        } else {
+          const fails = (prev.consecutiveFailures || 0) + 1;
+          const isDown = fails >= Math.max(1, fo.failureThreshold || 2);
+          fo.health[target.id] = {
+            ...prev,
+            status: isDown ? 'down' : 'degraded',
+            consecutiveFailures: fails,
+            lastCheckedAt: Date.now(),
+            lastLatencyMs: latency,
+            lastError: String(testRes.message || 'Connection failed').slice(0, 200),
+            downSince: prev.downSince || Date.now(),
+            needsResync: isDown ? true : prev.needsResync,
+          };
+
+          // Auto-switch active DB if it went down and failover is enabled
+          if (fo.enabled && target.id === fo.activeTargetId && isDown) {
+            const nextHealthy = fo.standbyOrder.find((candId) => {
+              if (candId === target.id) return false;
+              return fo.health[candId]?.status === 'healthy';
+            }) || (target.id !== 'local' ? 'local' : null);
+
+            if (nextHealthy) {
+              const prevActive = fo.activeTargetId;
+              fo.activeTargetId = nextHealthy;
+              createBackupSnapshot(DATA_DIR, collectLiveBackupTables(), 'failover', `Auto-failover from ${prevActive} to ${nextHealthy}`);
+              logFailoverEvent(
+                fo,
+                'critical',
+                `ACTIVE DB "${target.label}" FAILED (${fails} checks). Auto-switched traffic to "${nextHealthy}" to keep website running.`,
+                prevActive,
+                nextHealthy
+              );
+              logSystemError('error', 'admin', `Auto-failover triggered: ${prevActive} → ${nextHealthy}`, 'failover');
+            }
+          }
+        }
+      }
+
+      saveFailoverStore(DATA_DIR, fo);
+    } finally {
+      failoverCheckInFlight = false;
+    }
+    return buildFailoverPayload();
+  };
+
+  app.get('/api/admin/failover/status', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildFailoverPayload());
+  });
+
+  app.put('/api/admin/failover/config', requireAdmin, jsonParser, (req, res) => {
+    const fo = loadFailoverStore(DATA_DIR);
+    if (req.body?.enabled !== undefined) fo.enabled = Boolean(req.body.enabled);
+    if (req.body?.autoFailback !== undefined) fo.autoFailback = Boolean(req.body.autoFailback);
+    if (typeof req.body?.primaryTargetId === 'string' && req.body.primaryTargetId.trim()) {
+      fo.primaryTargetId = req.body.primaryTargetId.trim();
+    }
+    if (Array.isArray(req.body?.standbyOrder)) {
+      fo.standbyOrder = req.body.standbyOrder.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0);
+    }
+    if (req.body?.failureThreshold !== undefined) {
+      fo.failureThreshold = Math.max(1, Math.min(10, Math.round(Number(req.body.failureThreshold) || 2)));
+    }
+    if (req.body?.checkIntervalSeconds !== undefined) {
+      fo.checkIntervalSeconds = Math.max(15, Math.min(3600, Math.round(Number(req.body.checkIntervalSeconds) || 60)));
+    }
+    logFailoverEvent(fo, 'info', `Updated auto-failover policy (Enabled: ${fo.enabled ? 'ON' : 'OFF'}, Threshold: ${fo.failureThreshold}).`);
+    saveFailoverStore(DATA_DIR, fo);
+    res.json(buildFailoverPayload());
+  });
+
+  app.post('/api/admin/failover/check-now', requireAdmin, async (_req, res) => {
+    const status = await runFailoverHealthPass(true);
+    res.json(status);
+  });
+
+  app.post('/api/admin/failover/switch', requireAdmin, jsonParser, (req, res) => {
+    const targetId = String(req.body?.targetId || '').trim();
+    const syncStore = loadDbSyncStore(DATA_DIR);
+    if (!syncStore.targets.some((t) => t.id === targetId)) {
+      res.status(404).json({ error: 'Selected database target not found.' });
+      return;
+    }
+    const fo = loadFailoverStore(DATA_DIR);
+    const oldId = fo.activeTargetId;
+    if (oldId !== targetId) {
+      createBackupSnapshot(DATA_DIR, collectLiveBackupTables(), 'failover', `Manual DB switch ${oldId} -> ${targetId}`);
+      fo.activeTargetId = targetId;
+      logFailoverEvent(fo, 'warn', `Admin manually switched active database from "${oldId}" to "${targetId}".`, oldId, targetId);
+      saveFailoverStore(DATA_DIR, fo);
+    }
+    res.json(buildFailoverPayload());
+  });
+
+  app.post('/api/admin/failover/resync/:targetId', requireAdmin, async (req, res) => {
+    const targetId = String(req.params.targetId || '').trim();
+    const syncStore = loadDbSyncStore(DATA_DIR);
+    const target = syncStore.targets.find((t) => t.id === targetId);
+    if (!target) {
+      res.status(404).json({ error: 'Target database not found.' });
+      return;
+    }
+    const fo = loadFailoverStore(DATA_DIR);
+    try {
+      await runMultiTargetSync({
+        store: syncStore,
+        ctx: buildExportContext(),
+        sourceTargetId: fo.activeTargetId,
+        targetIds: [targetId],
+        trigger: 'manual',
+      });
+      fo.health[targetId] = {
+        ...(fo.health[targetId] || {
+          targetId,
+          consecutiveFailures: 0,
+          lastLatencyMs: null,
+          lastError: '',
+          downSince: null,
+        }),
+        status: 'healthy',
+        needsResync: false,
+        lastCheckedAt: Date.now(),
+        lastResyncedAt: Date.now(),
+        lastError: '',
+      };
+      logFailoverEvent(fo, 'ok', `Manual recovery resync completed for "${target.label}".`, fo.activeTargetId, targetId);
+      saveFailoverStore(DATA_DIR, fo);
+      res.json({ ok: true, status: buildFailoverPayload() });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Resync failed.' });
+    }
+  });
+
   // --- Ephemeral 7-Day Vault Endpoints ---
   app.post(
     '/api/vault/upload',
@@ -4135,20 +4608,35 @@ async function startServer() {
   // --- World Currencies & Daily Live Exchange Rate Sync ---
   app.put('/api/admin/ecommerce/currencies', requireAdmin, jsonParser, (req, res) => {
     const store = loadEcommerceStore(DATA_DIR);
+    const prevDefaultCode = (store.rules.currencyCode || 'USD').toUpperCase();
     const reqDefault =
       typeof req.body?.defaultCurrencyCode === 'string'
         ? req.body.defaultCurrencyCode.trim().toUpperCase()
-        : store.rules.currencyCode;
+        : prevDefaultCode;
 
     const incomingCurrencies = Array.isArray(req.body?.currencies) ? req.body.currencies : store.currencies;
     const sanitized = sanitizeCurrencies(incomingCurrencies, reqDefault);
     const matchedDef = sanitized.find((c) => c.code === reqDefault);
-    const finalDefaultCode = matchedDef ? matchedDef.code : store.rules.currencyCode;
+    const finalDefaultCode = matchedDef ? matchedDef.code : prevDefaultCode;
     const finalList = matchedDef
       ? sanitized.map((c) => (c.code === finalDefaultCode ? { ...c, enabled: true } : c))
       : sanitizeCurrencies(sanitized, finalDefaultCode);
 
     store.currencies = finalList;
+    let convertedPrices = false;
+    let convertedCount = 0;
+    if (req.body?.convertPrices === true && finalDefaultCode !== prevDefaultCode) {
+      const conv = convertAllCatalogPrices(store, prevDefaultCode, finalDefaultCode);
+      convertedPrices = true;
+      convertedCount = conv.convertedCount;
+      logSystemError(
+        'info',
+        'admin',
+        `Converted ${convertedCount} subscription/product prices from ${prevDefaultCode} to ${finalDefaultCode}`,
+        '/api/admin/ecommerce/currencies'
+      );
+    }
+
     if (matchedDef) {
       store.rules = {
         ...store.rules,
@@ -4177,7 +4665,11 @@ async function startServer() {
     }
 
     saveEcommerceStore(DATA_DIR, store);
-    res.json(buildAdminEcommercePayload(store));
+    res.json({
+      ...buildAdminEcommercePayload(store),
+      convertedPrices,
+      convertedCount,
+    });
   });
 
   app.post('/api/admin/ecommerce/currencies/sync', requireAdmin, async (_req, res) => {
@@ -4460,6 +4952,31 @@ async function startServer() {
     void runScheduledFxSync();
   }, 30 * 60 * 1000);
   fxIntervalTimer.unref?.();
+
+  // Automatic 24-Hour Backup Archive (30-day rolling cycle) + Auto-Failover Monitor
+  const runAutoDailyBackup = () => {
+    try {
+      const fo = loadFailoverStore(DATA_DIR);
+      const now = Date.now();
+      const due = !fo.lastAutoBackupAt || now - fo.lastAutoBackupAt >= 24 * 60 * 60 * 1000;
+      if (!due) return;
+      const summary = createBackupSnapshot(DATA_DIR, collectLiveBackupTables(), 'auto_24h');
+      fo.lastAutoBackupAt = now;
+      saveFailoverStore(DATA_DIR, fo);
+      console.log(`[Backup] Created daily 30-day rotating backup: ${summary.id}`);
+    } catch (err: any) {
+      console.warn(`[Backup] Auto daily backup warning: ${err?.message || err}`);
+    }
+  };
+  const backupStartupTimer = setTimeout(() => runAutoDailyBackup(), 9000);
+  backupStartupTimer.unref?.();
+  const backupIntervalTimer = setInterval(() => runAutoDailyBackup(), 15 * 60 * 1000);
+  backupIntervalTimer.unref?.();
+
+  const failoverTimer = setInterval(() => {
+    void runFailoverHealthPass(false);
+  }, 60 * 1000);
+  failoverTimer.unref?.();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(
