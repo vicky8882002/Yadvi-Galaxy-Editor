@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import type { SiteConfig } from '../types';
 
-type BackupReason = 'auto_24h' | 'manual' | 'pre_restore' | 'failover' | 'uploaded';
+type BackupReason = 'auto_24h' | 'manual' | 'pre_restore' | 'pre_upgrade' | 'failover' | 'uploaded';
 type RestoreMode = 'replace' | 'merge' | 'append_new';
 type InsertPosition = 'start' | 'middle' | 'end';
 
@@ -134,6 +134,11 @@ function reasonBadge(reason: BackupReason): { label: string; className: string }
       return {
         label: 'Pre-Restore Safety',
         className: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+      };
+    case 'pre_upgrade':
+      return {
+        label: 'Pre-Upgrade',
+        className: 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300 border-teal-200 dark:border-teal-800',
       };
     case 'failover':
       return {
@@ -313,20 +318,47 @@ export const AdminBackupRestoreFailoverPanel: React.FC<AdminBackupRestoreFailove
     }
   };
 
-  const handleDownloadBackup = async (bk: BackupSummary) => {
+  const downloadAuthenticated = async (url: string, fallbackName: string) => {
+    const res = await authFetch(url);
+    if (!res.ok) throw new Error('Could not download backup file.');
+    const disp = res.headers.get('content-disposition') || '';
+    const match = disp.match(/filename="([^"]+)"/i);
+    const filename = match?.[1] || fallbackName;
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(objUrl);
+    return filename;
+  };
+
+  const handleDownloadWholeStore = async (format: 'json' | 'csv') => {
+    setBusy(true);
     try {
-      const res = await authFetch(`/api/admin/backups/${encodeURIComponent(bk.id)}/download`);
-      if (!res.ok) throw new Error('Could not download backup file.');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${bk.id}.json`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      onNotifyRef.current?.(`Downloaded ${bk.id}.json`, 'ok');
+      const fn = await downloadAuthenticated(
+        `/api/admin/backups/export.${format}`,
+        `whole-store-backup.${format}`
+      );
+      onNotifyRef.current?.(`Downloaded ${fn} (passwords excluded).`, 'ok');
+    } catch (err: any) {
+      onNotifyRef.current?.(err?.message || 'Export failed.', 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadBackup = async (bk: BackupSummary, format: 'json' | 'csv' = 'json') => {
+    try {
+      const endpoint =
+        format === 'csv'
+          ? `/api/admin/backups/${encodeURIComponent(bk.id)}/download-csv`
+          : `/api/admin/backups/${encodeURIComponent(bk.id)}/download`;
+      const fn = await downloadAuthenticated(endpoint, `${bk.id}.${format}`);
+      onNotifyRef.current?.(`Downloaded ${fn}`, 'ok');
     } catch (err: any) {
       onNotifyRef.current?.(err?.message || 'Download failed.', 'err');
     }
@@ -358,29 +390,50 @@ export const AdminBackupRestoreFailoverPanel: React.FC<AdminBackupRestoreFailove
     setBusy(true);
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      const tablesPayload =
-        parsed && typeof parsed === 'object' && parsed.tables && typeof parsed.tables === 'object'
-          ? parsed.tables
-          : parsed && typeof parsed === 'object'
-            ? parsed
-            : null;
-      if (!tablesPayload) {
-        throw new Error('Invalid JSON backup file.');
+      const isCsv =
+        file.name.toLowerCase().endsWith('.csv') ||
+        (file.type.includes('csv') && !text.trimStart().startsWith('{'));
+
+      let res: Response;
+      if (isCsv) {
+        res = await authFetch('/api/admin/backups/upload-csv', {
+          method: 'POST',
+          body: JSON.stringify({
+            label: `Uploaded CSV: ${file.name}`,
+            csv: text,
+          }),
+        });
+      } else {
+        const parsed = JSON.parse(text);
+        const tablesPayload =
+          parsed && typeof parsed === 'object' && parsed.tables && typeof parsed.tables === 'object'
+            ? parsed.tables
+            : parsed && typeof parsed === 'object'
+              ? parsed
+              : null;
+        if (!tablesPayload) {
+          throw new Error('Invalid JSON backup file.');
+        }
+        res = await authFetch('/api/admin/backups/upload', {
+          method: 'POST',
+          body: JSON.stringify({
+            label: parsed?.label || `Uploaded: ${file.name}`,
+            tables: tablesPayload,
+          }),
+        });
       }
-      const res = await authFetch('/api/admin/backups/upload', {
-        method: 'POST',
-        body: JSON.stringify({
-          label: parsed?.label || `Uploaded: ${file.name}`,
-          tables: tablesPayload,
-        }),
-      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'Upload failed.');
       setBackups(Array.isArray(data?.backups) ? data.backups : []);
-      onNotifyRef.current?.(`Uploaded backup snapshot "${data?.summary?.label}".`, 'ok');
+      onNotifyRef.current?.(
+        `Loaded "${data?.summary?.label}" — choose Whole Store or a specific table to restore.`,
+        'ok'
+      );
+      if (data?.summary) {
+        openRestoreWizard(data.summary as BackupSummary);
+      }
     } catch (err: any) {
-      onNotifyRef.current?.(err?.message || 'Invalid backup JSON file.', 'err');
+      onNotifyRef.current?.(err?.message || 'Invalid JSON or CSV backup file.', 'err');
     } finally {
       setBusy(false);
     }
@@ -628,15 +681,37 @@ export const AdminBackupRestoreFailoverPanel: React.FC<AdminBackupRestoreFailove
                   Snapshots are created automatically every 24 hours and retained for {retentionDays} days before older archives auto-delete. Every restore automatically takes a Pre-Restore Safety Backup first.
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                <Clock className="w-3.5 h-3.5" />
-                <span>
-                  Last auto backup:{' '}
-                  <strong className="text-slate-700 dark:text-slate-300">
-                    {lastAutoBackupAt ? new Date(lastAutoBackupAt).toLocaleString() : 'Scheduled (pending)'}
-                  </strong>
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadWholeStore('json')}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-rose-600" />
+                  Download Whole Store (.JSON)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadWholeStore('csv')}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-600" />
+                  Download Whole Store (.CSV)
+                </button>
               </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+              <Clock className="w-3.5 h-3.5" />
+              <span>
+                Last auto backup:{' '}
+                <strong className="text-slate-700 dark:text-slate-300">
+                  {lastAutoBackupAt ? new Date(lastAutoBackupAt).toLocaleString() : 'Scheduled (pending)'}
+                </strong>
+                {' · '}Whole-store exports automatically exclude user passwords &amp; secret tokens.
+              </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
@@ -681,7 +756,7 @@ export const AdminBackupRestoreFailoverPanel: React.FC<AdminBackupRestoreFailove
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".json,application/json"
+                accept=".json,.csv,application/json,text/csv"
                 onChange={(e) => void handleUploadFile(e)}
                 className="hidden"
               />
@@ -689,10 +764,10 @@ export const AdminBackupRestoreFailoverPanel: React.FC<AdminBackupRestoreFailove
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={busy}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" />
-                Upload Backup JSON
+                Upload .JSON / .CSV to Inspect &amp; Restore
               </button>
             </div>
           </div>
@@ -751,15 +826,25 @@ export const AdminBackupRestoreFailoverPanel: React.FC<AdminBackupRestoreFailove
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold hover:opacity-90 cursor-pointer"
                             >
                               <RotateCcw className="w-3 h-3" />
-                              Restore
+                              Compare &amp; Restore
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDownloadBackup(bk)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                              title="Download backup JSON"
+                              onClick={() => void handleDownloadBackup(bk, 'json')}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              title="Download backup as JSON"
                             >
-                              <Download className="w-3.5 h-3.5" />
+                              <Download className="w-3 h-3" />
+                              JSON
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadBackup(bk, 'csv')}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                              title="Download backup as CSV"
+                            >
+                              <Download className="w-3 h-3" />
+                              CSV
                             </button>
                             {confirmDeleteId === bk.id ? (
                               <div className="inline-flex items-center gap-1">

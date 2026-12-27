@@ -94,6 +94,7 @@ import {
   BACKUP_RETENTION_DAYS,
   BACKUP_TABLES,
   applyTableRestore,
+  computeDirectoryFootprint,
   createBackupSnapshot,
   deleteBackupSnapshot,
   isValidBackupTableKey,
@@ -101,8 +102,11 @@ import {
   loadBackupSnapshot,
   loadFailoverStore,
   logFailoverEvent,
+  parseBackupCsv,
   previewRestoreDiff,
+  sanitizeTablesForExport,
   saveFailoverStore,
+  serializeBackupToCsv,
   type BackupTableKey,
   type InsertPosition,
   type RestoreMode,
@@ -3583,15 +3587,145 @@ async function startServer() {
     res.status(201).json({ summary, backups: listBackupSnapshots(DATA_DIR) });
   });
 
+  // --- Database Hub Live Overview & Pre-Upgrade Safe Sync ---
+  const buildDbHubOverview = () => {
+    const syncStore = loadDbSyncStore(DATA_DIR);
+    const fo = loadFailoverStore(DATA_DIR);
+    const eco = loadEcommerceStore(DATA_DIR);
+    const backups = listBackupSnapshots(DATA_DIR);
+    const dataFootprint = computeDirectoryFootprint(DATA_DIR);
+    const vaultFootprint = computeDirectoryFootprint(VAULT_DIR);
+    const activeTarget = syncStore.targets.find((t) => t.id === fo.activeTargetId) || syncStore.targets[0];
+    const cmsArr = Array.from(cmsItems.values());
+
+    return {
+      activeTargetId: activeTarget?.id || 'local',
+      activeEngine: activeTarget?.engine || 'nodejs',
+      activeTargetLabel: activeTarget?.label || 'Local Node.js Store',
+      activeHost: activeTarget?.engine === 'nodejs' ? 'Local Persistent Store' : `${activeTarget?.host || ''}:${activeTarget?.port || ''}`,
+      activeDatabase: activeTarget?.database || 'data/',
+      localMirrorEnabled: Boolean(syncStore.schedule?.enabled),
+      lastMirroredAt: syncStore.lastSyncAt || fo.lastAutoBackupAt || null,
+      lastAutoBackupAt: fo.lastAutoBackupAt || null,
+      backupCount: backups.length,
+      retentionDays: BACKUP_RETENTION_DAYS,
+      dbBytes: dataFootprint.bytes,
+      vaultBytes: vaultFootprint.bytes,
+      totalBytes: dataFootprint.bytes + vaultFootprint.bytes,
+      counts: {
+        users: usersById.size,
+        products: eco.products.length,
+        orders: eco.orders.length,
+        plans: eco.plans.length,
+        currencies: eco.currencies.length,
+        pages: cmsArr.filter((c) => c.type === 'page').length,
+        posts: cmsArr.filter((c) => c.type === 'post').length,
+      },
+      externalDataDir: Boolean(process.env.YADVI_DATA_DIR),
+      externalVaultDir: Boolean(process.env.YADVI_VAULT_DIR),
+      dataDirLabel: process.env.YADVI_DATA_DIR ? process.env.YADVI_DATA_DIR : './data',
+      vaultDirLabel: process.env.YADVI_VAULT_DIR ? process.env.YADVI_VAULT_DIR : './tmp_vault',
+      vaultFileCount: vaultFootprint.fileCount,
+      failoverEnabled: Boolean(fo.enabled),
+      enabledExternalTargets: syncStore.targets.filter((t) => t.enabled && !t.builtIn).length,
+      dbStatus: buildDbSyncStatusPayload(syncStore),
+    };
+  };
+
+  app.get('/api/admin/db-hub/overview', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildDbHubOverview());
+  });
+
+  app.post('/api/admin/db-hub/safe-upgrade-sync', requireAdmin, async (_req, res) => {
+    try {
+      const safetyBackup = createBackupSnapshot(
+        DATA_DIR,
+        collectLiveBackupTables(),
+        'pre_upgrade',
+        `Pre-Upgrade Safe Backup (${new Date().toLocaleDateString()})`
+      );
+      const syncStore = loadDbSyncStore(DATA_DIR);
+      const targetIds = syncStore.targets.filter((t) => t.enabled).map((t) => t.id);
+      const syncOutcome = targetIds.length
+        ? await runMultiTargetSync({
+            store: syncStore,
+            ctx: buildExportContext(),
+            sourceTargetId: syncStore.schedule.sourceTargetId || 'local',
+            targetIds,
+            trigger: 'manual',
+          })
+        : { sourceLabel: 'local', results: [] };
+      const results = syncOutcome.results;
+      logSystemError(
+        'info',
+        'admin',
+        `Auto-Backup & Safe Upgrade Sync created ${safetyBackup.id} and synced ${results.length} target(s).`,
+        '/api/admin/db-hub/safe-upgrade-sync'
+      );
+      res.json({
+        ok: true,
+        safetyBackup,
+        results,
+        overview: buildDbHubOverview(),
+        backups: listBackupSnapshots(DATA_DIR),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Safe upgrade sync failed.' });
+    }
+  });
+
+  app.get('/api/admin/backups/export.json', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cleanTables = sanitizeTablesForExport(collectLiveBackupTables());
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const payload = {
+      exportedAt: Date.now(),
+      format: 'yadvi-whole-store-backup-v1',
+      label: `Whole-Store Export (${new Date().toLocaleDateString()})`,
+      note: 'User password hashes and secret reset tokens are excluded for security.',
+      tables: cleanTables,
+    };
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="whole-store-backup-${stamp}.json"`);
+    res.send(JSON.stringify(payload, null, 2));
+  });
+
+  app.get('/api/admin/backups/export.csv', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const csv = serializeBackupToCsv(collectLiveBackupTables());
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="whole-store-backup-${stamp}.csv"`);
+    res.send(csv);
+  });
+
   app.get('/api/admin/backups/:id/download', requireAdmin, (req, res) => {
     const snap = loadBackupSnapshot(DATA_DIR, String(req.params.id || ''));
     if (!snap) {
       res.status(404).json({ error: 'Backup snapshot not found.' });
       return;
     }
+    const safeSnap = {
+      ...snap,
+      note: 'User password hashes and secret reset tokens are excluded for security.',
+      tables: sanitizeTablesForExport(snap.tables),
+    };
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${snap.id}.json"`);
-    res.send(JSON.stringify(snap, null, 2));
+    res.send(JSON.stringify(safeSnap, null, 2));
+  });
+
+  app.get('/api/admin/backups/:id/download-csv', requireAdmin, (req, res) => {
+    const snap = loadBackupSnapshot(DATA_DIR, String(req.params.id || ''));
+    if (!snap) {
+      res.status(404).json({ error: 'Backup snapshot not found.' });
+      return;
+    }
+    const csv = serializeBackupToCsv(snap.tables);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${snap.id}.csv"`);
+    res.send(csv);
   });
 
   app.delete('/api/admin/backups/:id', requireAdmin, (req, res) => {
@@ -3617,6 +3751,31 @@ async function startServer() {
     const label = typeof req.body?.label === 'string' && req.body.label.trim() ? req.body.label.trim() : 'Uploaded Backup File';
     const summary = createBackupSnapshot(DATA_DIR, sanitizedTables, 'uploaded', label);
     res.status(201).json({ summary, backups: listBackupSnapshots(DATA_DIR) });
+  });
+
+  app.post('/api/admin/backups/upload-csv', requireAdmin, jsonParser, (req, res) => {
+    const csvText = typeof req.body?.csv === 'string' ? req.body.csv : '';
+    if (!csvText.trim()) {
+      res.status(400).json({ error: 'Uploaded CSV file is empty.' });
+      return;
+    }
+    try {
+      const parsed = parseBackupCsv(csvText);
+      const current = collectLiveBackupTables();
+      const mergedTables = {} as Record<BackupTableKey, any>;
+      for (const def of BACKUP_TABLES) {
+        mergedTables[def.key] =
+          parsed.tables[def.key] !== undefined ? parsed.tables[def.key] : current[def.key];
+      }
+      const label =
+        typeof req.body?.label === 'string' && req.body.label.trim()
+          ? req.body.label.trim()
+          : `Uploaded CSV (${parsed.rowCount} rows)`;
+      const summary = createBackupSnapshot(DATA_DIR, mergedTables, 'uploaded', label);
+      res.status(201).json({ summary, rowCount: parsed.rowCount, backups: listBackupSnapshots(DATA_DIR) });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Could not parse uploaded CSV backup.' });
+    }
   });
 
   app.post('/api/admin/backups/preview', requireAdmin, jsonParser, (req, res) => {

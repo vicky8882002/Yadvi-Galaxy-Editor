@@ -5,7 +5,7 @@ import path from 'node:path';
 export const BACKUP_RETENTION_DAYS = 30;
 export const BACKUP_RETENTION_MS = BACKUP_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
-export type BackupReason = 'auto_24h' | 'manual' | 'pre_restore' | 'failover' | 'uploaded';
+export type BackupReason = 'auto_24h' | 'manual' | 'pre_restore' | 'pre_upgrade' | 'failover' | 'uploaded';
 export type RestoreMode = 'replace' | 'merge' | 'append_new';
 export type InsertPosition = 'start' | 'middle' | 'end';
 
@@ -185,11 +185,13 @@ export function createBackupSnapshot(
       ? `Auto Daily Backup (${new Date(now).toLocaleDateString()})`
       : reason === 'pre_restore'
         ? `Pre-Restore Safety Backup`
-        : reason === 'failover'
-          ? `Failover Event Safety Backup`
-          : reason === 'uploaded'
-            ? `Uploaded Backup Snapshot`
-            : `Manual Backup`);
+        : reason === 'pre_upgrade'
+          ? `Pre-Upgrade Safe Backup`
+          : reason === 'failover'
+            ? `Failover Event Safety Backup`
+            : reason === 'uploaded'
+              ? `Uploaded Backup Snapshot`
+              : `Manual Backup`);
 
   const tableCounts = computeTableCounts(tables);
   const snapshot: BackupSnapshotFile = {
@@ -551,3 +553,186 @@ export function logFailoverEvent(
   });
   if (fo.events.length > 100) fo.events.length = 100;
 }
+
+// ==================== CSV / JSON EXPORT & FOOTPRINT HELPERS ====================
+
+const SENSITIVE_USER_FIELDS = new Set([
+  'passwordHash',
+  'passwordSalt',
+  'password',
+  'resetToken',
+  'resetTokenExpires',
+  'verificationToken',
+  'otpCode',
+]);
+
+export function sanitizeTablesForExport(
+  tables: Record<BackupTableKey, any>
+): Record<BackupTableKey, any> {
+  const out = {} as Record<BackupTableKey, any>;
+  for (const def of BACKUP_TABLES) {
+    const val = tables[def.key];
+    if (def.key === 'users' && Array.isArray(val)) {
+      out[def.key] = val.map((u) => {
+        if (!u || typeof u !== 'object') return u;
+        const clean: Record<string, any> = {};
+        for (const [k, v] of Object.entries(u)) {
+          if (!SENSITIVE_USER_FIELDS.has(k)) clean[k] = v;
+        }
+        return clean;
+      });
+    } else {
+      out[def.key] = val !== undefined ? structuredClone(val) : def.kind === 'array' ? [] : {};
+    }
+  }
+  return out;
+}
+
+function csvEscape(raw: string): string {
+  if (/[",\r\n]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+export function serializeBackupToCsv(tables: Record<BackupTableKey, any>): string {
+  const clean = sanitizeTablesForExport(tables);
+  const lines: string[] = ['table,record_id,payload_json'];
+  for (const def of BACKUP_TABLES) {
+    const val = clean[def.key];
+    if (def.kind === 'object') {
+      lines.push(
+        [csvEscape(def.key), csvEscape('__singleton__'), csvEscape(JSON.stringify(val || {}))].join(',')
+      );
+    } else if (Array.isArray(val)) {
+      val.forEach((row, idx) => {
+        const rid = getRowIdentity(row) || `row_${idx}`;
+        lines.push([csvEscape(def.key), csvEscape(rid), csvEscape(JSON.stringify(row))].join(','));
+      });
+    }
+  }
+  return lines.join('\r\n');
+}
+
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      if (text[i + 1] === '\n') i += 1;
+      row.push(field);
+      if (row.some((cell) => cell.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      if (row.some((cell) => cell.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field);
+  if (row.some((cell) => cell.length > 0)) rows.push(row);
+  return rows;
+}
+
+export function parseBackupCsv(
+  csvText: string
+): { tables: Partial<Record<BackupTableKey, any>>; rowCount: number } {
+  const rows = parseCsvRows(String(csvText || '').replace(/^\uFEFF/, ''));
+  if (rows.length < 2) {
+    throw new Error('CSV backup file is empty or missing data rows.');
+  }
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const tableIdx = header.indexOf('table');
+  const idIdx = header.indexOf('record_id');
+  const payloadIdx = header.indexOf('payload_json');
+  if (tableIdx === -1 || payloadIdx === -1) {
+    throw new Error('Invalid CSV backup format. Expected columns: table,record_id,payload_json');
+  }
+
+  const out: Partial<Record<BackupTableKey, any>> = {};
+  let parsedRows = 0;
+
+  for (let i = 1; i < rows.length; i += 1) {
+    const r = rows[i];
+    const tableName = (r[tableIdx] || '').trim();
+    if (!isValidBackupTableKey(tableName)) continue;
+    const rawPayload = r[payloadIdx];
+    if (typeof rawPayload !== 'string' || !rawPayload.trim()) continue;
+    let payload: any;
+    try {
+      payload = JSON.parse(rawPayload);
+    } catch {
+      continue;
+    }
+    const def = BACKUP_TABLES.find((t) => t.key === tableName);
+    if (!def) continue;
+    const rid = idIdx >= 0 ? (r[idIdx] || '').trim() : '';
+    if (def.kind === 'object' || rid === '__singleton__') {
+      out[tableName] = payload;
+    } else {
+      if (!Array.isArray(out[tableName])) out[tableName] = [];
+      (out[tableName] as any[]).push(payload);
+    }
+    parsedRows += 1;
+  }
+
+  if (parsedRows === 0) {
+    throw new Error('No valid database records were found inside the uploaded CSV file.');
+  }
+  return { tables: out, rowCount: parsedRows };
+}
+
+export function computeDirectoryFootprint(dirPath: string): { bytes: number; fileCount: number } {
+  let bytes = 0;
+  let fileCount = 0;
+  const walk = (current: string, depth: number) => {
+    if (depth > 5) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          const st = fs.statSync(full);
+          bytes += st.size;
+          fileCount += 1;
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+  };
+  walk(dirPath, 0);
+  return { bytes, fileCount };
+}
+

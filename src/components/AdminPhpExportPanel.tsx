@@ -1,19 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Archive,
   Check,
   Copy,
+  Database,
   Download,
   FileArchive,
   FileCode2,
   FileText,
   FolderGit2,
+  HardDrive,
   Loader2,
+  RefreshCw,
+  Server,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   apiAdminDownloadBundleZip,
   apiAdminDownloadConfigManualPdf,
   apiAdminFetchPhpBundle,
   apiAdminGetDbSyncStatus,
+  apiAdminTestDbConnection,
   type DbSyncStatusResponse,
   type PhpBundleFile,
 } from '../lib/adminApi';
@@ -24,7 +31,47 @@ interface AdminPhpExportPanelProps {
   token: string;
   brandName: string;
   onConfigRestored: (next: SiteConfig) => void;
+  onOpenBackupsTab?: () => void;
   onNotify: (text: string, type?: 'ok' | 'err') => void;
+}
+
+interface DbHubOverview {
+  activeTargetId: string;
+  activeEngine: 'mysql' | 'postgresql' | 'nodejs';
+  activeTargetLabel: string;
+  activeHost: string;
+  activeDatabase: string;
+  localMirrorEnabled: boolean;
+  lastMirroredAt: number | null;
+  lastAutoBackupAt: number | null;
+  backupCount: number;
+  retentionDays: number;
+  dbBytes: number;
+  vaultBytes: number;
+  totalBytes: number;
+  counts: {
+    users: number;
+    products: number;
+    orders: number;
+    plans: number;
+    currencies: number;
+    pages: number;
+    posts: number;
+  };
+  externalDataDir: boolean;
+  externalVaultDir: boolean;
+  dataDirLabel: string;
+  vaultDirLabel: string;
+  vaultFileCount: number;
+  failoverEnabled: boolean;
+  enabledExternalTargets: number;
+  dbStatus: DbSyncStatusResponse;
+}
+
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 const FTP_WORKFLOW_SNIPPET = `name: Sync to DirectAdmin
@@ -70,45 +117,195 @@ jobs:
             **/.github/**
             **/node_modules/**
             **/.env
-            **/tmp_vault/**`;
+            **/tmp_vault/**
+            **/data/**`;
 
-const PANEL_GUIDES: Array<{ name: string; root: string; steps: string }> = [
+interface HostingTabGuide {
+  id: string;
+  label: string;
+  title: string;
+  compat: string;
+  steps: string[];
+  envTitle: string;
+  envSnippet: string;
+  extraYaml?: string;
+}
+
+const HOSTING_TABS: HostingTabGuide[] = [
   {
-    name: 'cPanel',
-    root: 'public_html/',
-    steps: 'Create DB in MySQL Database Wizard → import database-dump.sql in phpMyAdmin → extract ZIP in public_html/ → copy .env.example to .env → open index.php & admin.php.',
+    id: 'cpanel',
+    label: 'cPanel (Node.js Selector)',
+    title: 'cPanel (Shared Hosting / Node.js Selector or PHP 8+)',
+    compat: 'MySQL 8 / MariaDB 10.4+, Persistent External Data Folder',
+    steps: [
+      'Create a database and user in cPanel → MySQL Database Wizard with ALL PRIVILEGES.',
+      'For the PHP bundle: extract the ZIP into public_html/ and import database-dump.sql via phpMyAdmin.',
+      'For the Node.js app: open Setup Node.js App (Node 20/22), set Startup file to server.ts (or compiled server.js).',
+      'Point YADVI_DATA_DIR and YADVI_VAULT_DIR outside your Git clone path (e.g. /home/<user>/yadvi_data) so Git pulls never erase data.',
+      'Add your MySQL target in Multi-Database Sync above and click Auto-Backup & Safe Upgrade / Sync DB.',
+    ],
+    envTitle: 'cPanel .env',
+    envSnippet: `PORT=3000
+NODE_ENV=production
+YADVI_DATA_DIR=/home/USER/yadvi_data
+YADVI_VAULT_DIR=/home/USER/yadvi_vault
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_NAME=USER_yadvi_db
+DB_USER=USER_yadvi_admin
+DB_PASS=your_secure_password`,
   },
   {
-    name: 'DirectAdmin',
-    root: 'domains/yourdomain.com/public_html/',
-    steps: 'Create DB in MySQL Management → import database-dump.sql → extract ZIP in public_html/ or push to GitHub main to auto-sync via FTP workflow → configure .env.',
+    id: 'directadmin',
+    label: 'DirectAdmin',
+    title: 'DirectAdmin (PHP Bundle or GitHub Actions FTP Auto-Sync)',
+    compat: 'MySQL 5.7 / 8.0 / MariaDB 10.4+, GitHub FTP Sync Safe',
+    steps: [
+      'Open MySQL Management in DirectAdmin and create your database and user.',
+      'Import database-dump.sql using phpMyAdmin inside DirectAdmin.',
+      'Extract the PHP ZIP into domains/yourdomain.com/public_html/ (or push to GitHub main with the FTP workflow below).',
+      'Copy .env.example to .env and fill your DB credentials and secret keys server-side.',
+      'Keep **/data/** and **/tmp_vault/** excluded from FTP sync so deployments never overwrite live customer data.',
+    ],
+    envTitle: 'DirectAdmin .env',
+    envSnippet: `PORT=3000
+NODE_ENV=production
+YADVI_DATA_DIR=/home/USER/yadvi_data
+YADVI_VAULT_DIR=/home/USER/yadvi_vault
+DB_HOST=localhost
+DB_PORT=3306
+DB_NAME=USER_yadvi_prod
+DB_USER=USER_yadvi_user
+DB_PASS=your_secure_password`,
+    extraYaml: FTP_WORKFLOW_SNIPPET,
   },
   {
-    name: 'CWP7 (CentOS Web Panel)',
-    root: '/home/<user>/public_html/',
-    steps: 'Add DB in SQL Services → MySQL Manager → import database-dump.sql via phpMyAdmin → extract ZIP into public_html/ → set PHP 8+ and fill .env.',
+    id: 'cwp7',
+    label: 'CWP7 (CentOS Web Panel)',
+    title: 'CWP7 (CentOS / AlmaLinux Web Panel)',
+    compat: 'MySQL / MariaDB 10+, PostgreSQL 14+, PHP 8.1+',
+    steps: [
+      'In CWP7 open SQL Services → MySQL Manager and create a new database + user.',
+      'Import database-dump.sql via phpMyAdmin or MySQL CLI.',
+      'Upload and extract the bundle inside /home/<user>/public_html/.',
+      'Set PHP Selector to PHP 8.1+ with pdo_mysql enabled (or run Node.js via PM2 with reverse proxy).',
+      'Verify /ads.txt returns HTTP 200 and run Test Active DB from the hub above.',
+    ],
+    envTitle: 'CWP7 .env',
+    envSnippet: `PORT=3000
+NODE_ENV=production
+YADVI_DATA_DIR=/home/USER/yadvi_data
+YADVI_VAULT_DIR=/home/USER/yadvi_vault
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_NAME=yadvi_cwp
+DB_USER=yadvi_user
+DB_PASS=your_secure_password`,
   },
   {
-    name: 'CloudPanel',
-    root: '/home/<site>/htdocs/yourdomain.com/',
-    steps: 'Create PHP 8+ site → import database-dump.sql → extract ZIP into htdocs/ → add Nginx deny rules for /.env and /backups/ → configure .env.',
+    id: 'aapanel',
+    label: 'aaPanel (Node Project)',
+    title: 'aaPanel (Node Project / PHP Site + Nginx Reverse Proxy)',
+    compat: 'MySQL 8.0 / MariaDB, PostgreSQL 12–17+, PM2 / Node 22',
+    steps: [
+      'Add a Website (Node Project or PHP 8.1+) and a MySQL/PostgreSQL database in aaPanel.',
+      'Enable SSL via Let’s Encrypt and map Nginx proxy to port 3000 for Node.js deployments.',
+      'Set YADVI_DATA_DIR=/www/yadvi_data outside /www/wwwroot/ so updates never reset files.',
+      'In Multi-Database Sync above, add your DB credentials and turn on Automatic Cross-DB Sync.',
+    ],
+    envTitle: 'aaPanel .env',
+    envSnippet: `PORT=3000
+NODE_ENV=production
+YADVI_DATA_DIR=/www/yadvi_data
+YADVI_VAULT_DIR=/www/yadvi_vault
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_NAME=yadvi_aapanel
+DB_USER=yadvi_user
+DB_PASS=your_secure_password`,
   },
   {
-    name: 'aaPanel',
-    root: '/www/wwwroot/yourdomain.com/',
-    steps: 'Add Website (PHP 8.1+) + MySQL DB → import database-dump.sql → extract ZIP into site root → copy .env.example to .env → visit index.php & admin.php.',
+    id: 'docker',
+    label: 'Docker & Compose',
+    title: 'Docker & Docker Compose (Named Volumes + External SQL)',
+    compat: 'MySQL 8.0/8.4, MariaDB, PostgreSQL 15/16+, Persistent Volumes',
+    steps: [
+      'Attach named volumes to /app/data and /app/tmp_vault so rebuilds and Git pulls keep every record & file.',
+      'Add DB_HOST, DB_PORT, DB_NAME, DB_USER, and DB_PASS via Docker Compose environment or .env file.',
+      'For a MySQL container in the same Compose network, use hostname "mysql" (not 127.0.0.1).',
+      'Click Auto-Backup & Safe Upgrade / Sync DB before pulling a new image tag.',
+    ],
+    envTitle: 'Docker Compose .env',
+    envSnippet: `PORT=3000
+NODE_ENV=production
+YADVI_DATA_DIR=/app/data
+YADVI_VAULT_DIR=/app/tmp_vault
+DB_HOST=mysql
+DB_PORT=3306
+DB_NAME=yadvi_prod
+DB_USER=yadvi_user
+DB_PASS=your_secure_password`,
   },
   {
-    name: 'Docker & XAMPP',
-    root: '/var/www/html or C:\\xampp\\htdocs\\',
-    steps: 'Mount bundle into php:8.2-apache (with pdo_mysql) or XAMPP htdocs/ → import database-dump.sql at localhost/phpmyadmin → rename .env.example to .env.',
+    id: 'plesk',
+    label: 'Plesk / CyberPanel / VPS',
+    title: 'Plesk, CyberPanel & Ubuntu/Debian VPS (PM2 / Systemd)',
+    compat: 'MySQL 8.0+, MariaDB, PostgreSQL 14–17+, Reverse Proxy TLS',
+    steps: [
+      'Provision your MySQL/MariaDB or PostgreSQL database inside Plesk, CyberPanel, or directly on VPS.',
+      'Set persistent paths (/var/lib/yadvi/data and /var/lib/yadvi/vault) with write permissions for the app user.',
+      'Run the Node.js server with npm run build && npm start behind Nginx/OpenLiteSpeed with HTTPS.',
+      'Enable Auto-Failover & Recovery Sync in Backups (30d) & Failover for zero-downtime resilience.',
+    ],
+    envTitle: 'VPS / Plesk .env',
+    envSnippet: `PORT=3000
+NODE_ENV=production
+YADVI_DATA_DIR=/var/lib/yadvi/data
+YADVI_VAULT_DIR=/var/lib/yadvi/vault
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_NAME=yadvi_vps
+DB_USER=yadvi_admin
+DB_PASS=your_secure_password`,
   },
+  {
+    id: 'paas',
+    label: 'Railway / Render / Coolify',
+    title: 'Modern Git PaaS (Coolify, Railway, Render, Fly.io, CloudPanel)',
+    compat: 'Managed PostgreSQL (TLS), Managed MySQL (TLS), Persistent Volume',
+    steps: [
+      'Connect your GitHub repository in Coolify / Railway / Render.',
+      'Attach a Persistent Disk / Volume mounted at /data and set YADVI_DATA_DIR=/data so new Git deployments never lose uploads or local backups.',
+      'Provision a managed PostgreSQL or MySQL add-on (or connect external host) and copy DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS into Environment Variables.',
+      'For cloud-hosted MySQL/PostgreSQL requiring TLS certificates, enable Require SSL/TLS in the target card.',
+      'Set Build Command to npm install && npm run build and Start Command to npm start (Port 3000).',
+    ],
+    envTitle: 'Cloud PaaS / Managed DB .env',
+    envSnippet: `PORT=3000
+NODE_ENV=production
+YADVI_DATA_DIR=/data
+YADVI_VAULT_DIR=/data/vault
+DB_HOST=your-managed-db-host.example.com
+DB_PORT=5432
+DB_NAME=yadvi_prod
+DB_USER=yadvi_admin
+DB_PASS=your_managed_password
+DB_SSL=true`,
+  },
+];
+
+const STORAGE_TABLE = [
+  { stage: 'Base Schema, CMS & Config', size: '3 – 6 MB', quota: '100 MB min' },
+  { stage: 'Small Store (100–500 Orders)', size: '8 – 25 MB', quota: '250 MB DB' },
+  { stage: 'Medium Store (500–2,000 Logs)', size: '25 – 80 MB', quota: '500 MB – 1 GB DB' },
+  { stage: 'Uploads + 30d Backups (Disk)', size: '100 – 500 MB', quota: '1 GB – 2 GB Disk' },
 ];
 
 export function AdminPhpExportPanel({
   token,
   brandName,
   onConfigRestored,
+  onOpenBackupsTab,
   onNotify,
 }: AdminPhpExportPanelProps) {
   const [files, setFiles] = useState<PhpBundleFile[]>([]);
@@ -117,39 +314,126 @@ export function AdminPhpExportPanel({
   const [zipBusy, setZipBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [copiedId, setCopiedId] = useState('');
+  const [activeHostTab, setActiveHostTab] = useState('paas');
 
-  // Database Sync & Backup
+  // Database Sync & Hub Overview
   const [dbStatus, setDbStatus] = useState<DbSyncStatusResponse | null>(null);
+  const [hub, setHub] = useState<DbHubOverview | null>(null);
+  const [testingActive, setTestingActive] = useState(false);
+  const [upgradeSyncBusy, setUpgradeSyncBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState<'json' | 'csv' | null>(null);
 
-  const loadAll = async () => {
+  const authFetch = useCallback(
+    async (url: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers || {});
+      headers.set('Authorization', `Bearer ${token}`);
+      if (init?.body && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      return fetch(url, { ...init, headers, credentials: 'include', cache: 'no-store' });
+    },
+    [token]
+  );
+
+  const loadAll = useCallback(async () => {
     setLoadingFiles(true);
     try {
-      const [bundleRes, statusRes] = await Promise.all([
+      const [bundleRes, statusRes, hubRes] = await Promise.all([
         apiAdminFetchPhpBundle(token),
         apiAdminGetDbSyncStatus(token),
+        authFetch('/api/admin/db-hub/overview'),
       ]);
       setFiles(bundleRes.files);
       if (bundleRes.files.length > 0 && !bundleRes.files.some((f) => f.filename === selectedFilename)) {
         setSelectedFilename(bundleRes.files[0].filename);
       }
       setDbStatus(statusRes);
+      if (hubRes.ok) {
+        const hubData = (await hubRes.json()) as DbHubOverview;
+        setHub(hubData);
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to load PHP bundle & DB status.', 'err');
     } finally {
       setLoadingFiles(false);
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, authFetch]);
 
   useEffect(() => {
     void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [loadAll]);
 
   const handleCopy = (content: string, key: string, label: string) => {
     navigator.clipboard?.writeText(content).catch(() => undefined);
     setCopiedId(key);
     onNotify(`Copied ${label}.`);
     window.setTimeout(() => setCopiedId(''), 1800);
+  };
+
+  const handleTestActiveDb = async () => {
+    setTestingActive(true);
+    try {
+      const res = await apiAdminTestDbConnection(token, {
+        targetId: hub?.activeTargetId || 'local',
+      });
+      onNotify(
+        `${hub?.activeTargetLabel || 'Active DB'}: ${res.message} (${res.latencyMs}ms)`,
+        res.ok ? 'ok' : 'err'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Connection test failed.', 'err');
+    } finally {
+      setTestingActive(false);
+    }
+  };
+
+  const handleSafeUpgradeSync = async () => {
+    setUpgradeSyncBusy(true);
+    try {
+      const res = await authFetch('/api/admin/db-hub/safe-upgrade-sync', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'Safe upgrade sync failed.');
+      if (data?.overview) {
+        setHub(data.overview as DbHubOverview);
+        if (data.overview.dbStatus) setDbStatus(data.overview.dbStatus);
+      }
+      const okCount = Array.isArray(data?.results) ? data.results.filter((r: any) => r.ok).length : 0;
+      const failCount = Array.isArray(data?.results) ? data.results.filter((r: any) => !r.ok).length : 0;
+      onNotify(
+        `Saved Pre-Upgrade Backup (${data?.safetyBackup?.id || 'OK'}) and synced ${okCount} target(s)${failCount ? `, ${failCount} failed` : ''}.`,
+        failCount > 0 ? 'err' : 'ok'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Safe upgrade sync failed.', 'err');
+    } finally {
+      setUpgradeSyncBusy(false);
+    }
+  };
+
+  const handleDownloadWholeStore = async (format: 'json' | 'csv') => {
+    setExportBusy(format);
+    try {
+      const res = await authFetch(`/api/admin/backups/export.${format}`);
+      if (!res.ok) throw new Error(`Could not export .${format} backup.`);
+      const disp = res.headers.get('content-disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/i);
+      const filename = match?.[1] || `whole-store-backup.${format}`;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onNotify(`Downloaded ${filename} (passwords excluded).`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Export failed.', 'err');
+    } finally {
+      setExportBusy(null);
+    }
   };
 
   const handleDownloadSingleFile = (file: PhpBundleFile) => {
@@ -189,6 +473,14 @@ export function AdminPhpExportPanel({
   };
 
   const activeFile = files.find((f) => f.filename === selectedFilename) || files[0];
+  const currentHostGuide = HOSTING_TABS.find((t) => t.id === activeHostTab) || HOSTING_TABS[0];
+
+  const engineLabel =
+    hub?.activeEngine === 'mysql'
+      ? 'MYSQL / MARIADB'
+      : hub?.activeEngine === 'postgresql'
+        ? 'POSTGRESQL'
+        : 'LOCAL NODE STORE';
 
   return (
     <div className="space-y-6">
@@ -200,7 +492,7 @@ export function AdminPhpExportPanel({
               Download PHP Website + MySQL Database
             </h2>
             <p className="mt-1 max-w-2xl text-xs text-slate-500 dark:text-slate-400">
-              Export a clean, PDO-based PHP 8+ &amp; MySQL package for <strong>{brandName}</strong> ready for cPanel, DirectAdmin, CWP7, CloudPanel, aaPanel, Docker, XAMPP, and GitHub Actions FTP auto-sync.
+              Export a clean, PDO-based PHP 8+ &amp; MySQL package for <strong>{brandName}</strong> ready for cPanel, DirectAdmin, CWP7, CloudPanel, aaPanel, Docker, Plesk, Railway/Coolify, and GitHub Actions FTP auto-sync.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -208,7 +500,7 @@ export function AdminPhpExportPanel({
               type="button"
               disabled={pdfBusy}
               onClick={() => void handleDownloadPdf()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
               {pdfBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4 text-rose-600" />}
               Download Illustrated Manual PDF
@@ -217,11 +509,162 @@ export function AdminPhpExportPanel({
               type="button"
               disabled={zipBusy}
               onClick={() => void handleDownloadZip()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
             >
               {zipBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileArchive className="h-4 w-4" />}
               {zipBusy ? 'Building ZIP...' : 'Download Complete ZIP (PHP + SQL + Images)'}
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Database Connection, Auto-Backup & Safe GitHub Upgrade Sync (4-Card Live Overview) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+              <Database className="h-4 w-4 text-rose-600" />
+              Database Connection, Auto-Backup &amp; Safe GitHub Upgrade Sync
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Compatible with <strong>cPanel, DirectAdmin, CWP7, aaPanel, Docker, Plesk, CyberPanel &amp; VPS</strong> — zero cloud billing required. Automatically creates a readable backup before schema upgrades or GitHub sync.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={testingActive}
+              onClick={() => void handleTestActiveDb()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            >
+              <Server className={`h-3.5 w-3.5 ${testingActive ? 'animate-pulse' : ''}`} />
+              {testingActive ? 'Testing...' : 'Test Active DB'}
+            </button>
+            <button
+              type="button"
+              disabled={upgradeSyncBusy}
+              onClick={() => void handleSafeUpgradeSync()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${upgradeSyncBusy ? 'animate-spin' : ''}`} />
+              {upgradeSyncBusy ? 'Backing up & Syncing...' : 'Auto-Backup & Safe Upgrade / Sync DB'}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+          {/* Card 1: Active Engine */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Active Node.js Engine
+            </div>
+            <div className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
+              {engineLabel}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {hub ? `${hub.activeHost} · ${hub.activeDatabase}` : 'Loading...'}
+            </div>
+          </div>
+
+          {/* Card 2: Mirror & 30d Archive */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Auto-Sync &amp; 30d Archive
+            </div>
+            <div
+              className={`mt-1 text-sm font-bold ${
+                hub?.localMirrorEnabled || hub?.failoverEnabled
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
+            >
+              {hub?.localMirrorEnabled ? 'Auto-Sync ON' : 'Manual / 24h Auto-Backup'}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {hub
+                ? `${hub.backupCount} snapshot${hub.backupCount === 1 ? '' : 's'} (${hub.retentionDays}d) · ${
+                    hub.lastMirroredAt ? new Date(hub.lastMirroredAt).toLocaleDateString() : 'Active'
+                  }`
+                : 'Loading...'}
+            </div>
+          </div>
+
+          {/* Card 3: Live Database Footprint */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Live Database Footprint
+            </div>
+            <div className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+              {hub ? `${formatSize(hub.dbBytes)} (DB) · ${formatSize(hub.totalBytes)} (Total)` : 'Calculating...'}
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {hub
+                ? `${hub.counts.products} products · ${hub.counts.orders} orders · ${hub.counts.users} users`
+                : 'Counting records...'}
+            </div>
+          </div>
+
+          {/* Card 4: GitHub Pull Protection */}
+          <div
+            className={`rounded-xl border p-4 ${
+              hub?.externalDataDir
+                ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30'
+                : 'border-amber-300 bg-amber-50/70 dark:border-amber-900 dark:bg-amber-950/30'
+            }`}
+          >
+            <div
+              className={`text-[10px] font-semibold uppercase tracking-wide flex items-center gap-1 ${
+                hub?.externalDataDir ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              GitHub Pull Protection
+            </div>
+            <div className="mt-1 text-xs font-bold text-slate-900 dark:text-slate-100">
+              {hub?.externalDataDir
+                ? 'Protected (External Volume)'
+                : 'Protected (30d Archive + SQL)'}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[10px] text-slate-600 dark:text-slate-300">
+              {hub ? `Data: ${hub.dataDirLabel} · Files: ${hub.vaultFileCount}` : 'Checking paths...'}
+            </div>
+          </div>
+        </div>
+
+        {/* Whole-Store JSON/CSV Export & Quick Jump to 30-Day Archive */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs dark:border-slate-800 dark:bg-slate-950">
+          <div className="text-slate-600 dark:text-slate-300">
+            <strong>Whole-Store Backup (JSON &amp; CSV):</strong> Excludes passwords &amp; secret tokens. Upload either format inside the 30-Day Archive to compare differences and selectively restore.
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exportBusy !== null}
+              onClick={() => void handleDownloadWholeStore('json')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              <Download className="h-3.5 w-3.5 text-rose-600" />
+              {exportBusy === 'json' ? 'Exporting...' : 'Download Whole Store (.JSON)'}
+            </button>
+            <button
+              type="button"
+              disabled={exportBusy !== null}
+              onClick={() => void handleDownloadWholeStore('csv')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              <Download className="h-3.5 w-3.5 text-emerald-600" />
+              {exportBusy === 'csv' ? 'Exporting...' : 'Download Whole Store (.CSV)'}
+            </button>
+            {onOpenBackupsTab && (
+              <button
+                type="button"
+                onClick={onOpenBackupsTab}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:opacity-90 cursor-pointer dark:bg-slate-100 dark:text-slate-900"
+              >
+                <Archive className="h-3.5 w-3.5" />
+                Open 30-Day Backup &amp; Restore Store
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -235,97 +678,171 @@ export function AdminPhpExportPanel({
         onNotify={onNotify}
       />
 
-      {/* 3 Illustrated Setup Summary Cards */}
-      <section className="grid gap-4 md:grid-cols-3">
-        {[
-          {
-            title: 'Products, Attributes & Variants',
-            desc: 'Create items, pricing, gallery images, and variant swatches inside admin.php with PDO prepared statements.',
-            svg: (
-              <svg viewBox="0 0 64 40" className="h-10 w-16 shrink-0" aria-hidden="true">
-                <rect x="2" y="4" width="60" height="32" rx="6" fill="#fff1f2" stroke="#fda4af" />
-                <rect x="8" y="10" width="16" height="16" rx="3" fill="#e11d48" />
-                <rect x="29" y="11" width="24" height="4" rx="2" fill="#0f172a" />
-                <circle cx="32" cy="24" r="3" fill="#e11d48" />
-                <circle cx="41" cy="24" r="3" fill="#4f46e5" />
-                <circle cx="50" cy="24" r="3" fill="#0f766e" />
-              </svg>
-            ),
-          },
-          {
-            title: 'Shipping & Courier API Secrets',
-            desc: 'Configure Shiprocket, Shippo, or EasyPost tokens strictly inside server-side .env — never inside SQL dumps.',
-            svg: (
-              <svg viewBox="0 0 64 40" className="h-10 w-16 shrink-0" aria-hidden="true">
-                <rect x="2" y="4" width="60" height="32" rx="6" fill="#eef2ff" stroke="#a5b4fc" />
-                <rect x="8" y="12" width="28" height="15" rx="2" fill="#4f46e5" />
-                <path d="M36 16h11l6 6v5H36V16z" fill="#818cf8" />
-                <circle cx="17" cy="29" r="3.5" fill="#0f172a" />
-                <circle cx="46" cy="29" r="3.5" fill="#0f172a" />
-              </svg>
-            ),
-          },
-          {
-            title: 'Order IDs, Couriers & Invoices',
-            desc: 'Customize YG- invoice prefixes/suffixes, swap couriers, and update tracking numbers directly in admin.php.',
-            svg: (
-              <svg viewBox="0 0 64 40" className="h-10 w-16 shrink-0" aria-hidden="true">
-                <rect x="2" y="4" width="60" height="32" rx="6" fill="#ecfdf5" stroke="#6ee7b7" />
-                <rect x="14" y="9" width="36" height="22" rx="3" fill="#ffffff" stroke="#059669" />
-                <rect x="20" y="14" width="16" height="3" rx="1.5" fill="#059669" />
-                <rect x="20" y="20" width="24" height="2.5" rx="1.2" fill="#94a3b8" />
-                <rect x="20" y="25" width="18" height="2.5" rx="1.2" fill="#94a3b8" />
-              </svg>
-            ),
-          },
-        ].map((card) => (
-          <div
-            key={card.title}
-            className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-          >
-            {card.svg}
+      {/* All Hosting Setup Procedures, Database Compatibility & Storage (MB) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 space-y-4">
+        <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+          <FolderGit2 className="h-4 w-4 text-rose-600" />
+          All Hosting Setup Procedures (cPanel, DirectAdmin, CWP7, aaPanel, Docker), Database Compatibility &amp; Storage (MB)
+        </h3>
+
+        {/* Hosting tabs */}
+        <div className="flex flex-wrap gap-1.5">
+          {HOSTING_TABS.map((t) => {
+            const active = t.id === activeHostTab;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveHostTab(t.id)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                  active
+                    ? 'border-rose-700 bg-rose-700 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* Left: numbered steps + .env snippet */}
+          <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 dark:border-slate-800 dark:bg-slate-950 text-xs">
             <div>
-              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">{card.title}</h4>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                {card.desc}
-              </p>
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {currentHostGuide.title}
+              </div>
+              <div className="mt-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                Database Compatibility: {currentHostGuide.compat}
+              </div>
+            </div>
+            <ol className="list-decimal list-inside space-y-1.5 text-slate-700 dark:text-slate-300 leading-relaxed">
+              {currentHostGuide.steps.map((s, idx) => (
+                <li key={idx}>{s}</li>
+              ))}
+            </ol>
+            <div className="space-y-1.5 pt-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  {currentHostGuide.envTitle}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(currentHostGuide.envSnippet, `env-${currentHostGuide.id}`, currentHostGuide.envTitle)
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-50 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {copiedId === `env-${currentHostGuide.id}` ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  {copiedId === `env-${currentHostGuide.id}` ? 'Copied' : 'Copy Config'}
+                </button>
+              </div>
+              <pre className="overflow-auto rounded-xl bg-slate-950 p-3.5 font-mono text-[11px] leading-relaxed text-slate-100">
+                {currentHostGuide.envSnippet}
+              </pre>
+            </div>
+            {currentHostGuide.extraYaml && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    GitHub Actions DirectAdmin FTP Workflow
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(currentHostGuide.extraYaml!, 'ftp-wf', 'FTP workflow YAML')}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold hover:bg-slate-50 cursor-pointer dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    {copiedId === 'ftp-wf' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                    {copiedId === 'ftp-wf' ? 'Copied' : 'Copy Workflow'}
+                  </button>
+                </div>
+                <pre className="max-h-48 overflow-auto rounded-xl bg-slate-950 p-3.5 font-mono text-[11px] leading-relaxed text-slate-100">
+                  {currentHostGuide.extraYaml}
+                </pre>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Storage table + Callouts */}
+          <div className="lg:col-span-5 space-y-3 text-xs">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+              <div className="font-semibold text-slate-900 dark:text-slate-100 mb-2">
+                Database Storage &amp; Hosting Space Required (MB)
+              </div>
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <th className="py-1.5 font-semibold">Store Stage</th>
+                    <th className="py-1.5 font-semibold">DB Size</th>
+                    <th className="py-1.5 font-semibold">Recommended Quota</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                  {STORAGE_TABLE.map((row) => (
+                    <tr key={row.stage}>
+                      <td className="py-2 text-slate-700 dark:text-slate-300">{row.stage}</td>
+                      <td className="py-2 font-mono text-slate-900 dark:text-slate-100">{row.size}</td>
+                      <td className="py-2 font-mono text-slate-600 dark:text-slate-400">{row.quota}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 text-[11px] leading-relaxed text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+              <strong>Zero Cloud SQL Billing:</strong> Google Cloud SQL is not required. Deploy on any cPanel, DirectAdmin, CWP7, aaPanel, Docker, Plesk, or VPS server using your included <strong>MySQL 8 / MariaDB 10.4+</strong>, <strong>PostgreSQL 14–16+</strong>, or built-in persistent local store with zero hourly cloud DB fees.
+            </div>
+
+            <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              <strong>GitHub Pull Safety Rule:</strong> Always store <code className="font-mono">YADVI_DATA_DIR</code> outside your Git clone path (or use Docker named volumes / MySQL / PostgreSQL), and click <strong>Auto-Backup &amp; Safe Upgrade / Sync DB</strong> after pulling updates.
             </div>
           </div>
-        ))}
-      </section>
-
-      {/* Deployment Guide + DirectAdmin FTP Workflow */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-            <FolderGit2 className="h-4 w-4 text-rose-600" />
-            Shared Hosting Deployment Guide &amp; DirectAdmin GitHub FTP Sync
-          </h3>
-          <button
-            type="button"
-            onClick={() => handleCopy(FTP_WORKFLOW_SNIPPET, 'ftp-wf', 'FTP workflow YAML')}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-semibold hover:bg-slate-50 dark:border-slate-700"
-          >
-            {copiedId === 'ftp-wf' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-            {copiedId === 'ftp-wf' ? 'Copied' : 'Copy FTP Workflow'}
-          </button>
         </div>
 
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {PANEL_GUIDES.map((g) => (
-            <div key={g.name} className="rounded-xl border border-slate-200 p-3.5 text-xs dark:border-slate-800">
-              <div className="font-semibold text-slate-900 dark:text-slate-100">{g.name}</div>
-              <div className="mt-0.5 font-mono text-[10px] text-rose-600 dark:text-rose-400">{g.root}</div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                {g.steps}
-              </p>
+        {/* 3 DB Engine Compatibility Cards */}
+        <div className="grid gap-3 md:grid-cols-3 text-xs pt-1">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+            <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <HardDrive className="h-3.5 w-3.5 text-emerald-600" />
+              Local Node Store + 30d Archive
             </div>
-          ))}
+            <div className="mt-1 font-mono text-[10px] text-rose-700 dark:text-rose-400">
+              Built-in · Zero external setup
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+              Persists live JSON stores, rolling 30-day snapshots, CSV/JSON exports, and acts as an automatic failover safety net if external SQL goes down.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+            <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <Database className="h-3.5 w-3.5 text-sky-600" />
+              MySQL 5.7 / 8.0 / 8.4 / MariaDB 10.4+
+            </div>
+            <div className="mt-1 font-mono text-[10px] text-rose-700 dark:text-rose-400">
+              DB_PORT=3306 · cPanel / DirectAdmin / Docker
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+              Supports <code className="font-mono">caching_sha2_password</code> and optional TLS/SSL with live connection testing, multi-target mirroring, and automatic schema sync.
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+            <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <Database className="h-3.5 w-3.5 text-indigo-600" />
+              PostgreSQL 12 – 17+
+            </div>
+            <div className="mt-1 font-mono text-[10px] text-rose-700 dark:text-rose-400">
+              DB_PORT=5432 · Cloud &amp; Self-Hosted
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+              Full ACID relational mirror via pg driver with SSL/TLS retry, cross-engine sync with MySQL, and recovery resync after downtime.
+            </p>
+          </div>
         </div>
-
-        <pre className="mt-4 max-h-56 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-[11px] leading-relaxed text-slate-100">
-          {FTP_WORKFLOW_SNIPPET}
-        </pre>
       </section>
 
       {/* Interactive File Explorer */}
@@ -333,14 +850,14 @@ export function AdminPhpExportPanel({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
             <FileCode2 className="h-4 w-4 text-rose-600" />
-            Interactive Bundle File Explorer ({files.length} files)
+            Included Files ({files.length})
           </div>
           {activeFile && (
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleCopy(activeFile.content, activeFile.filename, activeFile.filename)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 cursor-pointer dark:border-slate-700"
               >
                 {copiedId === activeFile.filename ? (
                   <>
@@ -355,7 +872,7 @@ export function AdminPhpExportPanel({
               <button
                 type="button"
                 onClick={() => handleDownloadSingleFile(activeFile)}
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer dark:bg-slate-100 dark:text-slate-900"
               >
                 <Download className="h-3.5 w-3.5" /> Download File
               </button>
@@ -378,7 +895,7 @@ export function AdminPhpExportPanel({
                     key={f.filename}
                     type="button"
                     onClick={() => setSelectedFilename(f.filename)}
-                    className={`w-full px-4 py-3 text-left transition ${
+                    className={`w-full px-4 py-3 text-left transition cursor-pointer ${
                       active
                         ? 'bg-rose-50 text-rose-900 dark:bg-rose-950/40 dark:text-rose-100'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'

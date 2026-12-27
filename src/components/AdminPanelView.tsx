@@ -1996,6 +1996,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               setDraft(next);
               onConfigSaved(next);
             }}
+            onOpenBackupsTab={() => setSection('backups-failover')}
             onNotify={flash}
           />
         )}
