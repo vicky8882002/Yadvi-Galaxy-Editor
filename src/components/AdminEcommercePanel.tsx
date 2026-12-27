@@ -15,9 +15,11 @@ import {
   X,
   FlaskConical,
   Layers,
+  Coins,
 } from 'lucide-react';
 import { AdminProductSubscriptionsPanel } from './AdminProductSubscriptionsPanel';
 import { AdminSandboxPanel } from './AdminSandboxPanel';
+import { AdminCurrenciesPanel } from './AdminCurrenciesPanel';
 import {
   apiAdminDeleteOrder,
   apiAdminDeletePlan,
@@ -46,7 +48,7 @@ interface AdminEcommercePanelProps {
   onNotify?: (msg: string, type?: 'ok' | 'err') => void;
 }
 
-type EcoTab = 'rules' | 'plans' | 'products' | 'product-subs' | 'orders' | 'members' | 'sandbox';
+type EcoTab = 'rules' | 'plans' | 'products' | 'product-subs' | 'currencies' | 'orders' | 'members' | 'sandbox';
 
 const EMPTY_PLAN: Partial<SubscriptionPlan> = {
   name: '',
@@ -303,11 +305,13 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
   const filteredOrders = state.orders.filter((o) => orderFilter === 'all' || o.status === orderFilter);
 
   const activeOverridesCount = state.products.filter((p) => p.subscriptionOverride?.enabled).length;
+  const enabledCurrenciesCount = (state.currencies || []).filter((c) => c.enabled || c.code === rulesDraft.currencyCode).length;
   const tabs: Array<{ id: EcoTab; label: string; icon: React.ComponentType<{ className?: string }>; count?: number }> = [
     { id: 'rules', label: 'Download Rules & Quotas', icon: Sliders },
     { id: 'plans', label: 'Subscription Plans', icon: Crown, count: state.plans.length },
     { id: 'products', label: 'Shop Products', icon: ShoppingBag, count: state.products.length },
     { id: 'product-subs', label: 'Product Subscriptions', icon: Layers, count: activeOverridesCount },
+    { id: 'currencies', label: 'Currencies & Live FX', icon: Coins, count: enabledCurrenciesCount || undefined },
     { id: 'orders', label: 'Orders & Payments', icon: Receipt, count: state.stats.pendingOrders },
     { id: 'members', label: 'Member Entitlements', icon: Users, count: state.entitlements.length },
     { id: 'sandbox', label: 'Customer Sandbox', icon: FlaskConical },
@@ -830,6 +834,18 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
           currencySymbol={currency}
           onStateUpdated={applyServerState}
           onNotify={onNotify}
+        />
+      )}
+
+      {/* TAB 3C: WORLD CURRENCIES & DAILY LIVE FX SYNC */}
+      {tab === 'currencies' && (
+        <AdminCurrenciesPanel
+          token={token}
+          currencies={state.currencies || []}
+          defaultCurrencyCode={rulesDraft.currencyCode || 'USD'}
+          fxSync={state.fxSync}
+          onUpdated={applyServerState}
+          onNotify={(msg, type) => onNotify?.(msg, type)}
         />
       )}
 

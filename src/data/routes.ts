@@ -155,6 +155,9 @@ export function getTabHref(
   if (tab === 'page') return cmsSlug ? `/${normalizeSlugPart(cmsSlug, 'page')}` : '/';
   if (tab === 'pricing') return '/pricing';
   if (tab === 'store') return '/store';
+  if (tab === 'privacy-policy') return '/privacy-policy';
+  if (tab === 'terms-and-conditions') return '/terms-and-conditions';
+  if (tab === 'refund-policy') return '/refund-policy';
 
   const core = CORE_TOOL_ROUTES.find((c) => c.tab === tab);
   if (tab === 'converter') {
@@ -297,6 +300,57 @@ export function resolveRoute(
       breadcrumbs: [
         { name: 'Home', path: '/' },
         { name: isStore ? 'Store' : 'Pricing', path: clean },
+      ],
+    };
+  }
+
+  if (
+    clean === '/privacy-policy' ||
+    clean === '/terms-and-conditions' ||
+    clean === '/refund-policy'
+  ) {
+    const meta: Record<
+      string,
+      { tab: AppTab; title: string; description: string; keywords: string; heading: string }
+    > = {
+      '/privacy-policy': {
+        tab: 'privacy-policy',
+        title: 'Privacy Policy (India DPDP & GDPR) | Yadvi Galaxy',
+        description:
+          'How Yadvi Galaxy collects, protects, and deletes personal data under India DPDP Act 2023 and EU/UK GDPR.',
+        keywords: 'privacy policy, india dpdp act 2023, gdpr, data protection, yadvi galaxy',
+        heading: 'Privacy Policy',
+      },
+      '/terms-and-conditions': {
+        tab: 'terms-and-conditions',
+        title: 'Terms & Conditions | Yadvi Galaxy',
+        description:
+          'Terms of service including 30-day automatic file deletion with no recovery and copyright/piracy takedown rules.',
+        keywords: 'terms and conditions, 30 day auto deletion, copyright policy, yadvi galaxy',
+        heading: 'Terms & Conditions',
+      },
+      '/refund-policy': {
+        tab: 'refund-policy',
+        title: 'Refund Policy (No Refunds) | Yadvi Galaxy',
+        description:
+          'All purchases, subscriptions, credit packs, and digital unlocks on Yadvi Galaxy are final with no refunds.',
+        keywords: 'refund policy, no refund, cancellation, yadvi galaxy',
+        heading: 'Refund Policy',
+      },
+    };
+    const info = meta[clean];
+    return {
+      tab: info.tab,
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: clean,
+      title: info.title,
+      description: info.description,
+      keywords: info.keywords,
+      heading: info.heading,
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: info.heading, path: clean },
       ],
     };
   }
@@ -513,6 +567,27 @@ export function getAllSeoRoutes(
       title: 'Store & Credit Packs | Yadvi Galaxy',
       description: 'Buy credit packs, one-time HD file unlocks, and digital products.',
     },
+    {
+      path: '/privacy-policy',
+      priority: '0.4',
+      changefreq: 'monthly',
+      title: 'Privacy Policy (India DPDP & GDPR) | Yadvi Galaxy',
+      description: 'Privacy Policy compliant with India DPDP Act 2023 and EU/UK GDPR.',
+    },
+    {
+      path: '/terms-and-conditions',
+      priority: '0.4',
+      changefreq: 'monthly',
+      title: 'Terms & Conditions | Yadvi Galaxy',
+      description: 'Terms of service, 30-day automatic file deletion, and copyright takedown rules.',
+    },
+    {
+      path: '/refund-policy',
+      priority: '0.4',
+      changefreq: 'monthly',
+      title: 'Refund Policy (No Refunds) | Yadvi Galaxy',
+      description: 'Strict no-refund policy for subscriptions, credits, unlocks, and digital products.',
+    },
   ];
 
   for (const core of CORE_TOOL_ROUTES) {
@@ -587,6 +662,9 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   page: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'util-compress', 'pdf-to-jpg', 'ocr-searchable'],
   pricing: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable'],
   store: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable'],
+  'privacy-policy': [],
+  'terms-and-conditions': [],
+  'refund-policy': [],
   admin: [],
   auth: [],
 };

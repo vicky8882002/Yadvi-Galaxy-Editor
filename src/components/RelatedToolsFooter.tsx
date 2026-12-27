@@ -45,6 +45,9 @@ const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = 
   page: FileText,
   pricing: Crown,
   store: ShoppingBag,
+  'privacy-policy': FileText,
+  'terms-and-conditions': FileText,
+  'refund-policy': FileText,
   admin: Layers,
   auth: Layers,
 };

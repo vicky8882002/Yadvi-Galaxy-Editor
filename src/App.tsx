@@ -27,6 +27,9 @@ import { CmsContentView } from './components/CmsContentView';
 import { MenuIcon } from './components/MenuIcon';
 import { StoreView, type CartItem } from './components/StoreView';
 import { DownloadGateModal } from './components/DownloadGateModal';
+import { TopUtilityBar } from './components/TopUtilityBar';
+import { PopupBoxModal } from './components/PopupBoxModal';
+import { LegalPageView } from './components/LegalPageView';
 import {
   apiFetchPublicAuthConfig,
   apiFetchVaultFiles,
@@ -44,6 +47,7 @@ import { apiFetchMemberStatus } from './lib/monetizationApi';
 import { optimizeBlobForTier, type DownloadTier } from './lib/downloadOptimizer';
 import { resolveSslUrl } from './lib/ssl';
 import { DEFAULT_SITE_CONFIG } from './data/defaultSiteConfig';
+import { DEFAULT_CURRENCIES } from './data/currencies';
 import { DEFAULT_HEADER_MENU } from './data/defaultHeaderMenu';
 import { DEFAULT_AUTH_METHODS } from './data/defaultAuthEmailConfig';
 import { getLoginDesignById } from './data/loginDesigns';
@@ -53,6 +57,7 @@ import type {
   AppTab,
   AuthUser,
   CmsContentItem,
+  CurrencyEntry,
   DownloadGateRules,
   EffectiveMemberStatus,
   PendingAuthAction,
@@ -141,9 +146,19 @@ export default function App() {
     })),
   });
 
-  // Monetization: download gate rules, member entitlement, and storefront cart handoff
+  // Monetization: download gate rules, member entitlement, currencies, and storefront cart handoff
   const [monetizationRules, setMonetizationRules] = useState<DownloadGateRules | null>(null);
   const [memberStatus, setMemberStatus] = useState<EffectiveMemberStatus | null>(null);
+  const [currencies, setCurrencies] = useState<CurrencyEntry[]>(DEFAULT_CURRENCIES);
+  const [activeCurrencyCode, setActiveCurrencyCode] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('yadvi-galaxy-currency') || 'USD';
+    } catch {
+      return 'USD';
+    }
+  });
+  const [cartCount, setCartCount] = useState(0);
+  const [openCartSignal, setOpenCartSignal] = useState(0);
   const [presetCartItem, setPresetCartItem] = useState<CartItem | null>(null);
   const [dlGateState, setDlGateState] = useState<{
     blob: Blob;
@@ -161,11 +176,29 @@ export default function App() {
   const headerNavRef = useRef<HTMLElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
 
+  const handleCurrencyChange = useCallback((code: string) => {
+    const clean = code.toUpperCase();
+    setActiveCurrencyCode(clean);
+    try {
+      window.localStorage.setItem('yadvi-galaxy-currency', clean);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const refreshMonetization = useCallback(async (tok?: string | null) => {
     try {
       const res = await apiFetchMemberStatus(tok ?? null);
       setMonetizationRules(res.rules);
       setMemberStatus(res.member);
+      if (Array.isArray(res.currencies) && res.currencies.length > 0) {
+        setCurrencies(res.currencies);
+        setActiveCurrencyCode((prev) => {
+          const valid = res.currencies!.some((c) => c.code === prev);
+          if (valid) return prev;
+          return res.rules?.currencyCode || res.currencies![0].code || 'USD';
+        });
+      }
       return res;
     } catch {
       return null;
@@ -578,6 +611,36 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Editable Top Utility Bar: Welcome/Offer Note, Google Translate, Currency Switcher, Cart & Sign In */}
+      {tab !== 'admin' && siteConfig.topBarConfig && (
+        <TopUtilityBar
+          config={siteConfig.topBarConfig}
+          currencies={currencies}
+          activeCurrencyCode={activeCurrencyCode}
+          onCurrencyChange={handleCurrencyChange}
+          cartCount={cartCount}
+          onOpenCart={() => {
+            handleNavigate('store');
+            setOpenCartSignal((n) => n + 1);
+          }}
+          isAuthenticated={Boolean(user)}
+          userName={user?.name}
+          onOpenAuth={() => {
+            if (user) {
+              handleNavigate('vault');
+            } else {
+              setAuthReason(undefined);
+              setPendingAction(null);
+              setAuthModalOpen(true);
+            }
+          }}
+          onNavigateUrl={(url) => {
+            const r = resolveRoute(url, siteConfig.toolOverrides, cmsItems);
+            handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
+          }}
+        />
+      )}
+
       {/* Strict 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm">
         <div className="h-full max-w-[1440px] mx-auto px-5 sm:px-6 flex items-center justify-between gap-8">
@@ -1029,6 +1092,9 @@ export default function App() {
             mode={tab}
             user={user}
             token={token}
+            activeCurrencyCode={activeCurrencyCode}
+            openCartSignal={openCartSignal}
+            onCartCountChange={setCartCount}
             presetCartItem={presetCartItem}
             onConsumePresetCartItem={() => setPresetCartItem(null)}
             onNavigate={handleNavigate}
@@ -1038,6 +1104,15 @@ export default function App() {
               setAuthModalOpen(true);
             }}
             onEntitlementUpdated={(m) => setMemberStatus(m)}
+          />
+        )}
+        {(tab === 'privacy-policy' || tab === 'terms-and-conditions' || tab === 'refund-policy') && (
+          <LegalPageView
+            page={tab}
+            brandName={siteConfig.brandName}
+            contactEmail={siteConfig.contactEmail}
+            onBackHome={() => handleNavigate('home')}
+            onNavigateTab={(nextTab) => handleNavigate(nextTab)}
           />
         )}
         {tab === 'auth' && (() => {
@@ -1181,6 +1256,27 @@ export default function App() {
                 </>
               )}
               <a
+                href="/privacy-policy"
+                onClick={(e) => interceptNavClick(e, () => handleNavigate('privacy-policy'))}
+                className="hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                Privacy Policy
+              </a>
+              <a
+                href="/terms-and-conditions"
+                onClick={(e) => interceptNavClick(e, () => handleNavigate('terms-and-conditions'))}
+                className="hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                Terms &amp; Conditions
+              </a>
+              <a
+                href="/refund-policy"
+                onClick={(e) => interceptNavClick(e, () => handleNavigate('refund-policy'))}
+                className="hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                Refund Policy
+              </a>
+              <a
                 href="/sitemap.xml"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -1270,6 +1366,17 @@ export default function App() {
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 text-xs font-medium shadow-xl max-w-[90vw] text-center">
           {bannerNotice}
         </div>
+      )}
+
+      {siteConfig.popupConfig && (
+        <PopupBoxModal
+          config={siteConfig.popupConfig}
+          currentTab={tab}
+          onNavigateUrl={(url) => {
+            const r = resolveRoute(url, siteConfig.toolOverrides, cmsItems);
+            handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
+          }}
+        />
       )}
     </div>
   );

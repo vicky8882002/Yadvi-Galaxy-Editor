@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_CURRENCIES, mergeCurrenciesWithDefaults } from '../src/data/currencies.ts';
+import type { CurrencyEntry, FxSyncMeta } from '../src/types.ts';
 
 export type BillingInterval = 'free' | 'one_time' | 'day' | 'week' | 'month' | 'year';
 export type QuotaPeriod = 'day' | 'week' | 'month';
@@ -160,6 +162,8 @@ export interface EcommerceStore {
   orders: StoreOrder[];
   entitlements: Record<string, MemberEntitlement>;
   usage: Record<string, QuotaUsageRecord>;
+  currencies: CurrencyEntry[];
+  fxSync: FxSyncMeta;
   nextOrderSeq: number;
   updatedAt: number;
 }
@@ -386,6 +390,17 @@ const DEFAULT_PRODUCTS: StoreProduct[] = [
   },
 ];
 
+export const DEFAULT_FX_SYNC: FxSyncMeta = {
+  autoSyncEnabled: true,
+  intervalHours: 24,
+  lastSyncedAt: null,
+  nextSyncAt: null,
+  source: '',
+  lastStatus: 'never',
+  lastError: '',
+  updatedCount: 0,
+};
+
 function createDefaultStore(): EcommerceStore {
   return {
     rules: structuredClone(DEFAULT_RULES),
@@ -394,6 +409,8 @@ function createDefaultStore(): EcommerceStore {
     orders: [],
     entitlements: {},
     usage: {},
+    currencies: DEFAULT_CURRENCIES.map((c) => ({ ...c })),
+    fxSync: { ...DEFAULT_FX_SYNC },
     nextOrderSeq: 1001,
     updatedAt: Date.now(),
   };
@@ -623,6 +640,165 @@ export function sanitizeProductSubscriptionOverride(
   };
 }
 
+export function sanitizeCurrencies(raw: unknown, defaultCode: string): CurrencyEntry[] {
+  const merged = mergeCurrenciesWithDefaults(Array.isArray(raw) ? (raw as CurrencyEntry[]) : undefined);
+  const defUpper = (defaultCode || 'USD').toUpperCase();
+  return merged.map((c) => {
+    const rate =
+      c.code === 'USD'
+        ? 1
+        : Number.isFinite(c.rateFromUsd) && c.rateFromUsd > 0
+          ? Math.min(10_000_000, Math.max(0.000001, c.rateFromUsd))
+          : 1;
+    return {
+      ...c,
+      rateFromUsd: rate,
+      enabled: c.code === defUpper ? true : Boolean(c.enabled),
+    };
+  });
+}
+
+function sanitizeFxSync(raw: any): FxSyncMeta {
+  const intervalRaw = Number(raw?.intervalHours);
+  const intervalHours =
+    Number.isFinite(intervalRaw) && intervalRaw >= 1 && intervalRaw <= 168
+      ? Math.round(intervalRaw)
+      : DEFAULT_FX_SYNC.intervalHours;
+  const status = raw?.lastStatus === 'ok' || raw?.lastStatus === 'error' ? raw.lastStatus : 'never';
+  return {
+    autoSyncEnabled: raw?.autoSyncEnabled !== undefined ? Boolean(raw.autoSyncEnabled) : true,
+    intervalHours,
+    lastSyncedAt: typeof raw?.lastSyncedAt === 'number' && Number.isFinite(raw.lastSyncedAt) ? raw.lastSyncedAt : null,
+    nextSyncAt: typeof raw?.nextSyncAt === 'number' && Number.isFinite(raw.nextSyncAt) ? raw.nextSyncAt : null,
+    source: cleanText(raw?.source, '', 120),
+    lastStatus: status,
+    lastError: cleanText(raw?.lastError, '', 240),
+    updatedCount: Math.max(0, Math.round(Number(raw?.updatedCount) || 0)),
+  };
+}
+
+function roundFxRate(rate: number): number {
+  if (rate >= 100) return Math.round(rate * 100) / 100;
+  if (rate >= 1) return Math.round(rate * 10000) / 10000;
+  return Math.round(rate * 1000000) / 1000000;
+}
+
+async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<any> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface FxSyncResult {
+  ok: boolean;
+  source: string;
+  updatedCount: number;
+  error?: string;
+  store: EcommerceStore;
+}
+
+/**
+ * Fetches daily live USD-base FX rates from fixed, trusted HTTPS public FX feeds.
+ * Primary: ExchangeRate-API Open Access (open.er-api.com) — 160+ ISO 4217 currencies.
+ * Fallback: jsDelivr currency-api (fawazahmed0/currency-api) — 200+ currencies.
+ */
+export async function syncLiveCurrencyRates(dataDir: string): Promise<FxSyncResult> {
+  const store = loadEcommerceStore(dataDir);
+  const now = Date.now();
+  const intervalMs = Math.max(1, store.fxSync.intervalHours || 24) * 60 * 60 * 1000;
+  let rateMap: Record<string, number> | null = null;
+  let source = '';
+  const errors: string[] = [];
+
+  // Feed 1: ExchangeRate-API Open Access
+  try {
+    const data = await fetchJsonWithTimeout('https://open.er-api.com/v6/latest/USD', 8000);
+    if (data && data.result === 'success' && data.rates && typeof data.rates === 'object') {
+      rateMap = {};
+      for (const [k, v] of Object.entries(data.rates)) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num > 0) rateMap[k.toUpperCase()] = num;
+      }
+      source = 'open.er-api.com (Daily Market FX)';
+    } else {
+      errors.push('Primary feed returned invalid payload');
+    }
+  } catch (err: any) {
+    errors.push(`Primary feed: ${err?.message || 'failed'}`);
+  }
+
+  // Feed 2 (Fallback): fawazahmed0 currency-api via jsDelivr
+  if (!rateMap || Object.keys(rateMap).length < 20) {
+    try {
+      const data = await fetchJsonWithTimeout(
+        'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',
+        8000
+      );
+      if (data && data.usd && typeof data.usd === 'object') {
+        rateMap = {};
+        for (const [k, v] of Object.entries(data.usd)) {
+          const num = Number(v);
+          if (Number.isFinite(num) && num > 0) rateMap[k.toUpperCase()] = num;
+        }
+        source = 'fawazahmed0/currency-api (jsDelivr Daily FX)';
+      } else {
+        errors.push('Fallback feed returned invalid payload');
+      }
+    } catch (err: any) {
+      errors.push(`Fallback feed: ${err?.message || 'failed'}`);
+    }
+  }
+
+  if (!rateMap || Object.keys(rateMap).length < 10) {
+    const errMsg = errors.join(' | ').slice(0, 220) || 'Unable to reach live FX feeds.';
+    store.fxSync = {
+      ...store.fxSync,
+      lastStatus: 'error',
+      lastError: errMsg,
+      nextSyncAt: now + 60 * 60 * 1000, // retry in 1 hour on transient outage
+    };
+    saveEcommerceStore(dataDir, store);
+    return { ok: false, source: '', updatedCount: 0, error: errMsg, store };
+  }
+
+  let updatedCount = 0;
+  store.currencies = sanitizeCurrencies(store.currencies, store.rules.currencyCode).map((cur) => {
+    if (cur.code === 'USD') return { ...cur, rateFromUsd: 1 };
+    const live = rateMap![cur.code];
+    if (Number.isFinite(live) && live > 0 && live <= 10_000_000) {
+      updatedCount += 1;
+      return {
+        ...cur,
+        rateFromUsd: roundFxRate(Math.max(0.000001, live)),
+      };
+    }
+    return cur;
+  });
+
+  store.fxSync = {
+    ...store.fxSync,
+    lastSyncedAt: now,
+    nextSyncAt: now + intervalMs,
+    source,
+    lastStatus: 'ok',
+    lastError: '',
+    updatedCount,
+  };
+  saveEcommerceStore(dataDir, store);
+  return { ok: true, source, updatedCount, store };
+}
+
 export function loadEcommerceStore(dataDir: string): EcommerceStore {
   const file = storeFilePath(dataDir);
   try {
@@ -632,6 +808,7 @@ export function loadEcommerceStore(dataDir: string): EcommerceStore {
       return def;
     }
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const rules = sanitizeRules(raw?.rules, DEFAULT_RULES);
     const plans: SubscriptionPlan[] = Array.isArray(raw?.plans) && raw.plans.length > 0
       ? raw.plans.map((p: any) => sanitizePlan(p))
       : structuredClone(DEFAULT_PLANS);
@@ -643,14 +820,18 @@ export function loadEcommerceStore(dataDir: string): EcommerceStore {
       raw?.entitlements && typeof raw.entitlements === 'object' ? raw.entitlements : {};
     const usage: Record<string, QuotaUsageRecord> =
       raw?.usage && typeof raw.usage === 'object' ? raw.usage : {};
+    const currencies = sanitizeCurrencies(raw?.currencies, rules.currencyCode);
+    const fxSync = sanitizeFxSync(raw?.fxSync);
 
     return {
-      rules: sanitizeRules(raw?.rules, DEFAULT_RULES),
+      rules,
       plans: plans.sort((a, b) => a.sortOrder - b.sortOrder),
       products,
       orders,
       entitlements,
       usage,
+      currencies,
+      fxSync,
       nextOrderSeq: Math.max(1001, Number(raw?.nextOrderSeq) || 1001),
       updatedAt: Number(raw?.updatedAt) || Date.now(),
     };
@@ -1236,6 +1417,8 @@ export function buildSandboxViewStore(liveStore: EcommerceStore, sb: SandboxStor
     orders: sb.orders,
     entitlements: sb.entitlements,
     usage: sb.usage,
+    currencies: liveStore.currencies,
+    fxSync: liveStore.fxSync,
     nextOrderSeq: sb.nextOrderSeq,
     updatedAt: sb.updatedAt,
   };

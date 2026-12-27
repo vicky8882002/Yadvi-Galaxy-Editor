@@ -11,6 +11,9 @@ export type AppTab =
   | 'page'
   | 'pricing'
   | 'store'
+  | 'privacy-policy'
+  | 'terms-and-conditions'
+  | 'refund-policy'
   | 'admin'
   | 'auth';
 
@@ -173,6 +176,8 @@ export interface SiteConfig {
   headerMenu?: HeaderMenuItem[];
   toolOverrides?: Record<string, ToolOverride>;
   loginDesignId?: string;
+  topBarConfig?: TopBarConfig;
+  popupConfig?: PopupBoxConfig;
   updatedAt: number;
 }
 
@@ -591,4 +596,102 @@ export interface SandboxStateResponse {
   member: EffectiveMemberStatus;
   orders: StoreOrder[];
   events: SandboxEventLog[];
+}
+
+export interface CurrencyEntry {
+  code: string;
+  symbol: string;
+  name: string;
+  rateFromUsd: number;
+  decimals: number;
+  enabled: boolean;
+}
+
+export interface FxSyncMeta {
+  autoSyncEnabled: boolean;
+  intervalHours: number;
+  lastSyncedAt: number | null;
+  nextSyncAt: number | null;
+  source: string;
+  lastStatus: 'never' | 'ok' | 'error';
+  lastError: string;
+  updatedCount: number;
+}
+
+export interface TopBarConfig {
+  enabled: boolean;
+  welcomeText: string;
+  linkUrl: string;
+  bgColor: string;
+  textColor: string;
+  showTranslator: boolean;
+  showCurrencySwitcher: boolean;
+  showCartButton: boolean;
+}
+
+export type PopupDesignCategory =
+  | 'Minimal'
+  | 'Offer'
+  | 'Glass'
+  | 'Dark'
+  | 'Editorial'
+  | 'Gradient'
+  | 'Corporate'
+  | 'Coupon'
+  | 'Corner'
+  | 'Announcement';
+
+export type PopupLayoutType =
+  | 'center-modal'
+  | 'bottom-right'
+  | 'bottom-left'
+  | 'top-banner'
+  | 'split-left'
+  | 'split-right'
+  | 'floating-card'
+  | 'ribbon-modal'
+  | 'compact-toast';
+
+export interface PopupDesignSpec {
+  id: string;
+  index: number;
+  name: string;
+  category: PopupDesignCategory;
+  layout: PopupLayoutType;
+  isDark: boolean;
+  primaryColor: string;
+  secondaryColor: string;
+  cardBg: string;
+  accentBg: string;
+  textColor: string;
+  mutedColor: string;
+  borderColor: string;
+  buttonText: string;
+  radius: number;
+  shadow: 'soft' | 'bold' | 'flat' | 'glow';
+  fontStyle: 'sans' | 'serif' | 'mono' | 'display';
+  borderWidth: number;
+  hasAccentStripe: boolean;
+  dashedBorder?: boolean;
+}
+
+export interface PopupBoxConfig {
+  enabled: boolean;
+  designId: string;
+  badgeText: string;
+  title: string;
+  body: string;
+  imageUrl: string;
+  couponCode: string;
+  primaryCtaLabel: string;
+  primaryCtaUrl: string;
+  dismissLabel: string;
+  trigger: 'on_load' | 'delay' | 'exit_intent' | 'scroll';
+  delaySeconds: number;
+  frequency: 'always' | 'once_per_session' | 'once_per_day';
+  targetPages: 'all' | 'home_only' | 'store_only';
+  showBackdrop: boolean;
+  customPrimaryColor?: string;
+  customBgColor?: string;
+  customTextColor?: string;
 }

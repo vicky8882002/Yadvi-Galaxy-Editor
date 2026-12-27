@@ -1,6 +1,8 @@
 import type {
+  CurrencyEntry,
   DownloadGateRules,
   EffectiveMemberStatus,
+  FxSyncMeta,
   MemberEntitlement,
   OrderStatus,
   PaymentMethodId,
@@ -33,6 +35,8 @@ export interface MonetizationCatalogResponse {
   rules: DownloadGateRules;
   plans: SubscriptionPlan[];
   products: StoreProduct[];
+  currencies?: CurrencyEntry[];
+  fxSync?: FxSyncMeta;
   member: EffectiveMemberStatus;
 }
 
@@ -42,6 +46,8 @@ export interface AdminEcommerceStateResponse {
   products: StoreProduct[];
   orders: StoreOrder[];
   entitlements: MemberEntitlement[];
+  currencies?: CurrencyEntry[];
+  fxSync?: FxSyncMeta;
   stats: {
     totalRevenue: number;
     pendingOrders: number;
@@ -59,7 +65,12 @@ export async function apiFetchMonetizationCatalog(token?: string | null): Promis
 
 export async function apiFetchMemberStatus(
   token?: string | null
-): Promise<{ rules: DownloadGateRules; member: EffectiveMemberStatus }> {
+): Promise<{
+  rules: DownloadGateRules;
+  currencies?: CurrencyEntry[];
+  fxSync?: FxSyncMeta;
+  member: EffectiveMemberStatus;
+}> {
   return req('/api/monetization/me', {
     headers: authHeaders(token),
     cache: 'no-store',
@@ -228,6 +239,33 @@ export async function apiAdminSaveProductSubscriptionOverride(
     method: 'PUT',
     headers: authHeaders(token, true),
     body: JSON.stringify(override),
+  });
+}
+
+// --- World Currencies & Daily Live FX Sync ---
+
+export async function apiAdminSaveCurrencies(
+  token: string,
+  payload: {
+    defaultCurrencyCode?: string;
+    currencies?: CurrencyEntry[];
+    autoSyncEnabled?: boolean;
+    intervalHours?: number;
+  }
+): Promise<AdminEcommerceStateResponse> {
+  return req('/api/admin/ecommerce/currencies', {
+    method: 'PUT',
+    headers: authHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiAdminSyncLiveCurrencies(
+  token: string
+): Promise<AdminEcommerceStateResponse & { syncResult?: { ok: boolean; source: string; updatedCount: number } }> {
+  return req('/api/admin/ecommerce/currencies/sync', {
+    method: 'POST',
+    headers: authHeaders(token, true),
   });
 }
 

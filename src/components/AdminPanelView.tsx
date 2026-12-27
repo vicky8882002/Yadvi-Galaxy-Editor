@@ -32,6 +32,7 @@ import {
   Link2,
   FileText,
   ShoppingBag,
+  LayoutTemplate,
 } from 'lucide-react';
 import { AdminAuthEmailPanels } from './AdminAuthEmailPanels';
 import { AdminPhpExportPanel } from './AdminPhpExportPanel';
@@ -40,6 +41,7 @@ import { AdminCmsPanel } from './AdminCmsPanel';
 import { AdminToolSlugsPanel } from './AdminToolSlugsPanel';
 import { AdminAdsTxtPanel } from './AdminAdsTxtPanel';
 import { AdminEcommercePanel } from './AdminEcommercePanel';
+import { AdminPopupPanel } from './AdminPopupPanel';
 import {
   apiAdminBootstrap,
   apiAdminClearLogs,
@@ -84,6 +86,7 @@ type AdminSection =
   | 'pages'
   | 'footer-seo'
   | 'ads'
+  | 'popups'
   | 'ecommerce'
   | 'customers'
   | 'files'
@@ -106,6 +109,7 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
   'pages',
   'footer-seo',
   'ads',
+  'popups',
   'ecommerce',
   'customers',
   'files',
@@ -686,6 +690,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     },
     { id: 'footer-seo', label: 'Footer & SEO', icon: FileCode2 },
     { id: 'ads', label: 'Google Ads & ads.txt', icon: Megaphone, badge: stats?.enabledAds || 0 },
+    { id: 'popups', label: 'Top Bar & Popups (200)', icon: LayoutTemplate, badge: 200 },
     { id: 'ecommerce', label: 'Store, Plans & Quotas', icon: ShoppingBag },
     { id: 'auth-methods', label: 'Sign-In Methods', icon: KeyRound },
     { id: 'email-providers', label: 'Email Providers', icon: Mail },
@@ -842,7 +847,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
               Manual Refresh
             </button>
-            {(section === 'branding' || section === 'footer-seo' || section === 'ads') && (
+            {(section === 'branding' || section === 'footer-seo' || section === 'ads' || section === 'popups') && (
               <button
                 type="button"
                 onClick={() => handleSaveSettings()}
@@ -1985,6 +1990,44 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               onConfigSaved(next);
             }}
             onNotify={flash}
+          />
+        )}
+
+        {section === 'popups' && (
+          <AdminPopupPanel
+            topBarConfig={
+              draft.topBarConfig || {
+                enabled: true,
+                welcomeText: 'Welcome to Yadvi Galaxy — Free PDF, Word & File Converter Studio',
+                linkUrl: '/pricing',
+                bgColor: '#0f172a',
+                textColor: '#ffffff',
+                showTranslator: true,
+                showCurrencySwitcher: true,
+                showCartButton: true,
+              }
+            }
+            popupConfig={
+              draft.popupConfig || {
+                enabled: false,
+                designId: 'popup-001',
+                badgeText: 'Special Offer',
+                title: 'Upgrade to Pro & Unlock Unlimited HD Downloads',
+                body: 'Get full-resolution exports, maximum compression, and priority processing.',
+                imageUrl: '',
+                couponCode: '',
+                primaryCtaLabel: 'View Plans',
+                primaryCtaUrl: '/pricing',
+                dismissLabel: 'No thanks',
+                trigger: 'delay',
+                delaySeconds: 4,
+                frequency: 'once_per_session',
+                targetPages: 'all',
+                showBackdrop: true,
+              }
+            }
+            onChangeTopBar={(next) => setDraft((d) => ({ ...d, topBarConfig: next }))}
+            onChangePopup={(next) => setDraft((d) => ({ ...d, popupConfig: next }))}
           />
         )}
 

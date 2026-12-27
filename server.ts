@@ -76,12 +76,14 @@ import {
   loadSandboxStore,
   logSandboxEvent,
   sanitizeAdsTxtContent,
+  sanitizeCurrencies,
   sanitizePlan,
   sanitizeProduct,
   sanitizeProductSubscriptionOverride,
   sanitizeRules,
   saveEcommerceStore,
   saveSandboxStore,
+  syncLiveCurrencyRates,
   type EcommerceStore,
   type OrderStatus,
   type SandboxPersonaId,
@@ -1135,6 +1137,67 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     }
   }
 
+  const sanitizeHexOrEmpty = (val: unknown, fallback = ''): string => {
+    if (typeof val !== 'string') return fallback;
+    const t = val.trim();
+    if (!t) return '';
+    return isSafeHexColor(t) ? t : fallback;
+  };
+
+  const defTopBar = DEFAULT_SITE_CONFIG.topBarConfig!;
+  const rawTopBar = raw?.topBarConfig && typeof raw.topBarConfig === 'object' ? raw.topBarConfig : base.topBarConfig || defTopBar;
+  const topBarConfig = {
+    enabled: rawTopBar?.enabled !== undefined ? Boolean(rawTopBar.enabled) : defTopBar.enabled,
+    welcomeText: cleanStr(rawTopBar?.welcomeText, defTopBar.welcomeText, 220),
+    linkUrl: rawTopBar?.linkUrl !== undefined ? sanitizeSafeUrl(rawTopBar.linkUrl, false) : defTopBar.linkUrl,
+    bgColor: sanitizeHexOrEmpty(rawTopBar?.bgColor, defTopBar.bgColor) || defTopBar.bgColor,
+    textColor: sanitizeHexOrEmpty(rawTopBar?.textColor, defTopBar.textColor) || defTopBar.textColor,
+    showTranslator: rawTopBar?.showTranslator !== undefined ? Boolean(rawTopBar.showTranslator) : defTopBar.showTranslator,
+    showCurrencySwitcher:
+      rawTopBar?.showCurrencySwitcher !== undefined
+        ? Boolean(rawTopBar.showCurrencySwitcher)
+        : defTopBar.showCurrencySwitcher,
+    showCartButton: rawTopBar?.showCartButton !== undefined ? Boolean(rawTopBar.showCartButton) : defTopBar.showCartButton,
+  };
+
+  const defPopup = DEFAULT_SITE_CONFIG.popupConfig!;
+  const rawPopup = raw?.popupConfig && typeof raw.popupConfig === 'object' ? raw.popupConfig : base.popupConfig || defPopup;
+  const validTriggers = new Set(['on_load', 'delay', 'exit_intent', 'scroll']);
+  const validFreqs = new Set(['always', 'once_per_session', 'once_per_day']);
+  const validTargets = new Set(['all', 'home_only', 'store_only']);
+  const designIdRaw = typeof rawPopup?.designId === 'string' ? rawPopup.designId.trim() : defPopup.designId;
+  const popupConfig = {
+    enabled: rawPopup?.enabled !== undefined ? Boolean(rawPopup.enabled) : defPopup.enabled,
+    designId: /^popup-\d{3}$/.test(designIdRaw) ? designIdRaw : defPopup.designId,
+    badgeText: cleanStr(rawPopup?.badgeText, '', 48),
+    title: cleanStr(rawPopup?.title, defPopup.title, 120),
+    body: cleanStr(rawPopup?.body, '', 500),
+    imageUrl: rawPopup?.imageUrl !== undefined ? sanitizeSafeUrl(rawPopup.imageUrl, true) : defPopup.imageUrl,
+    couponCode: cleanStr(rawPopup?.couponCode, '', 40),
+    primaryCtaLabel: cleanStr(rawPopup?.primaryCtaLabel, '', 48),
+    primaryCtaUrl:
+      rawPopup?.primaryCtaUrl !== undefined ? sanitizeSafeUrl(rawPopup.primaryCtaUrl, false) : defPopup.primaryCtaUrl,
+    dismissLabel: cleanStr(rawPopup?.dismissLabel, defPopup.dismissLabel, 40),
+    trigger: (validTriggers.has(rawPopup?.trigger) ? rawPopup.trigger : defPopup.trigger) as
+      | 'on_load'
+      | 'delay'
+      | 'exit_intent'
+      | 'scroll',
+    delaySeconds: Math.max(0, Math.min(120, Math.round(Number(rawPopup?.delaySeconds ?? defPopup.delaySeconds) || 0))),
+    frequency: (validFreqs.has(rawPopup?.frequency) ? rawPopup.frequency : defPopup.frequency) as
+      | 'always'
+      | 'once_per_session'
+      | 'once_per_day',
+    targetPages: (validTargets.has(rawPopup?.targetPages) ? rawPopup.targetPages : defPopup.targetPages) as
+      | 'all'
+      | 'home_only'
+      | 'store_only',
+    showBackdrop: rawPopup?.showBackdrop !== undefined ? Boolean(rawPopup.showBackdrop) : defPopup.showBackdrop,
+    customPrimaryColor: sanitizeHexOrEmpty(rawPopup?.customPrimaryColor, '') || undefined,
+    customBgColor: sanitizeHexOrEmpty(rawPopup?.customBgColor, '') || undefined,
+    customTextColor: sanitizeHexOrEmpty(rawPopup?.customTextColor, '') || undefined,
+  };
+
   return {
     brandName,
     brandFirst,
@@ -1174,6 +1237,8 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     sslHstsEnabled: false,
     headerMenu,
     toolOverrides,
+    topBarConfig,
+    popupConfig,
     updatedAt: Date.now(),
   };
 }
@@ -3769,6 +3834,8 @@ async function startServer() {
       products: store.products,
       orders: store.orders,
       entitlements: entList,
+      currencies: store.currencies,
+      fxSync: store.fxSync,
       stats: {
         totalRevenue,
         pendingOrders,
@@ -3787,6 +3854,8 @@ async function startServer() {
       rules: store.rules,
       plans: store.plans.filter((p) => p.active),
       products: store.products.filter((p) => p.active),
+      currencies: store.currencies.filter((c) => c.enabled || c.code === store.rules.currencyCode),
+      fxSync: store.fxSync,
       member: computeMemberStatus(store, userId, visitorId),
     });
   });
@@ -3798,6 +3867,8 @@ async function startServer() {
     const visitorId = getOrSetVisitorId(req, res);
     res.json({
       rules: store.rules,
+      currencies: store.currencies.filter((c) => c.enabled || c.code === store.rules.currencyCode),
+      fxSync: store.fxSync,
       member: computeMemberStatus(store, userId, visitorId),
     });
   });
@@ -4061,6 +4132,77 @@ async function startServer() {
     res.json(buildAdminEcommercePayload(store));
   });
 
+  // --- World Currencies & Daily Live Exchange Rate Sync ---
+  app.put('/api/admin/ecommerce/currencies', requireAdmin, jsonParser, (req, res) => {
+    const store = loadEcommerceStore(DATA_DIR);
+    const reqDefault =
+      typeof req.body?.defaultCurrencyCode === 'string'
+        ? req.body.defaultCurrencyCode.trim().toUpperCase()
+        : store.rules.currencyCode;
+
+    const incomingCurrencies = Array.isArray(req.body?.currencies) ? req.body.currencies : store.currencies;
+    const sanitized = sanitizeCurrencies(incomingCurrencies, reqDefault);
+    const matchedDef = sanitized.find((c) => c.code === reqDefault);
+    const finalDefaultCode = matchedDef ? matchedDef.code : store.rules.currencyCode;
+    const finalList = matchedDef
+      ? sanitized.map((c) => (c.code === finalDefaultCode ? { ...c, enabled: true } : c))
+      : sanitizeCurrencies(sanitized, finalDefaultCode);
+
+    store.currencies = finalList;
+    if (matchedDef) {
+      store.rules = {
+        ...store.rules,
+        currencyCode: matchedDef.code,
+        currencySymbol: matchedDef.symbol,
+      };
+    }
+
+    if (req.body?.autoSyncEnabled !== undefined) {
+      store.fxSync = {
+        ...store.fxSync,
+        autoSyncEnabled: Boolean(req.body.autoSyncEnabled),
+      };
+    }
+    if (req.body?.intervalHours !== undefined) {
+      const ih = Number(req.body.intervalHours);
+      if (Number.isFinite(ih) && ih >= 1 && ih <= 168) {
+        store.fxSync = {
+          ...store.fxSync,
+          intervalHours: Math.round(ih),
+          nextSyncAt: store.fxSync.lastSyncedAt
+            ? store.fxSync.lastSyncedAt + Math.round(ih) * 60 * 60 * 1000
+            : Date.now() + Math.round(ih) * 60 * 60 * 1000,
+        };
+      }
+    }
+
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.post('/api/admin/ecommerce/currencies/sync', requireAdmin, async (_req, res) => {
+    try {
+      const result = await syncLiveCurrencyRates(DATA_DIR);
+      if (!result.ok) {
+        res.status(502).json({
+          error: result.error || 'Could not reach live FX rate feeds.',
+          ...buildAdminEcommercePayload(result.store),
+        });
+        return;
+      }
+      res.json({
+        syncResult: {
+          ok: true,
+          source: result.source,
+          updatedCount: result.updatedCount,
+        },
+        ...buildAdminEcommercePayload(result.store),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Live exchange rate sync failed.' });
+    }
+  });
+
   // --- Isolated Admin Customer Order Sandbox (admin-only, never affects live data) ---
   const VALID_SANDBOX_PERSONAS = new Set<SandboxPersonaId>([
     'free_guest',
@@ -4283,6 +4425,41 @@ async function startServer() {
       });
     }
   }
+
+  // Daily Live Exchange Rate Auto-Sync (runs non-blocking on startup if stale + checks every 30 min)
+  let fxSyncInFlight = false;
+  const runScheduledFxSync = async () => {
+    if (fxSyncInFlight) return;
+    const store = loadEcommerceStore(DATA_DIR);
+    if (!store.fxSync?.autoSyncEnabled) return;
+    const now = Date.now();
+    const intervalMs = Math.max(1, store.fxSync.intervalHours || 24) * 60 * 60 * 1000;
+    const due =
+      !store.fxSync.lastSyncedAt ||
+      (store.fxSync.nextSyncAt ? now >= store.fxSync.nextSyncAt : now - store.fxSync.lastSyncedAt >= intervalMs);
+    if (!due) return;
+    fxSyncInFlight = true;
+    try {
+      const result = await syncLiveCurrencyRates(DATA_DIR);
+      if (result.ok) {
+        console.log(`[FX Sync] Updated ${result.updatedCount} live currency rates from ${result.source}`);
+      } else {
+        console.warn(`[FX Sync] Live currency rate refresh failed: ${result.error}`);
+      }
+    } catch (err: any) {
+      console.warn(`[FX Sync] Unexpected error: ${err?.message || err}`);
+    } finally {
+      fxSyncInFlight = false;
+    }
+  };
+  const fxStartupTimer = setTimeout(() => {
+    void runScheduledFxSync();
+  }, 6000);
+  fxStartupTimer.unref?.();
+  const fxIntervalTimer = setInterval(() => {
+    void runScheduledFxSync();
+  }, 30 * 60 * 1000);
+  fxIntervalTimer.unref?.();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(

@@ -16,6 +16,7 @@ import {
   apiFetchMyOrders,
   type MonetizationCatalogResponse,
 } from '../lib/monetizationApi';
+import { DEFAULT_CURRENCIES, formatMoney } from '../data/currencies';
 import type {
   AppTab,
   AuthUser,
@@ -36,6 +37,9 @@ interface StoreViewProps {
   mode: 'pricing' | 'store';
   user: AuthUser | null;
   token: string | null;
+  activeCurrencyCode?: string;
+  openCartSignal?: number;
+  onCartCountChange?: (count: number) => void;
   presetCartItem?: CartItem | null;
   onConsumePresetCartItem?: () => void;
   onNavigate: (tab: AppTab) => void;
@@ -47,6 +51,9 @@ export const StoreView: React.FC<StoreViewProps> = ({
   mode,
   user,
   token,
+  activeCurrencyCode,
+  openCartSignal = 0,
+  onCartCountChange,
   presetCartItem,
   onConsumePresetCartItem,
   onNavigate,
@@ -54,9 +61,13 @@ export const StoreView: React.FC<StoreViewProps> = ({
   onEntitlementUpdated,
 }) => {
   const onEntitlementUpdatedRef = useRef(onEntitlementUpdated);
+  const onCartCountChangeRef = useRef(onCartCountChange);
   useEffect(() => {
     onEntitlementUpdatedRef.current = onEntitlementUpdated;
   }, [onEntitlementUpdated]);
+  useEffect(() => {
+    onCartCountChangeRef.current = onCartCountChange;
+  }, [onCartCountChange]);
 
   const [section, setSection] = useState<'plans' | 'products'>(mode === 'store' ? 'products' : 'plans');
   const [catalog, setCatalog] = useState<MonetizationCatalogResponse | null>(null);
@@ -130,6 +141,17 @@ export const StoreView: React.FC<StoreViewProps> = ({
     }
   }, [presetCartItem, onConsumePresetCartItem]);
 
+  useEffect(() => {
+    const count = cart.reduce((sum, item) => sum + item.quantity, 0);
+    onCartCountChangeRef.current?.(count);
+  }, [cart]);
+
+  useEffect(() => {
+    if (openCartSignal > 0) {
+      setCheckoutOpen(true);
+    }
+  }, [openCartSignal]);
+
   const addToCart = (item: CartItem, openImmediately = false) => {
     setCart((prev) => {
       const idx = prev.findIndex((c) => c.kind === item.kind && c.refId === item.refId);
@@ -190,7 +212,15 @@ export const StoreView: React.FC<StoreViewProps> = ({
     );
   }
 
+  const baseCode = catalog.rules.currencyCode || 'USD';
+  const currencyList = catalog.currencies && catalog.currencies.length > 0 ? catalog.currencies : DEFAULT_CURRENCIES;
+  const displayCode =
+    activeCurrencyCode && currencyList.some((c) => c.code === activeCurrencyCode)
+      ? activeCurrencyCode
+      : baseCode;
+  const fmt = (amount: number) => formatMoney(amount, baseCode, displayCode, currencyList);
   const currency = catalog.rules.currencySymbol || '$';
+  const isConvertedDisplay = displayCode !== baseCode;
   const activePlans = catalog.plans.filter((p) => p.active);
   const activeProducts = catalog.products.filter((p) => p.active);
 
@@ -313,7 +343,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
 
                 <div className="flex items-baseline gap-1">
                   <span className="text-3xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                    {plan.price === 0 ? 'Free' : `${currency}${plan.price.toFixed(2)}`}
+                    {plan.price === 0 ? 'Free' : fmt(plan.price)}
                   </span>
                   {plan.price > 0 && (
                     <span className="text-xs text-slate-500">/{plan.interval.replace('_', ' ')}</span>
@@ -415,8 +445,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
                 }
                 className="shrink-0 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
               >
-                Buy {currency}
-                {catalog.rules.oneTimeUnlockPrice.toFixed(2)}
+                Buy {fmt(catalog.rules.oneTimeUnlockPrice)}
               </button>
             </div>
 
@@ -445,8 +474,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
                 }
                 className="shrink-0 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer"
               >
-                Buy {currency}
-                {catalog.rules.highCompressionPrice.toFixed(2)}
+                Buy {fmt(catalog.rules.highCompressionPrice)}
               </button>
             </div>
           </div>
@@ -464,13 +492,11 @@ export const StoreView: React.FC<StoreViewProps> = ({
                   </div>
                   <div className="text-right shrink-0">
                     <div className="text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                      {currency}
-                      {prod.price.toFixed(2)}
+                      {fmt(prod.price)}
                     </div>
                     {prod.comparePrice && prod.comparePrice > prod.price && (
                       <div className="text-[11px] line-through text-slate-400">
-                        {currency}
-                        {prod.comparePrice.toFixed(2)}
+                        {fmt(prod.comparePrice)}
                       </div>
                     )}
                   </div>
@@ -488,8 +514,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
                         {prod.subscriptionOverride.label}
                       </span>
                       <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
-                        {currency}
-                        {prod.subscriptionOverride.price.toFixed(2)}/{prod.subscriptionOverride.interval.replace('_', ' ')}
+                        {fmt(prod.subscriptionOverride.price)}/{prod.subscriptionOverride.interval.replace('_', ' ')}
                       </span>
                     </div>
                     {prod.subscriptionOverride.overrideGlobalPlan && (
@@ -523,8 +548,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       }
                       className="w-full py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer hover:opacity-90"
                     >
-                      Subscribe {currency}
-                      {prod.subscriptionOverride.price.toFixed(2)}/{prod.subscriptionOverride.interval.replace('_', ' ')}
+                      Subscribe {fmt(prod.subscriptionOverride.price)}/{prod.subscriptionOverride.interval.replace('_', ' ')}
                     </button>
                   </div>
                 )}
@@ -542,7 +566,7 @@ export const StoreView: React.FC<StoreViewProps> = ({
                   className="mt-auto w-full py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
                 >
                   {prod.subscriptionOverride?.enabled
-                    ? `Buy Once (${currency}${prod.price.toFixed(2)})`
+                    ? `Buy Once (${fmt(prod.price)})`
                     : 'Add to Cart'}
                 </button>
               </div>
@@ -617,14 +641,12 @@ export const StoreView: React.FC<StoreViewProps> = ({
                       <div>
                         <div className="font-semibold">{item.name}</div>
                         <div className="text-[11px] text-slate-500">
-                          {item.quantity} × {currency}
-                          {item.unitPrice.toFixed(2)}
+                          {item.quantity} × {fmt(item.unitPrice)}
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-semibold">
-                          {currency}
-                          {(item.unitPrice * item.quantity).toFixed(2)}
+                          {fmt(item.unitPrice * item.quantity)}
                         </span>
                         <button
                           type="button"
@@ -637,10 +659,11 @@ export const StoreView: React.FC<StoreViewProps> = ({
                     </div>
                   ))}
                   <div className="p-3 flex items-center justify-between font-bold bg-slate-50 dark:bg-slate-950">
-                    <span>Total (verified on server)</span>
+                    <span>
+                      Total {isConvertedDisplay ? `(≈ ${currency}${cartTotal.toFixed(2)} ${baseCode} billed)` : '(verified on server)'}
+                    </span>
                     <span className="font-mono">
-                      {currency}
-                      {cartTotal.toFixed(2)}
+                      {fmt(cartTotal)}
                     </span>
                   </div>
                 </div>
@@ -720,8 +743,8 @@ export const StoreView: React.FC<StoreViewProps> = ({
                     {submitting
                       ? 'Submitting order…'
                       : catalog.rules.instantDemoApproval
-                        ? `Activate Order (${currency}${cartTotal.toFixed(2)})`
-                        : `Place Order (${currency}${cartTotal.toFixed(2)})`}
+                        ? `Activate Order (${fmt(cartTotal)})`
+                        : `Place Order (${fmt(cartTotal)})`}
                   </button>
                 </form>
               </>
