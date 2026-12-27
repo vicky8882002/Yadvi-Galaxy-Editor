@@ -31,12 +31,15 @@ import {
   Newspaper,
   Link2,
   FileText,
+  ShoppingBag,
 } from 'lucide-react';
 import { AdminAuthEmailPanels } from './AdminAuthEmailPanels';
 import { AdminPhpExportPanel } from './AdminPhpExportPanel';
 import { AdminMenuBuilderPanel } from './AdminMenuBuilderPanel';
 import { AdminCmsPanel } from './AdminCmsPanel';
 import { AdminToolSlugsPanel } from './AdminToolSlugsPanel';
+import { AdminAdsTxtPanel } from './AdminAdsTxtPanel';
+import { AdminEcommercePanel } from './AdminEcommercePanel';
 import {
   apiAdminBootstrap,
   apiAdminClearLogs,
@@ -81,6 +84,7 @@ type AdminSection =
   | 'pages'
   | 'footer-seo'
   | 'ads'
+  | 'ecommerce'
   | 'customers'
   | 'files'
   | 'logs'
@@ -91,6 +95,8 @@ type AdminSection =
   | 'php-export';
 
 const ADMIN_SECTION_STORAGE_KEY = 'yadvi-galaxy-admin-section';
+const ADMIN_AUTO_REFRESH_KEY = 'yadvi-galaxy-admin-auto-refresh';
+const ONE_HOUR_MS = 60 * 60 * 1000;
 const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
   'overview',
   'branding',
@@ -100,6 +106,7 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
   'pages',
   'footer-seo',
   'ads',
+  'ecommerce',
   'customers',
   'files',
   'logs',
@@ -214,6 +221,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [files, setFiles] = useState<AdminVaultFile[]>([]);
   const [logs, setLogs] = useState<SystemErrorLog[]>([]);
   const [now, setNow] = useState(Date.now());
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(ADMIN_AUTO_REFRESH_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   // Search / filters
   const [customerSearch, setCustomerSearch] = useState('');
@@ -251,7 +267,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const logoInputRef = useRef<HTMLInputElement>(null);
   const heroInputRef = useRef<HTMLInputElement>(null);
 
-  const isAdmin = Boolean(token && user && user.role === 'admin');
+  const onCmsUpdatedRef = useRef(onCmsUpdated);
+  useEffect(() => {
+    onCmsUpdatedRef.current = onCmsUpdated;
+  }, [onCmsUpdated]);
+
+  const userRole = user?.role;
+  const isAdmin = Boolean(token && userRole === 'admin');
 
   useEffect(() => {
     setDraft(siteConfig);
@@ -261,20 +283,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     apiAdminStatus()
       .then(setStatus)
       .catch(() => setStatus({ hasAdmin: true, passcodeConfigured: false }));
-  }, [user]);
+  }, [user?.id, user?.role]);
 
+  // Only tick countdown timestamps every 60s when viewing Customer Files (never re-render the whole admin every 1s)
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    if (section !== 'files') return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [section]);
 
   const flash = useCallback((text: string, type: 'ok' | 'err' = 'ok') => {
     setNotice({ type, text });
     window.setTimeout(() => setNotice(null), 3500);
   }, []);
 
-  const loadAllAdminData = useCallback(async () => {
-    if (!token || user?.role !== 'admin') return;
+  const loadAllAdminData = useCallback(async (manual = false) => {
+    if (!token || userRole !== 'admin') return;
     setBusy(true);
     try {
       const [ov, custs, fls, lgs, cms] = await Promise.all([
@@ -284,24 +309,49 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         apiAdminGetLogs(token),
         apiAdminListCms(token).catch(() => [] as CmsContentItem[]),
       ]);
+      const ts = Date.now();
       setStats(ov);
       setCustomers(custs);
       setFiles(fls);
       setLogs(lgs);
       setCmsItems(cms);
-      onCmsUpdated?.(cms.filter((it) => it.status === 'published'));
+      setNow(ts);
+      setLastRefreshedAt(ts);
+      if (manual) {
+        setRefreshKey((k) => k + 1);
+      }
+      onCmsUpdatedRef.current?.(cms.filter((it) => it.status === 'published'));
     } catch (err: any) {
       flash(err?.message || 'Could not load admin dashboard data.', 'err');
     } finally {
       setBusy(false);
     }
-  }, [token, user, flash]);
+  }, [token, userRole, flash]);
 
+  const initialLoadedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (isAdmin) {
-      loadAllAdminData();
+    if (!isAdmin || !token) {
+      initialLoadedForRef.current = null;
+      return;
     }
-  }, [isAdmin, loadAllAdminData]);
+    if (initialLoadedForRef.current === token) return;
+    initialLoadedForRef.current = token;
+    void loadAllAdminData(false);
+  }, [isAdmin, token, loadAllAdminData]);
+
+  // Optional 1-hour auto-refresh (OFF by default until toggled ON by admin)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ADMIN_AUTO_REFRESH_KEY, String(autoRefreshEnabled));
+    } catch {
+      // ignore storage errors
+    }
+    if (!isAdmin || !autoRefreshEnabled) return;
+    const id = window.setInterval(() => {
+      void loadAllAdminData(true);
+    }, ONE_HOUR_MS);
+    return () => window.clearInterval(id);
+  }, [isAdmin, autoRefreshEnabled, loadAllAdminData]);
 
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -635,7 +685,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       badge: cmsItems.filter((it) => it.type === 'page').length,
     },
     { id: 'footer-seo', label: 'Footer & SEO', icon: FileCode2 },
-    { id: 'ads', label: 'Google Ads', icon: Megaphone, badge: stats?.enabledAds || 0 },
+    { id: 'ads', label: 'Google Ads & ads.txt', icon: Megaphone, badge: stats?.enabledAds || 0 },
+    { id: 'ecommerce', label: 'Store, Plans & Quotas', icon: ShoppingBag },
     { id: 'auth-methods', label: 'Sign-In Methods', icon: KeyRound },
     { id: 'email-providers', label: 'Email Providers', icon: Mail },
     { id: 'email-designer', label: 'Email Designer', icon: Sparkles },
@@ -752,15 +803,44 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
             {navItems.find((n) => n.id === section)?.label}
           </h1>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {lastRefreshedAt && (
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mr-1">
+                Updated {new Date(lastRefreshedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              </span>
+            )}
+            <label
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer select-none transition-colors ${
+                autoRefreshEnabled
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+              }`}
+              title="Automatically refresh dashboard data once every 1 hour"
+            >
+              <input
+                type="checkbox"
+                checked={autoRefreshEnabled}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setAutoRefreshEnabled(next);
+                  flash(
+                    next
+                      ? 'Auto-refresh enabled (every 1 hour).'
+                      : 'Auto-refresh turned off. Use Manual Refresh anytime.'
+                  );
+                }}
+                className="accent-emerald-600 w-3.5 h-3.5"
+              />
+              <span>Auto-Refresh (1h): {autoRefreshEnabled ? 'On' : 'Off'}</span>
+            </label>
             <button
               type="button"
-              onClick={loadAllAdminData}
+              onClick={() => void loadAllAdminData(true)}
               disabled={busy}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-              Refresh
+              Manual Refresh
             </button>
             {(section === 'branding' || section === 'footer-seo' || section === 'ads') && (
               <button
@@ -1386,6 +1466,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
             </div>
 
+            <AdminAdsTxtPanel
+              adsenseClientId={draft.adsenseClientId}
+              value={draft.adsTxtContent || ''}
+              onChange={(val) => setDraft((d) => ({ ...d, adsTxtContent: val }))}
+              onNotify={flash}
+            />
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {draft.adSlots.map((slot) => (
                 <div
@@ -1885,7 +1972,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               logoUrl={siteConfig.logoUrl}
               adminEmail={user?.email}
               onPublicAuthUpdated={onPublicAuthUpdated}
-              onNotify={(text, type = 'ok') => flash(text, type)}
+              onNotify={flash}
             />
           )}
 
@@ -1897,7 +1984,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               setDraft(next);
               onConfigSaved(next);
             }}
-            onNotify={(text, type = 'ok') => flash(text, type)}
+            onNotify={flash}
+          />
+        )}
+
+        {section === 'ecommerce' && token && (
+          <AdminEcommercePanel
+            token={token}
+            refreshKey={refreshKey}
+            onNotify={flash}
           />
         )}
       </main>

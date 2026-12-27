@@ -30,6 +30,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     'Edit PDFs with 1,000+ auto-matched fonts, edit Word files, remove backgrounds, resize images in px/cm/inch, convert 72 formats, and share to free cloud drives.',
   adsenseEnabled: false,
   adsenseClientId: '',
+  adsTxtContent: '',
   adSlots: [
     {
       id: 'header_below',
@@ -98,5 +99,8 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
       houseUrl: '',
     },
   ],
+  forceSsl: false,
+  sslUpgradeAssets: false,
+  sslHstsEnabled: false,
   updatedAt: 0,
 };

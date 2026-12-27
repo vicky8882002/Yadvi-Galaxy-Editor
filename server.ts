@@ -62,6 +62,20 @@ import {
   toPublicDbSyncTarget,
   type HostingExportContext,
 } from './server/hostingBundleService.ts';
+import {
+  applyPaidOrderEntitlements,
+  computeMemberStatus,
+  consumeDownloadQuota,
+  createOrderFromServerCatalog,
+  loadEcommerceStore,
+  sanitizeAdsTxtContent,
+  sanitizePlan,
+  sanitizeProduct,
+  sanitizeRules,
+  saveEcommerceStore,
+  type EcommerceStore,
+  type OrderStatus,
+} from './server/ecommerceService.ts';
 import type {
   AdFormat,
   AdPlacementId,
@@ -1138,6 +1152,10 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     seoDefaultDescription: cleanStr(raw?.seoDefaultDescription, base.seoDefaultDescription, 170),
     adsenseEnabled: raw?.adsenseEnabled !== undefined ? Boolean(raw.adsenseEnabled) : base.adsenseEnabled,
     adsenseClientId,
+    adsTxtContent:
+      raw?.adsTxtContent !== undefined
+        ? sanitizeAdsTxtContent(raw.adsTxtContent)
+        : base.adsTxtContent || '',
     adSlots,
     forceSsl: false,
     sslUpgradeAssets:
@@ -1175,7 +1193,7 @@ const CMS_RESERVED_SLUGS = new Set([
   'admin', 'api', 'auth', 'blog', 'page', 'login', 'signup',
   'forgot-password', 'reset-password', 'convert', 'converters',
   'pdf-editor', 'word-studio', 'background-remover', 'image-resizer', 'vault',
-  'sitemap.xml', 'robots.txt',
+  'sitemap.xml', 'robots.txt', 'ads.txt', 'pricing', 'store',
 ]);
 
 function getPublishedCmsItems(): CmsContentItem[] {
@@ -3669,6 +3687,345 @@ async function startServer() {
       return;
     }
     next(err);
+  });
+
+  // Ad verification: dynamic /ads.txt for Google AdSense and other ad networks (Adsterra, Media.net, Ezoic, etc.)
+  app.get('/ads.txt', (_req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    const custom = (siteConfig.adsTxtContent || '').trim();
+    if (custom) {
+      res.send(custom + '\n');
+      return;
+    }
+    const pubMatch = /^ca-(pub-\d{10,20})$/.exec(siteConfig.adsenseClientId || '');
+    if (pubMatch) {
+      res.send(`google.com, ${pubMatch[1]}, DIRECT, f08c47fec0942fa0\n`);
+      return;
+    }
+    res.send('# Configure your ads.txt lines in Admin > Google Ads > ads.txt\n');
+  });
+
+  // --- E-Commerce, Subscriptions, Products & Download Quota Endpoints ---
+  const DL_VISITOR_COOKIE = 'yg_dl_id';
+
+  const getOrSetVisitorId = (req: Request, res: Response): string => {
+    const existing = req.cookies?.[DL_VISITOR_COOKIE];
+    if (typeof existing === 'string' && /^[a-zA-Z0-9_-]{12,64}$/.test(existing)) {
+      return existing;
+    }
+    const fresh = crypto.randomBytes(16).toString('base64url');
+    const secure = isHttpsRequest(req);
+    const maxAge = 365 * 24 * 60 * 60;
+    const attrs = secure
+      ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}`
+      : `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+    res.append('Set-Cookie', `${DL_VISITOR_COOKIE}=${encodeURIComponent(fresh)}; ${attrs}`);
+    return fresh;
+  };
+
+  const getOptionalUserId = (req: Request): string | null => {
+    const found = getRequestSessionToken(req);
+    if (!found?.token) return null;
+    const now = Date.now();
+    const tokenHash = sha256HexServer(found.token);
+    const stored = sessionsByHash.get(tokenHash);
+    if (stored && !isSessionRevoked(found.token, tokenHash, stored.jti) && stored.expiresAt > now) {
+      return stored.uid;
+    }
+    if (HAS_PERSISTENT_SESSION_SECRET && found.token.startsWith(SIGNED_SESSION_PREFIX)) {
+      const payload = verifySignedSessionToken(found.token);
+      if (payload && payload.exp > now && !isSessionRevoked(found.token, tokenHash, payload.jti)) {
+        return payload.uid;
+      }
+    }
+    return null;
+  };
+
+  const buildAdminEcommercePayload = (store: EcommerceStore) => {
+    const now = Date.now();
+    const paidOrders = store.orders.filter((o) => o.status === 'paid');
+    const totalRevenue = Math.round(paidOrders.reduce((acc, o) => acc + (Number(o.total) || 0), 0) * 100) / 100;
+    const pendingOrders = store.orders.filter((o) => o.status === 'pending').length;
+    const entList = Object.values(store.entitlements).sort((a, b) => b.updatedAt - a.updatedAt);
+    const activePremiumMembers = entList.filter(
+      (e) => e.planId !== 'plan-free' && (e.expiresAt === null || e.expiresAt > now)
+    ).length;
+    return {
+      rules: store.rules,
+      plans: store.plans,
+      products: store.products,
+      orders: store.orders,
+      entitlements: entList,
+      stats: {
+        totalRevenue,
+        pendingOrders,
+        paidOrders: paidOrders.length,
+        activePremiumMembers,
+      },
+    };
+  };
+
+  app.get('/api/monetization/catalog', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const store = loadEcommerceStore(DATA_DIR);
+    const userId = getOptionalUserId(req);
+    const visitorId = getOrSetVisitorId(req, res);
+    res.json({
+      rules: store.rules,
+      plans: store.plans.filter((p) => p.active),
+      products: store.products.filter((p) => p.active),
+      member: computeMemberStatus(store, userId, visitorId),
+    });
+  });
+
+  app.get('/api/monetization/me', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const store = loadEcommerceStore(DATA_DIR);
+    const userId = getOptionalUserId(req);
+    const visitorId = getOrSetVisitorId(req, res);
+    res.json({
+      rules: store.rules,
+      member: computeMemberStatus(store, userId, visitorId),
+    });
+  });
+
+  app.post('/api/monetization/consume-download', jsonParser, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const store = loadEcommerceStore(DATA_DIR);
+    const userId = getOptionalUserId(req);
+    const visitorId = getOrSetVisitorId(req, res);
+    const rawTier = String(req.body?.tier || 'free-lite');
+    const tier: 'free-lite' | 'full-hd' | 'high-compression' =
+      rawTier === 'full-hd'
+        ? 'full-hd'
+        : rawTier === 'high-compression'
+          ? 'high-compression'
+          : 'free-lite';
+    const result = consumeDownloadQuota(store, { userId, visitorId, tier });
+    saveEcommerceStore(DATA_DIR, store);
+    if (!result.allowed) {
+      res.status(tier === 'free-lite' ? 429 : 402).json({
+        allowed: false,
+        reason: result.reason,
+        member: result.status,
+      });
+      return;
+    }
+    res.json({
+      allowed: true,
+      usedCredit: Boolean(result.usedCredit),
+      member: result.status,
+    });
+  });
+
+  app.post('/api/monetization/checkout', jsonParser, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const store = loadEcommerceStore(DATA_DIR);
+    const userId = getOptionalUserId(req);
+    const visitorId = getOrSetVisitorId(req, res);
+    const created = createOrderFromServerCatalog(store, {
+      userId,
+      visitorId,
+      customerName: String(req.body?.customerName || ''),
+      customerEmail: String(req.body?.customerEmail || ''),
+      customerPhone: String(req.body?.customerPhone || ''),
+      notes: String(req.body?.notes || ''),
+      paymentMethod: String(req.body?.paymentMethod || 'bank_transfer'),
+      requestedItems: Array.isArray(req.body?.items) ? req.body.items : [],
+    });
+    if (created.error || !created.order) {
+      res.status(400).json({ error: created.error || 'Could not create order.' });
+      return;
+    }
+    saveEcommerceStore(DATA_DIR, store);
+    logSystemError(
+      'info',
+      'admin',
+      `Order ${created.order.orderNumber} (${created.order.status}) ${created.order.currencySymbol}${created.order.total.toFixed(2)}`,
+      '/api/monetization/checkout'
+    );
+    res.status(201).json({
+      order: created.order,
+      autoApproved: created.order.status === 'paid',
+      member: computeMemberStatus(store, userId, visitorId),
+    });
+  });
+
+  app.get('/api/monetization/orders/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const store = loadEcommerceStore(DATA_DIR);
+    const uid = req.user!.id;
+    const email = req.user!.email.toLowerCase();
+    const mine = store.orders.filter((o) => o.userId === uid || o.customerEmail.toLowerCase() === email);
+    res.json({ orders: mine });
+  });
+
+  // --- Admin E-Commerce Management ---
+  app.get('/api/admin/ecommerce', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildAdminEcommercePayload(loadEcommerceStore(DATA_DIR)));
+  });
+
+  app.put('/api/admin/ecommerce/rules', requireAdmin, jsonParser, (req, res) => {
+    const store = loadEcommerceStore(DATA_DIR);
+    store.rules = sanitizeRules(req.body, store.rules);
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.post('/api/admin/ecommerce/plans', requireAdmin, jsonParser, (req, res) => {
+    const store = loadEcommerceStore(DATA_DIR);
+    const existingIdx = req.body?.id ? store.plans.findIndex((p) => p.id === String(req.body.id)) : -1;
+    const nextPlan = sanitizePlan(req.body || {}, existingIdx >= 0 ? store.plans[existingIdx] : undefined);
+    if (existingIdx >= 0) {
+      store.plans[existingIdx] = nextPlan;
+    } else {
+      store.plans.push(nextPlan);
+    }
+    store.plans.sort((a, b) => a.sortOrder - b.sortOrder);
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.delete('/api/admin/ecommerce/plans/:id', requireAdmin, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const store = loadEcommerceStore(DATA_DIR);
+    if (id === 'plan-free') {
+      res.status(400).json({ error: 'The default Free plan cannot be deleted (edit its limits instead).' });
+      return;
+    }
+    store.plans = store.plans.filter((p) => p.id !== id);
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.post('/api/admin/ecommerce/products', requireAdmin, jsonParser, (req, res) => {
+    const store = loadEcommerceStore(DATA_DIR);
+    const existingIdx = req.body?.id ? store.products.findIndex((p) => p.id === String(req.body.id)) : -1;
+    const nextProd = sanitizeProduct(req.body || {}, existingIdx >= 0 ? store.products[existingIdx] : undefined);
+    if (existingIdx >= 0) {
+      store.products[existingIdx] = nextProd;
+    } else {
+      store.products.unshift(nextProd);
+    }
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.delete('/api/admin/ecommerce/products/:id', requireAdmin, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const store = loadEcommerceStore(DATA_DIR);
+    store.products = store.products.filter((p) => p.id !== id);
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.put('/api/admin/ecommerce/orders/:id', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id || '').trim();
+    const nextStatus = String(req.body?.status || '') as OrderStatus;
+    if (!['pending', 'paid', 'cancelled', 'refunded'].includes(nextStatus)) {
+      res.status(400).json({ error: 'Invalid order status.' });
+      return;
+    }
+    const store = loadEcommerceStore(DATA_DIR);
+    const order = store.orders.find((o) => o.id === id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const wasPaid = order.status === 'paid';
+    order.status = nextStatus;
+    if (nextStatus === 'paid' && !wasPaid) {
+      order.paidAt = Date.now();
+      order.approvedBy = req.user?.email || 'admin';
+      applyPaidOrderEntitlements(store, order, Date.now());
+      logSystemError('info', 'admin', `Approved order ${order.orderNumber} (${order.customerEmail})`, '/api/admin/ecommerce/orders');
+    }
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.delete('/api/admin/ecommerce/orders/:id', requireAdmin, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const store = loadEcommerceStore(DATA_DIR);
+    store.orders = store.orders.filter((o) => o.id !== id);
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  app.post('/api/admin/ecommerce/entitlements', requireAdmin, jsonParser, (req, res) => {
+    const store = loadEcommerceStore(DATA_DIR);
+    const rawKey = String(req.body?.key || '').trim();
+    if (!rawKey) {
+      res.status(400).json({ error: 'Member key (user ID or email) is required.' });
+      return;
+    }
+    // Allow admin to enter an email directly to look up registered user
+    let key = rawKey;
+    let userId: string | null = rawKey.startsWith('u:') ? rawKey.slice(2) : null;
+    let email = String(req.body?.email || '').trim().toLowerCase();
+    let name = String(req.body?.name || '').trim();
+
+    if (rawKey.includes('@') && !store.entitlements[rawKey]) {
+      const matchedUser = Array.from(usersById.values()).find((u) => u.email.toLowerCase() === rawKey.toLowerCase());
+      if (matchedUser) {
+        key = `u:${matchedUser.id}`;
+        userId = matchedUser.id;
+        email = matchedUser.email;
+        name = matchedUser.name;
+      } else {
+        email = rawKey.toLowerCase();
+      }
+    }
+
+    if (req.body?.revoke) {
+      delete store.entitlements[key];
+      saveEcommerceStore(DATA_DIR, store);
+      res.json(buildAdminEcommercePayload(store));
+      return;
+    }
+
+    if (req.body?.resetQuota) {
+      delete store.usage[key];
+    }
+
+    const now = Date.now();
+    const existing = store.entitlements[key];
+    const planId = typeof req.body?.planId === 'string' ? req.body.planId.trim() : existing?.planId || 'plan-free';
+    const plan = store.plans.find((p) => p.id === planId);
+    const durationDays =
+      req.body?.durationDays === null || req.body?.durationDays === ''
+        ? null
+        : Math.max(0, Math.min(3650, Math.round(Number(req.body?.durationDays) || 30)));
+    const addCredits = Math.round(Number(req.body?.addCredits) || 0);
+    const addSingleUnlocks = Math.round(Number(req.body?.addSingleUnlocks) || 0);
+
+    store.entitlements[key] = {
+      key,
+      userId: userId ?? existing?.userId ?? null,
+      email: email || existing?.email || '',
+      name: name || existing?.name || email || key,
+      planId: plan ? plan.id : existing?.planId || 'plan-free',
+      planName: plan ? plan.name : existing?.planName || 'Free Starter',
+      expiresAt:
+        plan && plan.id !== 'plan-free'
+          ? durationDays === null
+            ? null
+            : now + durationDays * 24 * 60 * 60 * 1000
+          : existing?.expiresAt ?? null,
+      allowFullQuality: plan ? plan.allowFullQuality : existing?.allowFullQuality ?? false,
+      allowHighCompression: plan ? plan.allowHighCompression : existing?.allowHighCompression ?? false,
+      downloadsPerPeriod: plan ? plan.downloadsPerPeriod : existing?.downloadsPerPeriod ?? store.rules.freeDownloadsLimit,
+      downloadPeriod: plan ? plan.downloadPeriod : existing?.downloadPeriod ?? store.rules.freePeriod,
+      credits: Math.max(0, (existing?.credits || 0) + addCredits),
+      singleUnlockCredits: Math.max(0, (existing?.singleUnlockCredits || 0) + addSingleUnlocks),
+      updatedAt: now,
+    };
+
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
   });
 
   // SEO: robots.txt & dynamic sitemap.xml listing all editors, 10 menus & all individual converters

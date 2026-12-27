@@ -938,60 +938,294 @@ export async function buildCompleteZipBuffer(ctx: HostingExportContext): Promise
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
 }
 
+export interface DbConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  errorCode?: string;
+  target?: {
+    engine: DbTargetEngine;
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    ssl: boolean;
+    authMode: 'saved-or-input' | 'env-fallback' | 'empty' | 'local';
+  };
+  hints?: string[];
+}
+
+function isLocalhostValue(host: string): boolean {
+  const h = host.trim().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
+function extractRawDbErrorDetails(err: unknown): { code: string; message: string } {
+  if (!err || typeof err !== 'object') {
+    return { code: 'UNKNOWN', message: String(err || 'Database connection failed.') };
+  }
+  const e = err as {
+    code?: unknown;
+    errno?: unknown;
+    sqlState?: unknown;
+    message?: unknown;
+    syscall?: unknown;
+    address?: unknown;
+    port?: unknown;
+    errors?: unknown[];
+  };
+  const code = typeof e.code === 'string' && e.code.trim() ? e.code.trim() : '';
+  const directMsg = typeof e.message === 'string' ? e.message.trim() : '';
+
+  // Node 22 net.connect to `localhost` often throws AggregateError with empty .message
+  if (Array.isArray(e.errors) && e.errors.length > 0) {
+    const parts: string[] = [];
+    let firstCode = code;
+    for (const sub of e.errors.slice(0, 4)) {
+      if (sub && typeof sub === 'object') {
+        const s = sub as { code?: unknown; message?: unknown; address?: unknown; port?: unknown };
+        const sCode = typeof s.code === 'string' ? s.code.trim() : '';
+        if (!firstCode && sCode) firstCode = sCode;
+        const sMsg = typeof s.message === 'string' ? s.message.trim() : '';
+        if (sMsg) {
+          parts.push(sMsg);
+        } else if (sCode) {
+          const addr = s.address ? ` ${String(s.address)}${s.port ? `:${String(s.port)}` : ''}` : '';
+          parts.push(`${sCode}${addr}`);
+        }
+      }
+    }
+    const joined = parts.join('; ');
+    return {
+      code: firstCode || 'CONNECTION_FAILED',
+      message: directMsg || joined || `Connection failed (${firstCode || 'AggregateError'}).`,
+    };
+  }
+
+  if (directMsg) {
+    return { code: code || (e.sqlState ? `SQLSTATE_${String(e.sqlState)}` : 'ERROR'), message: directMsg };
+  }
+
+  const addr = e.address ? ` ${String(e.address)}${e.port ? `:${String(e.port)}` : ''}` : '';
+  const syscall = typeof e.syscall === 'string' ? ` (${e.syscall})` : '';
+  return {
+    code: code || 'CONNECTION_FAILED',
+    message: code ? `${code}${syscall}${addr}`.trim() : 'Database connection failed without a server message.',
+  };
+}
+
+function formatDbError(
+  err: unknown,
+  engine: 'mysql' | 'postgresql',
+  target: DbTargetConfig,
+  authMode: 'saved-or-input' | 'env-fallback' | 'empty'
+): { message: string; errorCode: string; hints: string[] } {
+  const { code, message: rawMessage } = extractRawDbErrorDetails(err);
+  const label = engine === 'mysql' ? 'MySQL' : 'PostgreSQL';
+  const defaultPort = engine === 'mysql' ? 3306 : 5432;
+  const port = Number(target.port) || defaultPort;
+  const host = target.host || 'localhost';
+  const isLocal = isLocalhostValue(host);
+  const serviceName = engine === 'mysql' ? 'mysql' : 'postgres';
+  const upperCode = code.toUpperCase();
+  const upperMsg = rawMessage.toUpperCase();
+  const hints: string[] = [];
+
+  if (upperCode === 'ECONNREFUSED' || upperMsg.includes('ECONNREFUSED')) {
+    if (isLocal) {
+      hints.push(
+        `You used "${host}:${port}", which points inside the app container itself — not your host computer or another container.`
+      );
+      hints.push(
+        `If using Docker Compose with "--profile ${serviceName}", set Host to "${serviceName}" (Port ${defaultPort}).`
+      );
+      hints.push(
+        `If ${label} is installed directly on your Docker host machine, set Host to "host.docker.internal" (Port ${port}) and ensure ${label} listens on 0.0.0.0.`
+      );
+      hints.push(
+        `If running in a cloud preview sandbox, it cannot reach a ${label} server running on your personal PC's localhost.`
+      );
+    } else {
+      hints.push(
+        `Connection was refused at ${host}:${port}. Confirm ${label} is running and listening on TCP port ${port}.`
+      );
+      hints.push(
+        `Check that your server firewall / cloud security group allows inbound TCP port ${port} and bind-address permits remote connections.`
+      );
+    }
+  } else if (upperCode === 'ENOTFOUND' || upperCode === 'EAI_AGAIN') {
+    hints.push(
+      `Hostname "${host}" could not be resolved by DNS. Check spelling, or use an IP address or Docker service name ("${serviceName}").`
+    );
+  } else if (upperCode === 'ETIMEDOUT' || upperMsg.includes('TIMEOUT') || upperMsg.includes('TIMED OUT')) {
+    hints.push(
+      `Timed out reaching ${host}:${port}. Check firewall rules, Remote ${label} IP allowlist (e.g. cPanel/DirectAdmin), and port ${port}.`
+    );
+    if (isLocal) {
+      hints.push(
+        `Inside Docker, use "${serviceName}" (Compose DB) or "host.docker.internal" (host DB) instead of "${host}".`
+      );
+    }
+  } else if (upperCode === 'ER_ACCESS_DENIED_ERROR' || upperCode === '28P01' || upperMsg.includes('ACCESS DENIED')) {
+    hints.push(
+      `Invalid credentials for user "${target.user}" on database "${target.database}". Double-check username and password.`
+    );
+    if (engine === 'mysql') {
+      hints.push(
+        `Ensure your MySQL user is allowed from this host (e.g. GRANT ALL PRIVILEGES ON \`${target.database}\`.* TO '${target.user}'@'%'; FLUSH PRIVILEGES;).`
+      );
+    }
+    if (authMode === 'env-fallback') {
+      hints.push(
+        `Password field was blank so the server used ${engine === 'mysql' ? 'DB_PASS' : 'PG_PASSWORD'} from .env — enter the exact password for this target if it differs.`
+      );
+    } else if (authMode === 'empty') {
+      hints.push(`No password was provided and ${engine === 'mysql' ? 'DB_PASS' : 'PG_PASSWORD'} is not set in .env.`);
+    }
+  } else if (upperCode === 'ER_BAD_DB_ERROR' || upperCode === '3D000' || upperMsg.includes('UNKNOWN DATABASE')) {
+    hints.push(
+      `Database "${target.database}" does not exist on ${host}:${port}. Create it first (e.g. CREATE DATABASE \`${target.database}\` CHARACTER SET utf8mb4;) or import php-website/schema.sql.`
+    );
+  } else if (upperCode === 'ER_NO_SUCH_TABLE' || upperCode === '42P01') {
+    hints.push(
+      `The "admin_settings" table is missing in "${target.database}". Sync TO this database once first or import php-website/schema.sql.`
+    );
+  } else if (upperCode === 'ER_NOT_SUPPORTED_AUTH_MODE') {
+    hints.push(
+      `MySQL authentication plugin is incompatible. Update the user password plugin or use MariaDB 11 / mysql_native_password.`
+    );
+  } else if (upperCode.includes('SSL') || upperMsg.includes('SSL') || upperMsg.includes('TLS')) {
+    hints.push(
+      `TLS/SSL negotiation failed. Toggle "Require SSL/TLS" ${target.ssl ? 'OFF for local/Docker databases without TLS' : 'ON if your remote database enforces SSL'}.`
+    );
+  } else {
+    hints.push(
+      `Verify Host (${host}), Port (${port}), Database (${target.database}), Username (${target.user}), Password, and SSL (${target.ssl ? 'ON' : 'OFF'}).`
+    );
+  }
+
+  const message =
+    upperCode && !rawMessage.toUpperCase().includes(upperCode)
+      ? `[${code}] ${rawMessage}`
+      : rawMessage;
+
+  return { message: message.slice(0, 320), errorCode: code, hints };
+}
+
 export async function testExternalDbConnection(
   engine: 'mysql' | 'postgresql',
   target: DbTargetConfig
-): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+): Promise<DbConnectionTestResult> {
   const start = Date.now();
-  if (!target.host || !target.database || !target.user) {
-    return { ok: false, latencyMs: 0, message: 'Host, database name, and username are required.' };
+  const defaultPort = engine === 'mysql' ? 3306 : 5432;
+  const host = (target.host || '').trim();
+  const port = Number(target.port) || defaultPort;
+  const database = (target.database || '').trim();
+  const user = (target.user || '').trim();
+  const ssl = Boolean(target.ssl);
+
+  if (!host || !database || !user) {
+    const missing: string[] = [];
+    if (!host) missing.push('Host');
+    if (!database) missing.push('Database Name');
+    if (!user) missing.push('Username');
+    return {
+      ok: false,
+      latencyMs: 0,
+      errorCode: 'MISSING_FIELDS',
+      message: `Missing required field(s): ${missing.join(', ')}.`,
+      target: { engine, host, port, database, user, ssl, authMode: 'empty' },
+      hints: [
+        `Fill in Host (e.g. "mysql" in Docker Compose, "host.docker.internal" for host DB, or your remote DB host), Port (${defaultPort}), Database Name, Username, and Password.`,
+      ],
+    };
   }
 
   if (engine === 'mysql') {
-    const password = target.password || (process.env.DB_PASS || '').trim();
+    const envPass = (process.env.DB_PASS || '').trim();
+    const hasExplicitPass = typeof target.password === 'string' && target.password.length > 0;
+    const password = hasExplicitPass ? target.password! : envPass;
+    const authMode: 'saved-or-input' | 'env-fallback' | 'empty' = hasExplicitPass
+      ? 'saved-or-input'
+      : envPass
+        ? 'env-fallback'
+        : 'empty';
     let conn: mysql.Connection | null = null;
     try {
       conn = await mysql.createConnection({
-        host: target.host,
-        port: target.port || 3306,
-        user: target.user,
+        host,
+        port,
+        user,
         password,
-        database: target.database,
+        database,
         connectTimeout: 6000,
-        ssl: target.ssl ? { rejectUnauthorized: false } : undefined,
+        ssl: ssl ? { rejectUnauthorized: false } : undefined,
       });
       await conn.ping();
-      return { ok: true, latencyMs: Date.now() - start, message: 'MySQL connection succeeded.' };
+      return {
+        ok: true,
+        latencyMs: Date.now() - start,
+        message: `MySQL connection succeeded (${user}@${host}:${port}/${database}).`,
+        target: { engine, host, port, database, user, ssl, authMode },
+        hints:
+          authMode === 'env-fallback'
+            ? ['Connected using DB_PASS from server .env because the target password field is empty.']
+            : undefined,
+      };
     } catch (err) {
+      const formatted = formatDbError(err, 'mysql', { ...target, host, port, database, user, ssl }, authMode);
       return {
         ok: false,
         latencyMs: Date.now() - start,
-        message: err instanceof Error ? err.message : 'MySQL connection failed.',
+        errorCode: formatted.errorCode,
+        message: formatted.message,
+        target: { engine, host, port, database, user, ssl, authMode },
+        hints: formatted.hints,
       };
     } finally {
       await conn?.end().catch(() => undefined);
     }
   }
 
-  const password = target.password || (process.env.PG_PASSWORD || '').trim();
+  const envPass = (process.env.PG_PASSWORD || '').trim();
+  const hasExplicitPass = typeof target.password === 'string' && target.password.length > 0;
+  const password = hasExplicitPass ? target.password! : envPass;
+  const authMode: 'saved-or-input' | 'env-fallback' | 'empty' = hasExplicitPass
+    ? 'saved-or-input'
+    : envPass
+      ? 'env-fallback'
+      : 'empty';
   const client = new pg.Client({
-    host: target.host,
-    port: target.port || 5432,
-    user: target.user,
+    host,
+    port,
+    user,
     password,
-    database: target.database,
+    database,
     connectionTimeoutMillis: 6000,
-    ssl: target.ssl ? { rejectUnauthorized: false } : undefined,
+    ssl: ssl ? { rejectUnauthorized: false } : undefined,
   });
   try {
     await client.connect();
     await client.query('SELECT 1');
-    return { ok: true, latencyMs: Date.now() - start, message: 'PostgreSQL connection succeeded.' };
+    return {
+      ok: true,
+      latencyMs: Date.now() - start,
+      message: `PostgreSQL connection succeeded (${user}@${host}:${port}/${database}).`,
+      target: { engine, host, port, database, user, ssl, authMode },
+      hints:
+        authMode === 'env-fallback'
+          ? ['Connected using PG_PASSWORD from server .env because the target password field is empty.']
+          : undefined,
+    };
   } catch (err) {
+    const formatted = formatDbError(err, 'postgresql', { ...target, host, port, database, user, ssl }, authMode);
     return {
       ok: false,
       latencyMs: Date.now() - start,
-      message: err instanceof Error ? err.message : 'PostgreSQL connection failed.',
+      errorCode: formatted.errorCode,
+      message: formatted.message,
+      target: { engine, host, port, database, user, ssl, authMode },
+      hints: formatted.hints,
     };
   } finally {
     await client.end().catch(() => undefined);
@@ -1001,7 +1235,7 @@ export async function testExternalDbConnection(
 export async function testDbSyncTarget(
   target: DbSyncTarget,
   dataDir: string
-): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+): Promise<DbConnectionTestResult> {
   const start = Date.now();
   if (target.engine === 'nodejs') {
     try {
@@ -1013,12 +1247,35 @@ export async function testDbSyncTarget(
         ok: true,
         latencyMs: Date.now() - start,
         message: `Node.js backup folder is writable (${target.database}).`,
+        target: {
+          engine: 'nodejs',
+          host: 'local',
+          port: 0,
+          database: target.database,
+          user: '',
+          ssl: false,
+          authMode: 'local',
+        },
       };
     } catch (err) {
+      const { code, message } = extractRawDbErrorDetails(err);
       return {
         ok: false,
         latencyMs: Date.now() - start,
-        message: err instanceof Error ? err.message.slice(0, 180) : 'Node.js backup folder check failed.',
+        errorCode: code,
+        message: message.slice(0, 220) || 'Node.js backup folder check failed.',
+        target: {
+          engine: 'nodejs',
+          host: 'local',
+          port: 0,
+          database: target.database,
+          user: '',
+          ssl: false,
+          authMode: 'local',
+        },
+        hints: [
+          `Ensure the server user has read/write permissions for "${target.database}" (inside Docker, check host bind mount permissions on ./data).`,
+        ],
       };
     }
   }
@@ -1135,13 +1392,16 @@ async function readSnapshotFromSource(
   }
 
   if (source.engine === 'mysql') {
+    const envPass = (process.env.DB_PASS || '').trim();
+    const hasExplicitPass = typeof source.password === 'string' && source.password.length > 0;
+    const authMode = hasExplicitPass ? 'saved-or-input' : envPass ? 'env-fallback' : 'empty';
     let conn: mysql.Connection | null = null;
     try {
       conn = await mysql.createConnection({
         host: source.host,
         port: source.port || 3306,
         user: source.user,
-        password: source.password || (process.env.DB_PASS || '').trim(),
+        password: hasExplicitPass ? source.password! : envPass,
         database: source.database,
         connectTimeout: 6000,
         ssl: source.ssl ? { rejectUnauthorized: false } : undefined,
@@ -1156,17 +1416,28 @@ async function readSnapshotFromSource(
         const parsed = parseSnapshotOverride(first.setting_value, ctx, source.label);
         if (parsed) return parsed;
       }
-      throw new Error(`No snapshot found in MySQL source "${source.label}".`);
+      throw new Error(
+        `No snapshot found in MySQL source "${source.label}". Sync TO it once first or switch Source Database to "Primary Node.js Store (Live)".`
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('No snapshot found in MySQL source')) {
+        throw err;
+      }
+      const formatted = formatDbError(err, 'mysql', source, authMode);
+      throw new Error(formatted.message);
     } finally {
       await conn?.end().catch(() => undefined);
     }
   }
 
+  const envPass = (process.env.PG_PASSWORD || '').trim();
+  const hasExplicitPass = typeof source.password === 'string' && source.password.length > 0;
+  const authMode = hasExplicitPass ? 'saved-or-input' : envPass ? 'env-fallback' : 'empty';
   const client = new pg.Client({
     host: source.host,
     port: source.port || 5432,
     user: source.user,
-    password: source.password || (process.env.PG_PASSWORD || '').trim(),
+    password: hasExplicitPass ? source.password! : envPass,
     database: source.database,
     connectionTimeoutMillis: 6000,
     ssl: source.ssl ? { rejectUnauthorized: false } : undefined,
@@ -1182,7 +1453,15 @@ async function readSnapshotFromSource(
       const parsed = parseSnapshotOverride(val, ctx, source.label);
       if (parsed) return parsed;
     }
-    throw new Error(`No snapshot found in PostgreSQL source "${source.label}".`);
+    throw new Error(
+      `No snapshot found in PostgreSQL source "${source.label}". Sync TO it once first or switch Source Database to "Primary Node.js Store (Live)".`
+    );
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('No snapshot found in PostgreSQL source')) {
+      throw err;
+    }
+    const formatted = formatDbError(err, 'postgresql', source, authMode);
+    throw new Error(formatted.message);
   } finally {
     await client.end().catch(() => undefined);
   }
@@ -1237,6 +1516,24 @@ export async function runMultiTargetSync(params: {
     message: string;
   }> = [];
 
+  if (sourceId !== 'local' && selectedTargets.length === 1 && selectedTargets[0].id === sourceId) {
+    const self = selectedTargets[0];
+    const msg = `Cannot sync "${self.label}" onto itself. Set Source Database to "Primary Node.js Store (Live)" or pick a different target.`;
+    return {
+      sourceLabel: self.label,
+      results: [
+        {
+          targetId: self.id,
+          label: self.label,
+          engine: self.engine,
+          ok: false,
+          latencyMs: 0,
+          message: msg,
+        },
+      ],
+    };
+  }
+
   if (selectedTargets.length === 0) {
     return { sourceLabel: 'Primary Node.js Store', results };
   }
@@ -1245,7 +1542,8 @@ export async function runMultiTargetSync(params: {
   try {
     snapshot = await readSnapshotFromSource(sourceId, store, ctx);
   } catch (err) {
-    const msg = err instanceof Error ? err.message.slice(0, 180) : 'Failed to read source DB snapshot.';
+    const { message: msg } = extractRawDbErrorDetails(err);
+    const safeMsg = msg.slice(0, 260) || 'Failed to read source DB snapshot.';
     for (const target of selectedTargets) {
       results.push({
         targetId: target.id,
@@ -1253,7 +1551,7 @@ export async function runMultiTargetSync(params: {
         engine: target.engine,
         ok: false,
         latencyMs: 0,
-        message: msg,
+        message: safeMsg,
       });
       appendHistory(store, {
         id: `sync-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1390,7 +1688,15 @@ export async function runMultiTargetSync(params: {
       }
     } catch (err) {
       ok = false;
-      message = err instanceof Error ? err.message.slice(0, 180) : `${target.engine} sync failed.`;
+      if (target.engine === 'mysql' || target.engine === 'postgresql') {
+        const envPass = (process.env[target.engine === 'mysql' ? 'DB_PASS' : 'PG_PASSWORD'] || '').trim();
+        const hasExplicitPass = typeof target.password === 'string' && target.password.length > 0;
+        const authMode = hasExplicitPass ? 'saved-or-input' : envPass ? 'env-fallback' : 'empty';
+        message = formatDbError(err, target.engine, target, authMode).message.slice(0, 260);
+      } else {
+        const { message: raw } = extractRawDbErrorDetails(err);
+        message = raw.slice(0, 220) || `${target.engine} sync failed.`;
+      }
     }
 
     const latencyMs = Date.now() - start;

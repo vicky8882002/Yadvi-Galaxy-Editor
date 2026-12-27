@@ -200,11 +200,13 @@ const pendingLoads = new Map<string, Promise<void>>();
 /**
  * Dynamically loads a Google Font stylesheet and resolves once ready for DOM or Canvas rendering.
  */
-export function loadGoogleFont(family: string): Promise<void> {
+export function loadGoogleFont(family: string, weight: string | number = 400): Promise<void> {
   const clean = family.trim();
   if (!clean) return Promise.resolve();
-  if (loadedFonts.has(clean)) return Promise.resolve();
-  if (pendingLoads.has(clean)) return pendingLoads.get(clean)!;
+  const numericWeight = Math.min(900, Math.max(100, Math.round((Number(weight) || 400) / 100) * 100));
+  const cacheKey = `${clean}:${numericWeight}`;
+  if (loadedFonts.has(cacheKey)) return Promise.resolve();
+  if (pendingLoads.has(cacheKey)) return pendingLoads.get(cacheKey)!;
 
   const promise = new Promise<void>((resolve) => {
     const encoded = encodeURIComponent(clean).replace(/%20/g, '+');
@@ -213,14 +215,14 @@ export function loadGoogleFont(family: string): Promise<void> {
       const link = document.createElement('link');
       link.id = linkId;
       link.rel = 'stylesheet';
-      link.href = `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@0,400;0,600;0,700;1,400;1,700&display=swap`;
+      link.href = `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,400;1,700&display=swap`;
       link.onerror = () => {
-        // Fallback single-weight request if font doesn't support italic/700
         const fallbackLink = document.createElement('link');
         fallbackLink.rel = 'stylesheet';
         fallbackLink.href = `https://fonts.googleapis.com/css2?family=${encoded}&display=swap`;
         document.head.appendChild(fallbackLink);
         loadedFonts.add(clean);
+        loadedFonts.add(cacheKey);
         resolve();
       };
       document.head.appendChild(link);
@@ -228,25 +230,28 @@ export function loadGoogleFont(family: string): Promise<void> {
 
     const fallbackTimer = window.setTimeout(() => {
       loadedFonts.add(clean);
+      loadedFonts.add(cacheKey);
       resolve();
     }, 1800);
 
     if (document.fonts && typeof document.fonts.load === 'function') {
       document.fonts
-        .load(`400 18px "${clean}"`)
+        .load(`${numericWeight} 18px "${clean}"`)
         .catch(() => undefined)
         .finally(() => {
           window.clearTimeout(fallbackTimer);
           loadedFonts.add(clean);
+          loadedFonts.add(cacheKey);
           resolve();
         });
     } else {
       window.clearTimeout(fallbackTimer);
       loadedFonts.add(clean);
+      loadedFonts.add(cacheKey);
       resolve();
     }
   });
 
-  pendingLoads.set(clean, promise);
+  pendingLoads.set(cacheKey, promise);
   return promise;
 }

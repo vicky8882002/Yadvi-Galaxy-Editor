@@ -8,6 +8,7 @@ import {
   Menu,
   X,
   ShieldCheck,
+  Crown,
 } from 'lucide-react';
 import { HomeHubView } from './components/HomeHubView';
 import { PdfEditorView } from './components/PdfEditorView';
@@ -24,6 +25,8 @@ import { LoginDesignPage, type AuthViewMode } from './components/LoginDesignPage
 import { CloudShareModal } from './components/CloudShareModal';
 import { CmsContentView } from './components/CmsContentView';
 import { MenuIcon } from './components/MenuIcon';
+import { StoreView, type CartItem } from './components/StoreView';
+import { DownloadGateModal } from './components/DownloadGateModal';
 import {
   apiFetchPublicAuthConfig,
   apiFetchVaultFiles,
@@ -37,6 +40,8 @@ import {
   apiFetchPublicSiteConfig,
   apiReportClientError,
 } from './lib/adminApi';
+import { apiFetchMemberStatus } from './lib/monetizationApi';
+import { optimizeBlobForTier, type DownloadTier } from './lib/downloadOptimizer';
 import { resolveSslUrl } from './lib/ssl';
 import { DEFAULT_SITE_CONFIG } from './data/defaultSiteConfig';
 import { DEFAULT_HEADER_MENU } from './data/defaultHeaderMenu';
@@ -48,6 +53,8 @@ import type {
   AppTab,
   AuthUser,
   CmsContentItem,
+  DownloadGateRules,
+  EffectiveMemberStatus,
   PendingAuthAction,
   PublicAuthConfig,
   SiteConfig,
@@ -134,11 +141,36 @@ export default function App() {
     })),
   });
 
+  // Monetization: download gate rules, member entitlement, and storefront cart handoff
+  const [monetizationRules, setMonetizationRules] = useState<DownloadGateRules | null>(null);
+  const [memberStatus, setMemberStatus] = useState<EffectiveMemberStatus | null>(null);
+  const [presetCartItem, setPresetCartItem] = useState<CartItem | null>(null);
+  const [dlGateState, setDlGateState] = useState<{
+    blob: Blob;
+    filename: string;
+    mimeType: string;
+    tool: string;
+    rules: DownloadGateRules;
+    member: EffectiveMemberStatus;
+    authToken: string;
+  } | null>(null);
+
   // Subtle global status notice
   const [bannerNotice, setBannerNotice] = useState<string | null>(null);
 
   const headerNavRef = useRef<HTMLElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+
+  const refreshMonetization = useCallback(async (tok?: string | null) => {
+    try {
+      const res = await apiFetchMemberStatus(tok ?? null);
+      setMonetizationRules(res.rules);
+      setMemberStatus(res.member);
+      return res;
+    } catch {
+      return null;
+    }
+  }, []);
 
   // Load live CMS configuration & register lightweight client error logger
   useEffect(() => {
@@ -156,6 +188,9 @@ export default function App() {
         if (res?.token && res?.user) {
           setToken(res.token);
           setUser(res.user);
+          void refreshMonetization(res.token);
+        } else {
+          void refreshMonetization(null);
         }
       })
       .finally(() => setAuthChecking(false));
@@ -413,6 +448,37 @@ export default function App() {
     [siteConfig.toolOverrides]
   );
 
+  const executeExportUpload = useCallback(
+    async (
+      authToken: string,
+      blob: Blob,
+      filename: string,
+      mimeType: string,
+      tool: string,
+      mode: 'download' | 'share'
+    ) => {
+      try {
+        const uploaded = await apiUploadToVault(authToken, blob, filename, mimeType, tool);
+        refreshVault(authToken);
+        if (mode === 'download') {
+          triggerBlobDownload(blob, filename);
+          flashBanner(`Downloaded "${filename}". Saved in your 7-day vault for auto-deletion in 7 days.`);
+        } else {
+          setShareFile(uploaded);
+          setShareBlob(blob);
+          setShareOpen(true);
+        }
+      } catch (err: any) {
+        // Always allow download fallback notice on transient upload error
+        flashBanner(err?.message || 'Could not save file to server vault.');
+        if (mode === 'download') {
+          triggerBlobDownload(blob, filename);
+        }
+      }
+    },
+    [refreshVault, flashBanner]
+  );
+
   const handleProtectedExport = useCallback(
     async (
       blob: Blob,
@@ -422,24 +488,22 @@ export default function App() {
       mode: 'download' | 'share'
     ) => {
       const runWithAuth = async (authToken: string) => {
-        try {
-          const uploaded = await apiUploadToVault(authToken, blob, filename, mimeType, tool);
-          refreshVault(authToken);
-          if (mode === 'download') {
-            triggerBlobDownload(blob, filename);
-            flashBanner(`Downloaded "${filename}". Saved in your 7-day vault for auto-deletion in 7 days.`);
-          } else {
-            setShareFile(uploaded);
-            setShareBlob(blob);
-            setShareOpen(true);
-          }
-        } catch (err: any) {
-          // Always allow download fallback notice on transient upload error
-          flashBanner(err?.message || 'Could not save file to server vault.');
-          if (mode === 'download') {
-            triggerBlobDownload(blob, filename);
+        if (mode === 'download') {
+          const fresh = await refreshMonetization(authToken);
+          if (fresh?.rules?.enabled) {
+            setDlGateState({
+              blob,
+              filename,
+              mimeType,
+              tool,
+              rules: fresh.rules,
+              member: fresh.member,
+              authToken,
+            });
+            return;
           }
         }
+        await executeExportUpload(authToken, blob, filename, mimeType, tool, mode);
       };
 
       if (!token || !user) {
@@ -455,7 +519,22 @@ export default function App() {
 
       await runWithAuth(token);
     },
-    [token, user, refreshVault, flashBanner]
+    [token, user, refreshMonetization, executeExportUpload]
+  );
+
+  const handleDownloadGateProceed = useCallback(
+    async (tier: DownloadTier, nextMember: EffectiveMemberStatus) => {
+      if (!dlGateState) return;
+      const { blob, filename, mimeType, tool, rules, authToken } = dlGateState;
+      setMemberStatus(nextMember);
+      setDlGateState(null);
+      const opt = await optimizeBlobForTier(blob, filename, tier, {
+        freeMaxKb: rules.freeMaxKb,
+        freeQualityPercent: rules.freeQualityPercent,
+      });
+      await executeExportUpload(authToken, opt.blob, opt.filename, opt.blob.type || mimeType, tool, 'download');
+    },
+    [dlGateState, executeExportUpload]
   );
 
   const handleAuthenticated = async (newToken: string, newUser: AuthUser) => {
@@ -464,6 +543,7 @@ export default function App() {
     setAuthModalOpen(false);
     setAuthReason(undefined);
     refreshVault(newToken);
+    void refreshMonetization(newToken);
     if (pendingAction) {
       const action = pendingAction;
       setPendingAction(null);
@@ -480,6 +560,7 @@ export default function App() {
     setVaultFiles([]);
     setAccountMenuOpen(false);
     setShareOpen(false);
+    void refreshMonetization(null);
     flashBanner('Logged out.');
   };
 
@@ -659,8 +740,22 @@ export default function App() {
             })()}
           </nav>
 
-          {/* Zone 3: 1 Primary Action (Sign In OR Hi, Name + Log out directly below) */}
+          {/* Zone 3: Pricing shortcut + 1 Primary Action (Sign In OR Hi, Name + Log out directly below) */}
           <div className="flex items-center gap-2 shrink-0">
+            {monetizationRules?.enableStorePage !== false && (
+              <a
+                href="/pricing"
+                onClick={(e) => interceptNavClick(e, () => handleNavigate('pricing'))}
+                className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  tab === 'pricing' || tab === 'store'
+                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Crown className="w-3.5 h-3.5 text-rose-600" />
+                {memberStatus?.isPremium ? memberStatus.planName : 'Pricing'}
+              </a>
+            )}
             {user ? (
               <div ref={accountMenuRef} className="relative flex flex-col items-end">
                 <button
@@ -929,6 +1024,22 @@ export default function App() {
             onNavigate={handleNavigate}
           />
         )}
+        {(tab === 'pricing' || tab === 'store') && (
+          <StoreView
+            mode={tab}
+            user={user}
+            token={token}
+            presetCartItem={presetCartItem}
+            onConsumePresetCartItem={() => setPresetCartItem(null)}
+            onNavigate={handleNavigate}
+            onRequireLogin={() => {
+              setAuthReason('Sign in so your plans and credits sync across devices.');
+              setPendingAction(null);
+              setAuthModalOpen(true);
+            }}
+            onEntitlementUpdated={(m) => setMemberStatus(m)}
+          />
+        )}
         {tab === 'auth' && (() => {
           const p = typeof window !== 'undefined' ? window.location.pathname : '/login';
           const sp = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
@@ -1051,6 +1162,24 @@ export default function App() {
                 </a>
                 );
               })}
+              {monetizationRules?.enableStorePage !== false && (
+                <>
+                  <a
+                    href="/pricing"
+                    onClick={(e) => interceptNavClick(e, () => handleNavigate('pricing'))}
+                    className="hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Pricing
+                  </a>
+                  <a
+                    href="/store"
+                    onClick={(e) => interceptNavClick(e, () => handleNavigate('store'))}
+                    className="hover:text-slate-900 dark:hover:text-slate-100"
+                  >
+                    Store
+                  </a>
+                </>
+              )}
               <a
                 href="/sitemap.xml"
                 target="_blank"
@@ -1102,6 +1231,38 @@ export default function App() {
           file={shareFile}
           localBlob={shareBlob}
           onVaultUpdated={() => refreshVault()}
+        />
+      )}
+
+      {dlGateState && (
+        <DownloadGateModal
+          open={Boolean(dlGateState)}
+          filename={dlGateState.filename}
+          blob={dlGateState.blob}
+          rules={dlGateState.rules}
+          member={dlGateState.member}
+          token={dlGateState.authToken}
+          onClose={() => setDlGateState(null)}
+          onProceed={handleDownloadGateProceed}
+          onOpenStore={(target) => {
+            setDlGateState(null);
+            handleNavigate(target);
+          }}
+          onBuySingleUnlock={(kind) => {
+            const r = dlGateState.rules;
+            setDlGateState(null);
+            setPresetCartItem({
+              kind,
+              refId: kind,
+              name:
+                kind === 'single_unlock'
+                  ? r.singleUnlockLabel || 'One-Time HD File Unlock'
+                  : 'One-Time High Compression Unlock',
+              unitPrice: kind === 'single_unlock' ? r.oneTimeUnlockPrice : r.highCompressionPrice,
+              quantity: 1,
+            });
+            handleNavigate('store');
+          }}
         />
       )}
 

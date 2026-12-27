@@ -12,6 +12,8 @@ import {
   Maximize2,
   Layers,
   Clock,
+  Crown,
+  ShoppingBag,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import {
@@ -41,6 +43,8 @@ const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = 
   blog: FileText,
   post: FileText,
   page: FileText,
+  pricing: Crown,
+  store: ShoppingBag,
   admin: Layers,
   auth: Layers,
 };

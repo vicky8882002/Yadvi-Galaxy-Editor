@@ -9,6 +9,8 @@ export type AppTab =
   | 'blog'
   | 'post'
   | 'page'
+  | 'pricing'
+  | 'store'
   | 'admin'
   | 'auth';
 
@@ -163,6 +165,7 @@ export interface SiteConfig {
   seoDefaultDescription: string;
   adsenseEnabled: boolean;
   adsenseClientId: string;
+  adsTxtContent?: string;
   adSlots: AdSlotConfig[];
   forceSsl: boolean;
   sslUpgradeAssets: boolean;
@@ -399,3 +402,130 @@ export interface LoginDesignSpec {
   badge: string;
 }
 
+export type BillingInterval = 'free' | 'one_time' | 'day' | 'week' | 'month' | 'year';
+export type QuotaPeriod = 'day' | 'week' | 'month';
+export type ProductType = 'product' | 'pack' | 'single_unlock';
+export type OrderStatus = 'pending' | 'paid' | 'cancelled' | 'refunded';
+export type PaymentMethodId = 'card' | 'upi' | 'paypal' | 'bank_transfer' | 'free';
+
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  badge: string;
+  price: number;
+  interval: BillingInterval;
+  features: string[];
+  downloadsPerPeriod: number;
+  downloadPeriod: QuotaPeriod;
+  allowFullQuality: boolean;
+  allowHighCompression: boolean;
+  creditsIncluded: number;
+  featured: boolean;
+  active: boolean;
+  sortOrder: number;
+}
+
+export interface StoreProduct {
+  id: string;
+  name: string;
+  slug: string;
+  sku: string;
+  category: string;
+  description: string;
+  type: ProductType;
+  price: number;
+  comparePrice: number | null;
+  imageUrl: string;
+  creditsBonus: number;
+  unlockDays: number;
+  isDigital: boolean;
+  stock: number;
+  active: boolean;
+  createdAt: number;
+}
+
+export interface DownloadGateRules {
+  enabled: boolean;
+  freeDownloadsLimit: number;
+  freePeriod: QuotaPeriod;
+  allowFreeLowQuality: boolean;
+  freeMaxKb: number;
+  freeQualityPercent: number;
+  requirePaidForFullQuality: boolean;
+  requirePaidForHighCompression: boolean;
+  oneTimeUnlockPrice: number;
+  singleUnlockLabel: string;
+  highCompressionPrice: number;
+  currencySymbol: string;
+  currencyCode: string;
+  instantDemoApproval: boolean;
+  paymentInstructions: string;
+  enableStorePage: boolean;
+  enableCartCheckout: boolean;
+}
+
+export interface OrderLineItem {
+  kind: 'plan' | 'product' | 'single_unlock' | 'high_compression_unlock';
+  refId: string;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+export interface StoreOrder {
+  id: string;
+  orderNumber: string;
+  userId: string | null;
+  visitorId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  notes: string;
+  items: OrderLineItem[];
+  subtotal: number;
+  total: number;
+  currencyCode: string;
+  currencySymbol: string;
+  paymentMethod: PaymentMethodId;
+  status: OrderStatus;
+  createdAt: number;
+  paidAt: number | null;
+  approvedBy: string;
+}
+
+export interface MemberEntitlement {
+  key: string;
+  userId: string | null;
+  email: string;
+  name: string;
+  planId: string;
+  planName: string;
+  expiresAt: number | null;
+  allowFullQuality: boolean;
+  allowHighCompression: boolean;
+  downloadsPerPeriod: number;
+  downloadPeriod: QuotaPeriod;
+  credits: number;
+  singleUnlockCredits: number;
+  updatedAt: number;
+}
+
+export interface EffectiveMemberStatus {
+  authenticated: boolean;
+  isPremium: boolean;
+  planId: string;
+  planName: string;
+  expiresAt: number | null;
+  credits: number;
+  singleUnlockCredits: number;
+  period: QuotaPeriod;
+  limit: number;
+  used: number;
+  remaining: number;
+  periodResetAt: number;
+  allowFullQuality: boolean;
+  allowHighCompression: boolean;
+}

@@ -4,7 +4,7 @@ import {
   type ConverterCategoryId,
   type ConverterItem,
 } from './converterCatalog.ts';
-import type { AppTab } from '../types.ts';
+import type { AppTab, CmsContentItem, ToolOverride } from '../types.ts';
 
 export interface BreadcrumbItem {
   name: string;
@@ -15,6 +15,7 @@ export interface ResolvedRoute {
   tab: AppTab;
   categoryId: ConverterCategoryId;
   toolId: string | null;
+  cmsSlug?: string;
   canonicalPath: string;
   title: string;
   description: string;
@@ -33,16 +34,22 @@ export interface SeoRouteEntry {
   description: string;
 }
 
-export const CORE_TOOL_ROUTES: Array<{
+export interface CoreToolRoute {
+  id: string;
   tab: AppTab;
+  defaultSlug: string;
   path: string;
   label: string;
   shortDesc: string;
   title: string;
   description: string;
-}> = [
+}
+
+export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
   {
+    id: 'pdf-editor',
     tab: 'pdf-editor',
+    defaultSlug: 'pdf-editor',
     path: '/pdf-editor',
     label: 'PDF Editor',
     shortDesc: 'Edit text with 1,000+ fonts, attach images, draw signatures & export PDF.',
@@ -51,7 +58,9 @@ export const CORE_TOOL_ROUTES: Array<{
       'Edit PDF text online with 1,000+ auto-matched Google Fonts, attach transparent images, draw signatures, manage pages, and share to free cloud drives.',
   },
   {
+    id: 'word-studio',
     tab: 'word-studio',
+    defaultSlug: 'word-studio',
     path: '/word-studio',
     label: 'Word Studio',
     shortDesc: 'Edit .docx files with auto font matching and export to PDF or images.',
@@ -60,7 +69,9 @@ export const CORE_TOOL_ROUTES: Array<{
       'Upload and edit Word (.docx) documents online with automatic font detection, 1,000+ Google Fonts, image insertion, and export to PDF, PNG, HTML, or TXT.',
   },
   {
+    id: 'bg-remover',
     tab: 'bg-remover',
+    defaultSlug: 'background-remover',
     path: '/background-remover',
     label: 'Background Remover',
     shortDesc: 'Batch transparent PNG cutouts with eyedropper & PDF attach.',
@@ -69,7 +80,9 @@ export const CORE_TOOL_ROUTES: Array<{
       'Make image backgrounds transparent online in batches with auto flood-fill, color eyedropper, edge feathering, ZIP export, and direct PDF attachment.',
   },
   {
+    id: 'resizer',
     tab: 'resizer',
+    defaultSlug: 'image-resizer',
     path: '/image-resizer',
     label: 'Image Resizer',
     shortDesc: 'Resize images by px, cm, inch, mm, or % with custom DPI.',
@@ -78,7 +91,9 @@ export const CORE_TOOL_ROUTES: Array<{
       'Resize JPG, PNG, and WEBP images by pixels, centimeters, inches, millimeters, or percentage with custom DPI, passport/A4 presets, and batch ZIP download.',
   },
   {
+    id: 'converters',
     tab: 'converter',
+    defaultSlug: 'converters',
     path: '/converters',
     label: 'All Converters',
     shortDesc: 'Serial #1–72 converters across 10 menus: docs, media, OCR & utilities.',
@@ -87,7 +102,9 @@ export const CORE_TOOL_ROUTES: Array<{
       'Convert PDF, Word, Excel, PowerPoint, images, HTML, Markdown, CSV, JSON, YAML, EPUB, MP3, WAV, GIF, TAR.GZ, and OCR searchable PDFs in 10 menus.',
   },
   {
+    id: 'vault',
     tab: 'vault',
+    defaultSlug: 'vault',
     path: '/vault',
     label: '7-Day Cloud Vault',
     shortDesc: 'Share expiring 7-day links & QR codes to 10 free cloud drives.',
@@ -112,29 +129,74 @@ for (const cat of CONVERTER_CATEGORIES) {
   }
 }
 
+function normalizeSlugPart(raw: string | undefined, fallback: string): string {
+  const clean = (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return clean || fallback;
+}
+
 export function getTabHref(
   tab: AppTab,
   categoryId?: ConverterCategoryId,
-  toolId?: string | null
+  toolId?: string | null,
+  toolOverrides?: Record<string, ToolOverride>,
+  cmsSlug?: string | null
 ): string {
   if (tab === 'home') return '/';
-  if (tab === 'pdf-editor') return '/pdf-editor';
-  if (tab === 'word-studio') return '/word-studio';
-  if (tab === 'bg-remover') return '/background-remover';
-  if (tab === 'resizer') return '/image-resizer';
-  if (tab === 'vault') return '/vault';
   if (tab === 'admin') return '/admin';
   if (tab === 'auth') return '/login';
+  if (tab === 'blog') return '/blog';
+  if (tab === 'post') return cmsSlug ? `/blog/${normalizeSlugPart(cmsSlug, 'post')}` : '/blog';
+  if (tab === 'page') return cmsSlug ? `/${normalizeSlugPart(cmsSlug, 'page')}` : '/';
+  if (tab === 'pricing') return '/pricing';
+  if (tab === 'store') return '/store';
+
+  const core = CORE_TOOL_ROUTES.find((c) => c.tab === tab);
   if (tab === 'converter') {
-    if (toolId && toolById.has(toolId)) return `/convert/${toolId}`;
-    if (categoryId && categoryById.has(categoryId)) return `/converters/${categoryId}`;
-    return '/converters';
+    if (toolId && toolById.has(toolId)) {
+      const ov = toolOverrides?.[toolId];
+      const slug = normalizeSlugPart(ov?.slug, toolId);
+      return `/convert/${slug}`;
+    }
+    if (categoryId && categoryById.has(categoryId)) {
+      const baseSlug = normalizeSlugPart(toolOverrides?.converters?.slug, 'converters');
+      return `/${baseSlug}/${categoryId}`;
+    }
+    const baseSlug = normalizeSlugPart(toolOverrides?.converters?.slug, 'converters');
+    return `/${baseSlug}`;
+  }
+
+  if (core) {
+    const slug = normalizeSlugPart(toolOverrides?.[core.id]?.slug, core.defaultSlug);
+    return `/${slug}`;
   }
   return '/';
 }
 
 export function findConverterById(toolId: string): { item: ConverterItem; category: ConverterCategory } | null {
   return toolById.get(toolId) || null;
+}
+
+function findConverterBySlugOrId(
+  slug: string,
+  toolOverrides?: Record<string, ToolOverride>
+): { item: ConverterItem; category: ConverterCategory } | null {
+  const clean = normalizeSlugPart(slug, '');
+  if (!clean) return null;
+  if (toolOverrides) {
+    for (const [id, ov] of Object.entries(toolOverrides)) {
+      if (ov?.slug && normalizeSlugPart(ov.slug, '') === clean) {
+        const hit = toolById.get(id);
+        if (hit) return hit;
+      }
+    }
+  }
+  return toolById.get(clean) || null;
 }
 
 function trimToLen(str: string, max: number): string {
@@ -148,10 +210,14 @@ function trimToLen(str: string, max: number): string {
   return cut.endsWith('.') ? cut : `${cut}.`;
 }
 
-export function resolveRoute(rawPathname: string): ResolvedRoute {
+export function resolveRoute(
+  rawPathname: string,
+  toolOverrides?: Record<string, ToolOverride>,
+  cmsItems?: CmsContentItem[]
+): ResolvedRoute {
   const clean = (rawPathname || '/').split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
 
-  // Core studio tools
+  // Home
   if (clean === '/') {
     return {
       tab: 'home',
@@ -160,7 +226,8 @@ export function resolveRoute(rawPathname: string): ResolvedRoute {
       canonicalPath: '/',
       title: HOME_TITLE,
       description: HOME_DESCRIPTION,
-      keywords: 'pdf editor, word editor, file converter, transparent background remover, resize image cm inch px, free cloud drive share',
+      keywords:
+        'pdf editor, word editor, file converter, transparent background remover, resize image cm inch px, free cloud drive share',
       heading: 'Yadvi Galaxy Studio',
       breadcrumbs: [{ name: 'Home', path: '/' }],
     };
@@ -173,7 +240,8 @@ export function resolveRoute(rawPathname: string): ResolvedRoute {
       toolId: null,
       canonicalPath: '/admin',
       title: 'Admin Dashboard | Yadvi Galaxy',
-      description: 'Site administration, branding, Google Ads placements, customer profiles, 7-day vault files, and error logs.',
+      description:
+        'Site administration, branding, Google Ads placements, customer profiles, 7-day vault files, and error logs.',
       keywords: 'admin',
       heading: 'Admin Dashboard',
       breadcrumbs: [
@@ -211,35 +279,109 @@ export function resolveRoute(rawPathname: string): ResolvedRoute {
     };
   }
 
+  if (clean === '/pricing' || clean === '/store') {
+    const isStore = clean === '/store';
+    return {
+      tab: isStore ? 'store' : 'pricing',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: clean,
+      title: isStore ? 'Store & Credit Packs | Yadvi Galaxy' : 'Plans & Pricing | Yadvi Galaxy',
+      description: isStore
+        ? 'Buy download credit packs, one-time HD file unlocks, and digital products on Yadvi Galaxy.'
+        : 'Compare free and premium subscription plans for unlimited Full HD downloads and high-compression tools.',
+      keywords: isStore
+        ? 'store, credit packs, hd download unlock, yadvi galaxy'
+        : 'pricing, plans, subscription, premium, yadvi galaxy',
+      heading: isStore ? 'Store & Credit Packs' : 'Plans & Pricing',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: isStore ? 'Store' : 'Pricing', path: clean },
+      ],
+    };
+  }
+
+  // Blog index
+  if (clean === '/blog') {
+    return {
+      tab: 'blog',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: '/blog',
+      title: 'Blog & Tutorials | Yadvi Galaxy',
+      description: 'Guides, tutorials, updates, and tips for PDF editing, Word docs, images, and file conversion.',
+      keywords: 'blog, guides, tutorials, pdf tips, image editing',
+      heading: 'Blog & Tutorials',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Blog', path: '/blog' },
+      ],
+    };
+  }
+
+  // Blog post route: /blog/:slug
+  if (clean.startsWith('/blog/')) {
+    const postSlug = normalizeSlugPart(clean.slice('/blog/'.length), '');
+    const post = (cmsItems || []).find(
+      (it) => it.type === 'post' && it.status === 'published' && normalizeSlugPart(it.slug, '') === postSlug
+    );
+    return {
+      tab: 'post',
+      categoryId: 'pdf-office',
+      toolId: null,
+      cmsSlug: postSlug,
+      canonicalPath: `/blog/${postSlug}`,
+      title: post ? `${post.seoTitle || post.title} | Yadvi Galaxy` : 'Article | Yadvi Galaxy',
+      description: post ? trimToLen(post.seoDescription || post.excerpt || post.title, 160) : 'Blog article.',
+      keywords: post ? [post.category, ...(post.tags || [])].filter(Boolean).join(', ') : 'blog',
+      heading: post?.title || 'Article',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Blog', path: '/blog' },
+        { name: post?.title || postSlug, path: `/blog/${postSlug}` },
+      ],
+    };
+  }
+
+  // Core studio tools (matching either defaultSlug or custom override slug)
   for (const core of CORE_TOOL_ROUTES) {
-    if (clean === core.path) {
+    const ov = toolOverrides?.[core.id];
+    const customSlug = normalizeSlugPart(ov?.slug, core.defaultSlug);
+    if (clean === core.path || clean === `/${customSlug}`) {
+      const label = ov?.title?.trim() || core.label;
       return {
         tab: core.tab,
         categoryId: 'pdf-office',
         toolId: null,
-        canonicalPath: core.path,
-        title: core.title,
-        description: core.description,
-        keywords: `${core.label.toLowerCase()}, online ${core.label.toLowerCase()}, yadvi galaxy`,
-        heading: core.label,
+        canonicalPath: `/${customSlug}`,
+        title: ov?.seoTitle?.trim() || core.title,
+        description: ov?.seoDescription?.trim() || ov?.description?.trim() || core.description,
+        keywords: `${label.toLowerCase()}, online ${label.toLowerCase()}, yadvi galaxy`,
+        heading: label,
         breadcrumbs: [
           { name: 'Home', path: '/' },
-          { name: core.label, path: core.path },
+          { name: label, path: `/${customSlug}` },
         ],
       };
     }
   }
 
-  // Category menu routes: /converters/:categoryId
-  if (clean.startsWith('/converters/')) {
-    const slug = clean.slice('/converters/'.length) as ConverterCategoryId;
+  // Category menu routes: /converters/:categoryId (or overridden converters base slug)
+  const convBase = normalizeSlugPart(toolOverrides?.converters?.slug, 'converters');
+  const catPrefix = clean.startsWith('/converters/')
+    ? '/converters/'
+    : clean.startsWith(`/${convBase}/`)
+      ? `/${convBase}/`
+      : null;
+  if (catPrefix) {
+    const slug = clean.slice(catPrefix.length) as ConverterCategoryId;
     const cat = categoryById.get(slug);
     if (cat) {
       return {
         tab: 'converter',
         categoryId: cat.id,
         toolId: cat.items[0]?.id || null,
-        canonicalPath: `/converters/${cat.id}`,
+        canonicalPath: `/${convBase}/${cat.id}`,
         title: `${cat.shortLabel} Converters | Yadvi Galaxy`,
         description: trimToLen(
           `${cat.summary} Fast online tools with 7-day auto-delete and free cloud drive sharing on Yadvi Galaxy.`,
@@ -251,41 +393,74 @@ export function resolveRoute(rawPathname: string): ResolvedRoute {
         tool: cat.items[0],
         breadcrumbs: [
           { name: 'Home', path: '/' },
-          { name: 'Converters', path: '/converters' },
-          { name: cat.shortLabel, path: `/converters/${cat.id}` },
+          { name: 'Converters', path: `/${convBase}` },
+          { name: cat.shortLabel, path: `/${convBase}/${cat.id}` },
         ],
       };
     }
   }
 
-  // Individual converter/utility routes: /convert/:toolId
+  // Individual converter/utility routes: /convert/:toolIdOrSlug
   if (clean.startsWith('/convert/')) {
-    const toolId = clean.slice('/convert/'.length);
-    const match = toolById.get(toolId);
+    const toolSlug = clean.slice('/convert/'.length);
+    const match = findConverterBySlugOrId(toolSlug, toolOverrides);
     if (match) {
       const { item, category } = match;
-      const baseTitle = `${item.title} Online (${item.from} → ${item.to})`;
-      const title = baseTitle.length <= 46 ? `${baseTitle} | Yadvi Galaxy` : `${item.title} Converter | Yadvi Galaxy`;
-      const description = trimToLen(
-        `Convert ${item.title} (${item.from} to ${item.to}) online. ${item.description} Files auto-delete after 7 days with free cloud drive sharing.`,
-        160
-      );
+      const ov = toolOverrides?.[item.id];
+      const effTitle = ov?.title?.trim() || item.title;
+      const effSlug = normalizeSlugPart(ov?.slug, item.id);
+      const effDesc = ov?.description?.trim() || item.description;
+      const baseTitle = `${effTitle} Online (${item.from} → ${item.to})`;
+      const title =
+        ov?.seoTitle?.trim() ||
+        (baseTitle.length <= 46 ? `${baseTitle} | Yadvi Galaxy` : `${effTitle} Converter | Yadvi Galaxy`);
+      const description =
+        ov?.seoDescription?.trim() ||
+        trimToLen(
+          `Convert ${effTitle} (${item.from} to ${item.to}) online. ${effDesc} Files auto-delete after 7 days with free cloud drive sharing.`,
+          160
+        );
       return {
         tab: 'converter',
         categoryId: category.id,
         toolId: item.id,
-        canonicalPath: `/convert/${item.id}`,
+        canonicalPath: `/convert/${effSlug}`,
         title,
         description,
-        keywords: `${item.title.toLowerCase()}, ${item.from}, ${item.to}, ${category.shortLabel.toLowerCase()}, free online converter`,
-        heading: item.title,
+        keywords: `${effTitle.toLowerCase()}, ${item.from}, ${item.to}, ${category.shortLabel.toLowerCase()}, free online converter`,
+        heading: effTitle,
         category,
         tool: item,
         breadcrumbs: [
           { name: 'Home', path: '/' },
-          { name: 'Converters', path: '/converters' },
-          { name: category.shortLabel, path: `/converters/${category.id}` },
-          { name: item.title, path: `/convert/${item.id}` },
+          { name: 'Converters', path: `/${convBase}` },
+          { name: category.shortLabel, path: `/${convBase}/${category.id}` },
+          { name: effTitle, path: `/convert/${effSlug}` },
+        ],
+      };
+    }
+  }
+
+  // CMS Pages: /:slug
+  const maybeSlug = normalizeSlugPart(clean.slice(1), '');
+  if (maybeSlug && !clean.slice(1).includes('/') && cmsItems?.length) {
+    const page = cmsItems.find(
+      (it) => it.type === 'page' && it.status === 'published' && normalizeSlugPart(it.slug, '') === maybeSlug
+    );
+    if (page) {
+      return {
+        tab: 'page',
+        categoryId: 'pdf-office',
+        toolId: null,
+        cmsSlug: maybeSlug,
+        canonicalPath: `/${maybeSlug}`,
+        title: `${page.seoTitle || page.title} | Yadvi Galaxy`,
+        description: trimToLen(page.seoDescription || page.excerpt || page.title, 160),
+        keywords: page.category || 'page',
+        heading: page.title,
+        breadcrumbs: [
+          { name: 'Home', path: '/' },
+          { name: page.title, path: `/${maybeSlug}` },
         ],
       };
     }
@@ -305,7 +480,10 @@ export function resolveRoute(rawPathname: string): ResolvedRoute {
   };
 }
 
-export function getAllSeoRoutes(): SeoRouteEntry[] {
+export function getAllSeoRoutes(
+  toolOverrides?: Record<string, ToolOverride>,
+  cmsItems?: CmsContentItem[]
+): SeoRouteEntry[] {
   const routes: SeoRouteEntry[] = [
     {
       path: '/',
@@ -314,35 +492,74 @@ export function getAllSeoRoutes(): SeoRouteEntry[] {
       title: HOME_TITLE,
       description: HOME_DESCRIPTION,
     },
+    {
+      path: '/blog',
+      priority: '0.8',
+      changefreq: 'daily',
+      title: 'Blog & Tutorials | Yadvi Galaxy',
+      description: 'Guides, tutorials, and updates.',
+    },
+    {
+      path: '/pricing',
+      priority: '0.8',
+      changefreq: 'weekly',
+      title: 'Plans & Pricing | Yadvi Galaxy',
+      description: 'Compare free and premium subscription plans for Yadvi Galaxy.',
+    },
+    {
+      path: '/store',
+      priority: '0.8',
+      changefreq: 'weekly',
+      title: 'Store & Credit Packs | Yadvi Galaxy',
+      description: 'Buy credit packs, one-time HD file unlocks, and digital products.',
+    },
   ];
 
   for (const core of CORE_TOOL_ROUTES) {
+    const ov = toolOverrides?.[core.id];
+    const slug = normalizeSlugPart(ov?.slug, core.defaultSlug);
     routes.push({
-      path: core.path,
+      path: `/${slug}`,
       priority: core.tab === 'vault' ? '0.6' : '0.9',
       changefreq: 'weekly',
-      title: core.title,
-      description: core.description,
+      title: ov?.seoTitle?.trim() || core.title,
+      description: ov?.seoDescription?.trim() || ov?.description?.trim() || core.description,
     });
   }
 
+  const convBase = normalizeSlugPart(toolOverrides?.converters?.slug, 'converters');
   for (const cat of CONVERTER_CATEGORIES) {
     routes.push({
-      path: `/converters/${cat.id}`,
+      path: `/${convBase}/${cat.id}`,
       priority: '0.85',
       changefreq: 'weekly',
       title: `${cat.shortLabel} Converters | Yadvi Galaxy`,
       description: cat.summary,
     });
     for (const item of cat.items) {
+      const ov = toolOverrides?.[item.id];
+      const slug = normalizeSlugPart(ov?.slug, item.id);
       routes.push({
-        path: `/convert/${item.id}`,
+        path: `/convert/${slug}`,
         priority: '0.8',
         changefreq: 'monthly',
-        title: `${item.title} | Yadvi Galaxy`,
-        description: item.description,
+        title: `${ov?.seoTitle?.trim() || ov?.title?.trim() || item.title} | Yadvi Galaxy`,
+        description: ov?.seoDescription?.trim() || ov?.description?.trim() || item.description,
       });
     }
+  }
+
+  for (const item of cmsItems || []) {
+    if (item.status !== 'published') continue;
+    const slug = normalizeSlugPart(item.slug, '');
+    if (!slug) continue;
+    routes.push({
+      path: item.type === 'post' ? `/blog/${slug}` : `/${slug}`,
+      priority: item.type === 'post' ? '0.75' : '0.7',
+      changefreq: item.type === 'post' ? 'weekly' : 'monthly',
+      title: `${item.seoTitle || item.title} | Yadvi Galaxy`,
+      description: trimToLen(item.seoDescription || item.excerpt || item.title, 160),
+    });
   }
 
   return routes;
@@ -365,6 +582,11 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   resizer: ['jpg-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-avif', 'heic-to-jpg', 'img-to-ico'],
   converter: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'ocr-searchable', 'audio-to-mp3', 'video-to-gif', 'zip-targz', 'html-to-pdf'],
   vault: ['pdf-to-docx', 'util-compress', 'util-protect', 'util-merge', 'pdf-to-jpg', 'docx-to-pdf'],
+  blog: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'util-compress', 'pdf-to-jpg', 'ocr-searchable'],
+  post: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'util-compress', 'pdf-to-jpg', 'ocr-searchable'],
+  page: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'util-compress', 'pdf-to-jpg', 'ocr-searchable'],
+  pricing: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable'],
+  store: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable'],
   admin: [],
   auth: [],
 };
@@ -372,7 +594,8 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
 export function getRecommendedConverters(
   tab: AppTab,
   categoryId?: ConverterCategoryId,
-  activeToolId?: string | null
+  activeToolId?: string | null,
+  toolOverrides?: Record<string, ToolOverride>
 ): RecommendedToolLink[] {
   const result: RecommendedToolLink[] = [];
   const seen = new Set<string>();
@@ -383,17 +606,18 @@ export function getRecommendedConverters(
     const found = toolById.get(id);
     if (!found) return;
     seen.add(id);
+    const ov = toolOverrides?.[found.item.id];
+    const effSlug = normalizeSlugPart(ov?.slug, found.item.id);
     result.push({
-      label: found.item.title,
+      label: ov?.title?.trim() || found.item.title,
       subtitle: `#${found.item.serial} · ${found.item.from} → ${found.item.to}`,
-      href: `/convert/${found.item.id}`,
+      href: `/convert/${effSlug}`,
       tab: 'converter',
       categoryId: found.category.id,
       toolId: found.item.id,
     });
   };
 
-  // For converter pages, prioritize siblings inside the same category first
   if (tab === 'converter' && categoryId) {
     const cat = categoryById.get(categoryId);
     if (cat) {

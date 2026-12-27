@@ -28,6 +28,7 @@ import {
   type DbSyncStatusResponse,
   type DbSyncTargetInput,
   type DbTargetEngine,
+  type DbTestConnectionResult,
   type PublicDbSyncTarget,
 } from '../lib/adminApi';
 import type { SiteConfig } from '../types';
@@ -111,11 +112,11 @@ export function AdminDbSyncManager({
   const [formIntervalMode, setFormIntervalMode] = useState<'global' | 'custom'>('global');
   const [formSaving, setFormSaving] = useState(false);
   const [formTestBusy, setFormTestBusy] = useState(false);
-  const [formTestResult, setFormTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [formTestResult, setFormTestResult] = useState<DbTestConnectionResult | null>(null);
 
   // Per-card states
   const [cardBusyId, setCardBusyId] = useState<string | null>(null);
-  const [cardTestResults, setCardTestResults] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const [cardTestResults, setCardTestResults] = useState<Record<string, DbTestConnectionResult>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Batch sync / restore / history
@@ -249,11 +250,17 @@ export function AdminDbSyncManager({
         ...form,
         targetId: editingId || undefined,
       });
-      setFormTestResult({ ok: res.ok, message: `${res.message} (${res.latencyMs}ms)` });
+      setFormTestResult(res);
       onNotify(res.message, res.ok ? 'ok' : 'err');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Connection test failed.';
-      setFormTestResult({ ok: false, message: msg });
+      setFormTestResult({
+        ok: false,
+        latencyMs: 0,
+        errorCode: 'REQUEST_ERROR',
+        message: msg,
+        hints: ['Check that you are still signed in as admin and that the server is reachable.'],
+      });
       onNotify(msg, 'err');
     } finally {
       setFormTestBusy(false);
@@ -279,12 +286,21 @@ export function AdminDbSyncManager({
       const res = await apiAdminTestDbConnection(token, { targetId: t.id });
       setCardTestResults((prev) => ({
         ...prev,
-        [t.id]: { ok: res.ok, message: `${res.message} (${res.latencyMs}ms)` },
+        [t.id]: res,
       }));
       onNotify(`${t.label}: ${res.message}`, res.ok ? 'ok' : 'err');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Connection test failed.';
-      setCardTestResults((prev) => ({ ...prev, [t.id]: { ok: false, message: msg } }));
+      setCardTestResults((prev) => ({
+        ...prev,
+        [t.id]: {
+          ok: false,
+          latencyMs: 0,
+          errorCode: 'REQUEST_ERROR',
+          message: msg,
+          hints: ['Check that you are still signed in as admin and that the server is reachable.'],
+        },
+      }));
       onNotify(msg, 'err');
     } finally {
       setCardBusyId(null);
@@ -377,7 +393,11 @@ export function AdminDbSyncManager({
       });
       setSyncResults(res.results);
       onStatusChange(res.status);
-      onNotify(`Cross-DB sync complete: ${res.status.lastSyncSummary}`);
+      const anyFailed = res.results.some((r) => !r.ok);
+      onNotify(
+        `Cross-DB sync complete: ${res.status.lastSyncSummary}`,
+        anyFailed ? 'err' : 'ok'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Cross-DB sync failed.', 'err');
     } finally {
@@ -827,16 +847,75 @@ export function AdminDbSyncManager({
             </div>
           </div>
 
+          {form.engine !== 'nodejs' && (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-white/80 p-3 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300">
+              <div className="font-semibold text-slate-800 dark:text-slate-100">
+                Required {ENGINE_META[form.engine].label} Configuration
+              </div>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                <li>
+                  <strong>Host:</strong>{' '}
+                  {form.engine === 'mysql' ? (
+                    <>use <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">mysql</code> for Docker Compose (<code>--profile mysql</code>), <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">host.docker.internal</code> for MySQL on your host machine, or your remote DB hostname/IP.</>
+                  ) : (
+                    <>use <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">postgres</code> for Docker Compose (<code>--profile postgres</code>), <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">host.docker.internal</code> for PostgreSQL on your host machine, or your remote DB hostname/IP.</>
+                  )}
+                </li>
+                <li>
+                  <strong>Port / Required Fields:</strong> Port <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{ENGINE_META[form.engine].defaultPort}</code>, existing Database Name, Username, and Password (leave blank only if using server <code>.env</code> <code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{form.engine === 'mysql' ? 'DB_PASS' : 'PG_PASSWORD'}</code>).
+                </li>
+                <li>
+                  <strong>Privileges:</strong> User must allow connections from the app host (e.g. <code>'user'@'%'</code> for remote/Docker MySQL) with CREATE, SELECT, INSERT, and UPDATE privileges.
+                </li>
+              </ul>
+            </div>
+          )}
+
           {formTestResult && (
             <div
-              className={`mt-2.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${
+              className={`mt-2.5 rounded-lg border p-3 text-[11px] ${
                 formTestResult.ok
-                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
+                  : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200'
               }`}
             >
-              {formTestResult.ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertCircle className="h-3.5 w-3.5" />}
-              <span>{formTestResult.message}</span>
+              <div className="flex items-start gap-2">
+                {formTestResult.ok ? (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 font-semibold">
+                    <span>{formTestResult.ok ? 'Connection OK' : 'Connection Failed'}</span>
+                    {formTestResult.errorCode && !formTestResult.ok && (
+                      <code className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] dark:bg-rose-900/60">
+                        {formTestResult.errorCode}
+                      </code>
+                    )}
+                    <span className="font-mono text-[10px] font-normal opacity-75">
+                      {formTestResult.latencyMs}ms
+                    </span>
+                  </div>
+                  <p className="break-words font-mono text-[10.5px] leading-relaxed">
+                    {formTestResult.message || 'Connection failed without a detailed error message.'}
+                  </p>
+                  {formTestResult.target && formTestResult.target.engine !== 'nodejs' && (
+                    <div className="text-[10px] opacity-80">
+                      Tested: <code>{formTestResult.target.user || '(empty)'}@{formTestResult.target.host || '(empty)'}:{formTestResult.target.port}/{formTestResult.target.database || '(empty)'}</code>
+                      {' · '}SSL: <strong>{formTestResult.target.ssl ? 'ON' : 'OFF'}</strong>
+                      {' · '}Password: <strong>{formTestResult.target.authMode === 'env-fallback' ? '.env fallback' : formTestResult.target.authMode === 'saved-or-input' ? 'provided' : 'empty'}</strong>
+                    </div>
+                  )}
+                  {formTestResult.hints && formTestResult.hints.length > 0 && (
+                    <ul className="mt-1.5 list-disc space-y-1 border-t border-current/15 pt-1.5 pl-4 text-[10.5px] leading-relaxed">
+                      {formTestResult.hints.map((hint, idx) => (
+                        <li key={idx}>{hint}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -951,10 +1030,10 @@ export function AdminDbSyncManager({
               </div>
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
-                <div className="min-w-0 truncate text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="min-w-0 flex-1 break-words text-[10px] text-slate-500 dark:text-slate-400">
                   {t.lastSyncAt ? (
                     <span className={t.lastSyncOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                      {t.lastSyncOk ? 'OK' : 'Failed'} · {new Date(t.lastSyncAt).toLocaleTimeString()} · {t.lastSyncMessage}
+                      {t.lastSyncOk ? 'OK' : 'Failed'} · {new Date(t.lastSyncAt).toLocaleTimeString()} · {t.lastSyncMessage || 'No message recorded'}
                     </span>
                   ) : (
                     <span>Not synced yet</span>
@@ -1022,14 +1101,30 @@ export function AdminDbSyncManager({
 
               {testRes && (
                 <div
-                  className={`mt-2 flex items-center gap-1.5 rounded-lg px-2 py-1 text-[10px] ${
+                  className={`mt-2 rounded-lg border px-2.5 py-2 text-[10px] ${
                     testRes.ok
-                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                      : 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      : 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300'
                   }`}
                 >
-                  {testRes.ok ? <CheckCircle2 className="h-3 w-3 shrink-0" /> : <AlertCircle className="h-3 w-3 shrink-0" />}
-                  <span className="truncate">{testRes.message}</span>
+                  <div className="flex items-start gap-1.5">
+                    {testRes.ok ? <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0" /> : <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="break-words font-mono leading-relaxed">
+                        {testRes.errorCode && !testRes.ok && (
+                          <strong className="mr-1">[{testRes.errorCode}]</strong>
+                        )}
+                        {testRes.message || 'Connection failed without a detailed error message.'} ({testRes.latencyMs}ms)
+                      </div>
+                      {testRes.hints && testRes.hints.length > 0 && (
+                        <ul className="list-disc space-y-0.5 border-t border-current/15 pt-1 pl-3.5 text-[10px] leading-snug">
+                          {testRes.hints.map((hint, idx) => (
+                            <li key={idx}>{hint}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -1114,7 +1209,9 @@ export function AdminDbSyncManager({
                         {h.ok ? 'OK' : 'Failed'} ({h.latencyMs}ms)
                       </span>
                     </td>
-                    <td className="max-w-xs truncate px-3 py-1.5 text-slate-500">{h.message}</td>
+                    <td className="max-w-sm break-words px-3 py-1.5 text-slate-500" title={h.message}>
+                      {h.message || 'No details recorded'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

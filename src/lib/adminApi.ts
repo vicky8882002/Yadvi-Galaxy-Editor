@@ -516,10 +516,27 @@ export async function apiAdminSaveDbSchedule(
   });
 }
 
+export interface DbTestConnectionResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  errorCode?: string;
+  target?: {
+    engine: DbTargetEngine;
+    host: string;
+    port: number;
+    database: string;
+    user: string;
+    ssl: boolean;
+    authMode: 'saved-or-input' | 'env-fallback' | 'empty' | 'local';
+  };
+  hints?: string[];
+}
+
 export async function apiAdminTestDbConnection(
   token: string,
   payload: Partial<DbSyncTargetInput> & { targetId?: string }
-): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+): Promise<DbTestConnectionResult> {
   return reqJson('/api/admin/db-sync/test', {
     method: 'POST',
     headers: {
