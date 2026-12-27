@@ -64,17 +64,28 @@ import {
 } from './server/hostingBundleService.ts';
 import {
   applyPaidOrderEntitlements,
+  applySandboxPersona,
+  buildSandboxViewStore,
   computeMemberStatus,
   consumeDownloadQuota,
+  createDefaultSandboxStore,
   createOrderFromServerCatalog,
+  createSandboxOrder,
+  getSandboxIdentity,
   loadEcommerceStore,
+  loadSandboxStore,
+  logSandboxEvent,
   sanitizeAdsTxtContent,
   sanitizePlan,
   sanitizeProduct,
+  sanitizeProductSubscriptionOverride,
   sanitizeRules,
   saveEcommerceStore,
+  saveSandboxStore,
   type EcommerceStore,
   type OrderStatus,
+  type SandboxPersonaId,
+  type SandboxStore,
 } from './server/ecommerceService.ts';
 import type {
   AdFormat,
@@ -4021,11 +4032,170 @@ async function startServer() {
       downloadPeriod: plan ? plan.downloadPeriod : existing?.downloadPeriod ?? store.rules.freePeriod,
       credits: Math.max(0, (existing?.credits || 0) + addCredits),
       singleUnlockCredits: Math.max(0, (existing?.singleUnlockCredits || 0) + addSingleUnlocks),
+      productSubscriptions: existing?.productSubscriptions,
       updatedAt: now,
     };
 
     saveEcommerceStore(DATA_DIR, store);
     res.json(buildAdminEcommercePayload(store));
+  });
+
+  // --- Per-Product Subscription Override (overrides main subscription for a single product) ---
+  app.put('/api/admin/ecommerce/products/:id/subscription-override', requireAdmin, jsonParser, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const store = loadEcommerceStore(DATA_DIR);
+    const prod = store.products.find((p) => p.id === id);
+    if (!prod) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    if (req.body?.clear === true || req.body?.subscriptionOverride === null) {
+      prod.subscriptionOverride = null;
+    } else {
+      prod.subscriptionOverride = sanitizeProductSubscriptionOverride(
+        req.body,
+        prod.subscriptionOverride || undefined
+      );
+    }
+    saveEcommerceStore(DATA_DIR, store);
+    res.json(buildAdminEcommercePayload(store));
+  });
+
+  // --- Isolated Admin Customer Order Sandbox (admin-only, never affects live data) ---
+  const VALID_SANDBOX_PERSONAS = new Set<SandboxPersonaId>([
+    'free_guest',
+    'free_member',
+    'limit_reached',
+    'main_pro',
+    'product_override',
+  ]);
+
+  const buildSandboxPayload = (liveStore: EcommerceStore, sb: SandboxStore) => {
+    const viewStore = buildSandboxViewStore(liveStore, sb);
+    const { userId, visitorId } = getSandboxIdentity(sb.persona);
+    const member = computeMemberStatus(viewStore, userId, visitorId, Date.now());
+    return {
+      persona: sb.persona,
+      rules: liveStore.rules,
+      plans: liveStore.plans,
+      products: liveStore.products,
+      member,
+      orders: sb.orders,
+      events: sb.events,
+    };
+  };
+
+  app.get('/api/admin/sandbox', requireAdmin, (_req, res) => {
+    const liveStore = loadEcommerceStore(DATA_DIR);
+    const sb = loadSandboxStore(DATA_DIR);
+    res.json(buildSandboxPayload(liveStore, sb));
+  });
+
+  app.post('/api/admin/sandbox/persona', requireAdmin, jsonParser, (req, res) => {
+    const rawPersona = String(req.body?.persona || 'free_member') as SandboxPersonaId;
+    if (!VALID_SANDBOX_PERSONAS.has(rawPersona)) {
+      res.status(400).json({ error: 'Invalid sandbox persona.' });
+      return;
+    }
+    const liveStore = loadEcommerceStore(DATA_DIR);
+    const sb = loadSandboxStore(DATA_DIR);
+    applySandboxPersona(liveStore, sb, rawPersona);
+    saveSandboxStore(DATA_DIR, sb);
+    res.json(buildSandboxPayload(liveStore, sb));
+  });
+
+  app.post('/api/admin/sandbox/checkout', requireAdmin, jsonParser, (req, res) => {
+    const liveStore = loadEcommerceStore(DATA_DIR);
+    const sb = loadSandboxStore(DATA_DIR);
+    const requestedItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const result = createSandboxOrder(liveStore, sb, {
+      customerName: req.body?.customerName,
+      customerEmail: req.body?.customerEmail,
+      paymentMethod: req.body?.paymentMethod,
+      autoApprove: Boolean(req.body?.autoApprove),
+      requestedItems,
+    });
+    saveSandboxStore(DATA_DIR, sb);
+    if (result.error || !result.order) {
+      res.status(400).json({ error: result.error || 'Sandbox checkout failed.', sandbox: buildSandboxPayload(liveStore, sb) });
+      return;
+    }
+    res.json({ order: result.order, sandbox: buildSandboxPayload(liveStore, sb) });
+  });
+
+  app.put('/api/admin/sandbox/orders/:id', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const id = String(req.params.id || '').trim();
+    const nextStatus = String(req.body?.status || '') as OrderStatus;
+    if (!['pending', 'paid', 'cancelled', 'refunded'].includes(nextStatus)) {
+      res.status(400).json({ error: 'Invalid order status.' });
+      return;
+    }
+    const liveStore = loadEcommerceStore(DATA_DIR);
+    const sb = loadSandboxStore(DATA_DIR);
+    const order = sb.orders.find((o) => o.id === id);
+    if (!order) {
+      res.status(404).json({ error: 'Sandbox order not found.' });
+      return;
+    }
+    const wasPaid = order.status === 'paid';
+    order.status = nextStatus;
+    if (nextStatus === 'paid' && !wasPaid) {
+      order.paidAt = Date.now();
+      order.approvedBy = `sandbox:${req.user?.email || 'admin'}`;
+      const viewStore = buildSandboxViewStore(liveStore, sb);
+      applyPaidOrderEntitlements(viewStore, order, Date.now());
+      sb.entitlements = viewStore.entitlements;
+      logSandboxEvent(sb, 'order_approve', 'ok', 200, `Sandbox order ${order.orderNumber} approved & entitlements applied.`);
+    } else {
+      logSandboxEvent(sb, 'order_update', 'ok', 200, `Sandbox order ${order.orderNumber} marked as ${nextStatus}.`);
+    }
+    saveSandboxStore(DATA_DIR, sb);
+    res.json(buildSandboxPayload(liveStore, sb));
+  });
+
+  app.post('/api/admin/sandbox/consume-download', requireAdmin, jsonParser, (req, res) => {
+    const tier = String(req.body?.tier || 'free-lite');
+    if (tier !== 'free-lite' && tier !== 'full-hd' && tier !== 'high-compression') {
+      res.status(400).json({ error: 'Invalid download tier.' });
+      return;
+    }
+    const liveStore = loadEcommerceStore(DATA_DIR);
+    const sb = loadSandboxStore(DATA_DIR);
+    const viewStore = buildSandboxViewStore(liveStore, sb);
+    const { userId, visitorId } = getSandboxIdentity(sb.persona);
+    const outcome = consumeDownloadQuota(viewStore, {
+      userId,
+      visitorId,
+      tier,
+    });
+    sb.entitlements = viewStore.entitlements;
+    sb.usage = viewStore.usage;
+    const httpCode = outcome.allowed ? 200 : tier === 'free-lite' ? 429 : 402;
+    logSandboxEvent(
+      sb,
+      `download:${tier}`,
+      outcome.allowed ? 'ok' : 'blocked',
+      httpCode,
+      outcome.allowed
+        ? `Allowed sandbox download (${tier})${outcome.usedCredit ? ' using 1 credit/unlock' : ''}.`
+        : outcome.reason || `Blocked sandbox download (${tier}).`
+    );
+    saveSandboxStore(DATA_DIR, sb);
+    res.status(httpCode).json({
+      allowed: outcome.allowed,
+      reason: outcome.reason,
+      usedCredit: outcome.usedCredit,
+      member: outcome.status,
+      sandbox: buildSandboxPayload(liveStore, sb),
+    });
+  });
+
+  app.post('/api/admin/sandbox/reset', requireAdmin, (_req, res) => {
+    const liveStore = loadEcommerceStore(DATA_DIR);
+    const fresh = createDefaultSandboxStore();
+    logSandboxEvent(fresh, 'reset', 'ok', 200, 'Sandbox reset cleanly. All simulated orders, entitlements, and usage cleared.');
+    saveSandboxStore(DATA_DIR, fresh);
+    res.json(buildSandboxPayload(liveStore, fresh));
   });
 
   // SEO: robots.txt & dynamic sitemap.xml listing all editors, 10 menus & all individual converters

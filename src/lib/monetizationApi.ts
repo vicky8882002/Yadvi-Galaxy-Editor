@@ -4,6 +4,9 @@ import type {
   MemberEntitlement,
   OrderStatus,
   PaymentMethodId,
+  ProductSubscriptionOverride,
+  SandboxPersonaId,
+  SandboxStateResponse,
   StoreOrder,
   StoreProduct,
   SubscriptionPlan,
@@ -88,7 +91,11 @@ export async function apiCreateOrderCheckout(
     customerPhone?: string;
     notes?: string;
     paymentMethod: PaymentMethodId;
-    items: Array<{ kind: 'plan' | 'product' | 'single_unlock' | 'high_compression_unlock'; refId: string; quantity?: number }>;
+    items: Array<{
+      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
+      refId: string;
+      quantity?: number;
+    }>;
   }
 ): Promise<{ order: StoreOrder; member: EffectiveMemberStatus; autoApproved: boolean }> {
   return req('/api/monetization/checkout', {
@@ -207,5 +214,108 @@ export async function apiAdminGrantEntitlement(
     method: 'POST',
     headers: authHeaders(token, true),
     body: JSON.stringify(payload),
+  });
+}
+
+// --- Per-Product Subscription Override ---
+
+export async function apiAdminSaveProductSubscriptionOverride(
+  token: string,
+  productId: string,
+  override: Partial<ProductSubscriptionOverride> | { clear: true }
+): Promise<AdminEcommerceStateResponse> {
+  return req(`/api/admin/ecommerce/products/${encodeURIComponent(productId)}/subscription-override`, {
+    method: 'PUT',
+    headers: authHeaders(token, true),
+    body: JSON.stringify(override),
+  });
+}
+
+// --- Admin Isolated Customer Sandbox ---
+
+export async function apiAdminGetSandbox(token: string): Promise<SandboxStateResponse> {
+  return req('/api/admin/sandbox', {
+    headers: authHeaders(token),
+    cache: 'no-store',
+  });
+}
+
+export async function apiAdminSetSandboxPersona(
+  token: string,
+  persona: SandboxPersonaId
+): Promise<SandboxStateResponse> {
+  return req('/api/admin/sandbox/persona', {
+    method: 'POST',
+    headers: authHeaders(token, true),
+    body: JSON.stringify({ persona }),
+  });
+}
+
+export async function apiAdminSandboxCheckout(
+  token: string,
+  payload: {
+    customerName?: string;
+    customerEmail?: string;
+    paymentMethod?: PaymentMethodId;
+    autoApprove?: boolean;
+    items: Array<{
+      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
+      refId: string;
+      quantity?: number;
+    }>;
+  }
+): Promise<{ order: StoreOrder; sandbox: SandboxStateResponse }> {
+  return req('/api/admin/sandbox/checkout', {
+    method: 'POST',
+    headers: authHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function apiAdminUpdateSandboxOrderStatus(
+  token: string,
+  orderId: string,
+  status: OrderStatus
+): Promise<SandboxStateResponse> {
+  return req(`/api/admin/sandbox/orders/${encodeURIComponent(orderId)}`, {
+    method: 'PUT',
+    headers: authHeaders(token, true),
+    body: JSON.stringify({ status }),
+  });
+}
+
+export async function apiAdminSandboxConsumeDownload(
+  token: string,
+  tier: DownloadTier
+): Promise<{
+  allowed: boolean;
+  reason?: string;
+  usedCredit?: boolean;
+  member: EffectiveMemberStatus;
+  sandbox: SandboxStateResponse;
+}> {
+  const res = await fetch('/api/admin/sandbox/consume-download', {
+    method: 'POST',
+    credentials: 'include',
+    headers: authHeaders(token, true),
+    body: JSON.stringify({ tier }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && res.status !== 402 && res.status !== 429) {
+    throw new Error((data as { error?: string }).error || 'Could not run sandbox download test.');
+  }
+  return data as {
+    allowed: boolean;
+    reason?: string;
+    usedCredit?: boolean;
+    member: EffectiveMemberStatus;
+    sandbox: SandboxStateResponse;
+  };
+}
+
+export async function apiAdminResetSandbox(token: string): Promise<SandboxStateResponse> {
+  return req('/api/admin/sandbox/reset', {
+    method: 'POST',
+    headers: authHeaders(token, true),
   });
 }

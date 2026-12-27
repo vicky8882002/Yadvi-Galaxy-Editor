@@ -25,7 +25,7 @@ import type {
 } from '../types';
 
 export interface CartItem {
-  kind: 'plan' | 'product' | 'single_unlock' | 'high_compression_unlock';
+  kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
   refId: string;
   name: string;
   unitPrice: number;
@@ -209,7 +209,11 @@ export const StoreView: React.FC<StoreViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3.5 py-2 text-xs">
-            <div className="text-slate-500">Current Plan</div>
+            <div className="text-slate-500">
+              {catalog.member.effectiveSource === 'product_override'
+                ? 'Active Product Subscription Override'
+                : 'Current Plan'}
+            </div>
             <div className="font-semibold text-slate-900 dark:text-slate-100">
               {catalog.member.planName}
               {catalog.member.limit > 0
@@ -477,6 +481,53 @@ export const StoreView: React.FC<StoreViewProps> = ({
                   {prod.creditsBonus > 0 && prod.unlockDays > 0 ? ' · ' : ''}
                   {prod.unlockDays > 0 ? `${prod.unlockDays} days Pro access` : ''}
                 </div>
+                {prod.subscriptionOverride?.enabled && (
+                  <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25 p-3 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
+                        {prod.subscriptionOverride.label}
+                      </span>
+                      <span className="font-mono font-bold text-rose-600 dark:text-rose-400">
+                        {currency}
+                        {prod.subscriptionOverride.price.toFixed(2)}/{prod.subscriptionOverride.interval.replace('_', ' ')}
+                      </span>
+                    </div>
+                    {prod.subscriptionOverride.overrideGlobalPlan && (
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                        {prod.subscriptionOverride.badge || 'Overrides Main Subscription'}
+                      </div>
+                    )}
+                    {prod.subscriptionOverride.features.length > 0 && (
+                      <ul className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                        {prod.subscriptionOverride.features.slice(0, 4).map((f, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <Check className="w-3 h-3 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>{f}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addToCart(
+                          {
+                            kind: 'product_subscription',
+                            refId: prod.id,
+                            name: `${prod.subscriptionOverride!.label} (${prod.subscriptionOverride!.interval})`,
+                            unitPrice: prod.subscriptionOverride!.price,
+                            quantity: 1,
+                          },
+                          true
+                        )
+                      }
+                      className="w-full py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold cursor-pointer hover:opacity-90"
+                    >
+                      Subscribe {currency}
+                      {prod.subscriptionOverride.price.toFixed(2)}/{prod.subscriptionOverride.interval.replace('_', ' ')}
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -490,7 +541,9 @@ export const StoreView: React.FC<StoreViewProps> = ({
                   }
                   className="mt-auto w-full py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
                 >
-                  Add to Cart
+                  {prod.subscriptionOverride?.enabled
+                    ? `Buy Once (${currency}${prod.price.toFixed(2)})`
+                    : 'Add to Cart'}
                 </button>
               </div>
             ))}

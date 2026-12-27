@@ -13,7 +13,11 @@ import {
   Receipt,
   Users,
   X,
+  FlaskConical,
+  Layers,
 } from 'lucide-react';
+import { AdminProductSubscriptionsPanel } from './AdminProductSubscriptionsPanel';
+import { AdminSandboxPanel } from './AdminSandboxPanel';
 import {
   apiAdminDeleteOrder,
   apiAdminDeletePlan,
@@ -42,7 +46,7 @@ interface AdminEcommercePanelProps {
   onNotify?: (msg: string, type?: 'ok' | 'err') => void;
 }
 
-type EcoTab = 'rules' | 'plans' | 'products' | 'orders' | 'members';
+type EcoTab = 'rules' | 'plans' | 'products' | 'product-subs' | 'orders' | 'members' | 'sandbox';
 
 const EMPTY_PLAN: Partial<SubscriptionPlan> = {
   name: '',
@@ -298,12 +302,15 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
   const currency = rulesDraft.currencySymbol || '$';
   const filteredOrders = state.orders.filter((o) => orderFilter === 'all' || o.status === orderFilter);
 
+  const activeOverridesCount = state.products.filter((p) => p.subscriptionOverride?.enabled).length;
   const tabs: Array<{ id: EcoTab; label: string; icon: React.ComponentType<{ className?: string }>; count?: number }> = [
     { id: 'rules', label: 'Download Rules & Quotas', icon: Sliders },
     { id: 'plans', label: 'Subscription Plans', icon: Crown, count: state.plans.length },
     { id: 'products', label: 'Shop Products', icon: ShoppingBag, count: state.products.length },
+    { id: 'product-subs', label: 'Product Subscriptions', icon: Layers, count: activeOverridesCount },
     { id: 'orders', label: 'Orders & Payments', icon: Receipt, count: state.stats.pendingOrders },
     { id: 'members', label: 'Member Entitlements', icon: Users, count: state.entitlements.length },
+    { id: 'sandbox', label: 'Customer Sandbox', icon: FlaskConical },
   ];
 
   return (
@@ -754,7 +761,14 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
                   <tr key={prod.id}>
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">{prod.name}</div>
-                      <div className="text-[11px] text-slate-500">{prod.category} · {prod.sku || prod.slug}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {prod.category} · {prod.sku || prod.slug}
+                        {prod.subscriptionOverride?.enabled && (
+                          <span className="ml-2 font-semibold text-rose-600 dark:text-rose-400">
+                            · Sub Override: {currency}{prod.subscriptionOverride.price.toFixed(2)}/{prod.subscriptionOverride.interval}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 capitalize">{prod.type.replace('_', ' ')}</td>
                     <td className="py-3 px-4 font-mono font-semibold tabular-nums">
@@ -768,6 +782,14 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
                     <td className="py-3 px-4 font-mono">{prod.stock < 0 ? '∞' : prod.stock}</td>
                     <td className="py-3 px-4">{prod.active ? 'Active' : 'Hidden'}</td>
                     <td className="py-3 px-4 text-right space-x-1 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setTab('product-subs')}
+                        className="p-1.5 rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                        title="Configure subscription override"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => setEditingProduct({ ...prod })}
@@ -798,6 +820,25 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB 3B: PER-PRODUCT SUBSCRIPTION OVERRIDES */}
+      {tab === 'product-subs' && (
+        <AdminProductSubscriptionsPanel
+          token={token}
+          products={state.products}
+          currencySymbol={currency}
+          onStateUpdated={applyServerState}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* TAB 6: ISOLATED CUSTOMER ORDER SANDBOX */}
+      {tab === 'sandbox' && (
+        <AdminSandboxPanel
+          token={token}
+          onNotify={onNotify}
+        />
       )}
 
       {/* TAB 4: ORDERS & PAYMENTS */}

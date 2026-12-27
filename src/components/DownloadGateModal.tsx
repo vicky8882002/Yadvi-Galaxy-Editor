@@ -15,6 +15,10 @@ interface DownloadGateModalProps {
   onProceed: (tier: DownloadTier, nextMember: EffectiveMemberStatus) => Promise<void>;
   onOpenStore: (tab: 'pricing' | 'store') => void;
   onBuySingleUnlock: (kind: 'single_unlock' | 'high_compression_unlock') => void;
+  consumeFn?: (
+    token: string | null | undefined,
+    tier: DownloadTier
+  ) => Promise<{ allowed: boolean; reason?: string; usedCredit?: boolean; member: EffectiveMemberStatus }>;
 }
 
 function formatKb(bytes: number): string {
@@ -33,6 +37,7 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
   onProceed,
   onOpenStore,
   onBuySingleUnlock,
+  consumeFn,
 }) => {
   const [busyTier, setBusyTier] = useState<DownloadTier | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +56,8 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
     setError(null);
     setBusyTier(tier);
     try {
-      const res = await apiConsumeDownload(token, tier);
+      const fn = consumeFn || apiConsumeDownload;
+      const res = await fn(token, tier);
       if (!res.allowed) {
         setError(res.reason || 'Upgrade required for this download option.');
         setBusyTier(null);

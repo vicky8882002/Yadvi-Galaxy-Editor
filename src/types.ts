@@ -427,6 +427,22 @@ export interface SubscriptionPlan {
   sortOrder: number;
 }
 
+export interface ProductSubscriptionOverride {
+  enabled: boolean;
+  label: string;
+  price: number;
+  interval: BillingInterval;
+  trialDays: number;
+  downloadsPerPeriod: number;
+  downloadPeriod: QuotaPeriod;
+  allowFullQuality: boolean;
+  allowHighCompression: boolean;
+  overrideGlobalPlan: boolean;
+  features: string[];
+  badge: string;
+  updatedAt: number;
+}
+
 export interface StoreProduct {
   id: string;
   name: string;
@@ -443,6 +459,7 @@ export interface StoreProduct {
   isDigital: boolean;
   stock: number;
   active: boolean;
+  subscriptionOverride?: ProductSubscriptionOverride | null;
   createdAt: number;
 }
 
@@ -467,7 +484,7 @@ export interface DownloadGateRules {
 }
 
 export interface OrderLineItem {
-  kind: 'plan' | 'product' | 'single_unlock' | 'high_compression_unlock';
+  kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
   refId: string;
   name: string;
   unitPrice: number;
@@ -494,6 +511,20 @@ export interface StoreOrder {
   createdAt: number;
   paidAt: number | null;
   approvedBy: string;
+  isSandbox?: boolean;
+}
+
+export interface ProductSubEntitlement {
+  productId: string;
+  productName: string;
+  label: string;
+  expiresAt: number | null;
+  downloadsPerPeriod: number;
+  downloadPeriod: QuotaPeriod;
+  allowFullQuality: boolean;
+  allowHighCompression: boolean;
+  overrideGlobalPlan: boolean;
+  updatedAt: number;
 }
 
 export interface MemberEntitlement {
@@ -510,6 +541,7 @@ export interface MemberEntitlement {
   downloadPeriod: QuotaPeriod;
   credits: number;
   singleUnlockCredits: number;
+  productSubscriptions?: Record<string, ProductSubEntitlement>;
   updatedAt: number;
 }
 
@@ -528,4 +560,35 @@ export interface EffectiveMemberStatus {
   periodResetAt: number;
   allowFullQuality: boolean;
   allowHighCompression: boolean;
+  effectiveSource?: 'free' | 'main_plan' | 'product_override';
+  activeOverrideProductId?: string | null;
+  activeOverrideProductName?: string | null;
+  productSubscriptions?: ProductSubEntitlement[];
+}
+
+export type SandboxPersonaId =
+  | 'free_guest'
+  | 'free_member'
+  | 'limit_reached'
+  | 'main_pro'
+  | 'product_override';
+
+export interface SandboxEventLog {
+  id: string;
+  timestamp: number;
+  action: string;
+  status: 'ok' | 'blocked' | 'error';
+  httpCode: number;
+  message: string;
+  detail?: string;
+}
+
+export interface SandboxStateResponse {
+  persona: SandboxPersonaId;
+  rules: DownloadGateRules;
+  plans: SubscriptionPlan[];
+  products: StoreProduct[];
+  member: EffectiveMemberStatus;
+  orders: StoreOrder[];
+  events: SandboxEventLog[];
 }

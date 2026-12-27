@@ -27,6 +27,22 @@ export interface SubscriptionPlan {
   sortOrder: number;
 }
 
+export interface ProductSubscriptionOverride {
+  enabled: boolean;
+  label: string;
+  price: number;
+  interval: BillingInterval;
+  trialDays: number;
+  downloadsPerPeriod: number; // 0 = unlimited
+  downloadPeriod: QuotaPeriod;
+  allowFullQuality: boolean;
+  allowHighCompression: boolean;
+  overrideGlobalPlan: boolean;
+  features: string[];
+  badge: string;
+  updatedAt: number;
+}
+
 export interface StoreProduct {
   id: string;
   name: string;
@@ -43,6 +59,7 @@ export interface StoreProduct {
   isDigital: boolean;
   stock: number; // -1 = unlimited
   active: boolean;
+  subscriptionOverride?: ProductSubscriptionOverride | null;
   createdAt: number;
 }
 
@@ -67,7 +84,7 @@ export interface DownloadGateRules {
 }
 
 export interface OrderLineItem {
-  kind: 'plan' | 'product' | 'single_unlock' | 'high_compression_unlock';
+  kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
   refId: string;
   name: string;
   unitPrice: number;
@@ -94,6 +111,20 @@ export interface StoreOrder {
   createdAt: number;
   paidAt: number | null;
   approvedBy: string;
+  isSandbox?: boolean;
+}
+
+export interface ProductSubEntitlement {
+  productId: string;
+  productName: string;
+  label: string;
+  expiresAt: number | null;
+  downloadsPerPeriod: number;
+  downloadPeriod: QuotaPeriod;
+  allowFullQuality: boolean;
+  allowHighCompression: boolean;
+  overrideGlobalPlan: boolean;
+  updatedAt: number;
 }
 
 export interface MemberEntitlement {
@@ -110,6 +141,7 @@ export interface MemberEntitlement {
   downloadPeriod: QuotaPeriod;
   credits: number;
   singleUnlockCredits: number;
+  productSubscriptions?: Record<string, ProductSubEntitlement>;
   updatedAt: number;
 }
 
@@ -147,6 +179,37 @@ export interface EffectiveMemberStatus {
   periodResetAt: number;
   allowFullQuality: boolean;
   allowHighCompression: boolean;
+  effectiveSource?: 'free' | 'main_plan' | 'product_override';
+  activeOverrideProductId?: string | null;
+  activeOverrideProductName?: string | null;
+  productSubscriptions?: ProductSubEntitlement[];
+}
+
+export type SandboxPersonaId =
+  | 'free_guest'
+  | 'free_member'
+  | 'limit_reached'
+  | 'main_pro'
+  | 'product_override';
+
+export interface SandboxEventLog {
+  id: string;
+  timestamp: number;
+  action: string;
+  status: 'ok' | 'blocked' | 'error';
+  httpCode: number;
+  message: string;
+  detail?: string;
+}
+
+export interface SandboxStore {
+  persona: SandboxPersonaId;
+  orders: StoreOrder[];
+  entitlements: Record<string, MemberEntitlement>;
+  usage: Record<string, QuotaUsageRecord>;
+  events: SandboxEventLog[];
+  nextOrderSeq: number;
+  updatedAt: number;
 }
 
 const DEFAULT_RULES: DownloadGateRules = {
@@ -509,7 +572,54 @@ export function sanitizeProduct(raw: any, existing?: StoreProduct): StoreProduct
     isDigital: raw?.isDigital !== undefined ? Boolean(raw.isDigital) : existing?.isDigital ?? true,
     stock: Number.isFinite(stockNum) && stockNum >= 0 ? Math.min(1_000_000, Math.round(stockNum)) : -1,
     active: raw?.active !== undefined ? Boolean(raw.active) : existing?.active ?? true,
+    subscriptionOverride:
+      raw?.subscriptionOverride === null
+        ? null
+        : raw?.subscriptionOverride !== undefined
+          ? sanitizeProductSubscriptionOverride(raw.subscriptionOverride, existing?.subscriptionOverride || undefined)
+          : existing?.subscriptionOverride ?? null,
     createdAt: existing?.createdAt ?? (typeof raw?.createdAt === 'number' ? raw.createdAt : Date.now()),
+  };
+}
+
+export function sanitizeProductSubscriptionOverride(
+  raw: any,
+  existing?: ProductSubscriptionOverride
+): ProductSubscriptionOverride {
+  const intervalRaw = raw?.interval ?? existing?.interval ?? 'month';
+  const interval: BillingInterval =
+    VALID_INTERVALS.has(intervalRaw) && intervalRaw !== 'free' ? intervalRaw : 'month';
+  const downloadPeriod: QuotaPeriod = VALID_PERIODS.has(raw?.downloadPeriod)
+    ? raw.downloadPeriod
+    : existing?.downloadPeriod || 'month';
+  const rawFeatures = Array.isArray(raw?.features)
+    ? raw.features.map((f: unknown) => cleanText(f, '', 140)).filter(Boolean).slice(0, 10)
+    : existing?.features || ['Overrides main subscription plan', 'Full original HD quality'];
+
+  return {
+    enabled: raw?.enabled !== undefined ? Boolean(raw.enabled) : existing?.enabled ?? false,
+    label: cleanText(raw?.label, existing?.label || 'Product Subscription Pass', 100),
+    price: roundMoney(raw?.price ?? existing?.price, 9.99),
+    interval,
+    trialDays: Math.max(0, Math.min(90, Math.round(Number(raw?.trialDays ?? existing?.trialDays ?? 0) || 0))),
+    downloadsPerPeriod: Math.max(
+      0,
+      Math.min(100_000, Math.round(Number(raw?.downloadsPerPeriod ?? existing?.downloadsPerPeriod ?? 0) || 0))
+    ),
+    downloadPeriod,
+    allowFullQuality:
+      raw?.allowFullQuality !== undefined ? Boolean(raw.allowFullQuality) : existing?.allowFullQuality ?? true,
+    allowHighCompression:
+      raw?.allowHighCompression !== undefined
+        ? Boolean(raw.allowHighCompression)
+        : existing?.allowHighCompression ?? true,
+    overrideGlobalPlan:
+      raw?.overrideGlobalPlan !== undefined
+        ? Boolean(raw.overrideGlobalPlan)
+        : existing?.overrideGlobalPlan ?? true,
+    features: rawFeatures,
+    badge: cleanText(raw?.badge, existing?.badge || 'Overrides Main Plan', 32),
+    updatedAt: Date.now(),
   };
 }
 
@@ -594,17 +704,38 @@ export function computeMemberStatus(
 ): EffectiveMemberStatus {
   const key = getMemberKey(userId, visitorId);
   const ent = store.entitlements[key];
-  const isActivePaid =
+  const activeProductSubs = Object.values(ent?.productSubscriptions || {}).filter(
+    (ps) => ps && (ps.expiresAt === null || ps.expiresAt > nowMs)
+  );
+  // Most recently updated active product subscription with overrideGlobalPlan=true takes priority over main plan
+  const activeOverride = activeProductSubs
+    .filter((ps) => ps.overrideGlobalPlan)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+
+  const isActiveMainPaid =
     Boolean(ent) &&
     ent.planId !== 'plan-free' &&
     (ent.expiresAt === null || ent.expiresAt > nowMs);
 
-  const period: QuotaPeriod = isActivePaid ? ent.downloadPeriod : store.rules.freePeriod;
-  const limit = isActivePaid
-    ? ent.downloadsPerPeriod
-    : store.rules.enabled
-      ? store.rules.freeDownloadsLimit
-      : 0;
+  const isActivePaid = Boolean(activeOverride) || isActiveMainPaid;
+  const effectiveSource: 'free' | 'main_plan' | 'product_override' = activeOverride
+    ? 'product_override'
+    : isActiveMainPaid
+      ? 'main_plan'
+      : 'free';
+
+  const period: QuotaPeriod = activeOverride
+    ? activeOverride.downloadPeriod
+    : isActiveMainPaid
+      ? ent.downloadPeriod
+      : store.rules.freePeriod;
+  const limit = activeOverride
+    ? activeOverride.downloadsPerPeriod
+    : isActiveMainPaid
+      ? ent.downloadsPerPeriod
+      : store.rules.enabled
+        ? store.rules.freeDownloadsLimit
+        : 0;
 
   const { key: periodKey, resetAt } = getPeriodWindow(period, nowMs);
   const usageRec = store.usage[key];
@@ -617,23 +748,27 @@ export function computeMemberStatus(
   const allowFullQuality =
     !store.rules.enabled ||
     !store.rules.requirePaidForFullQuality ||
-    (isActivePaid && ent.allowFullQuality) ||
+    (activeOverride ? activeOverride.allowFullQuality : isActiveMainPaid && ent.allowFullQuality) ||
     credits > 0 ||
     singleUnlockCredits > 0;
 
   const allowHighCompression =
     !store.rules.enabled ||
     !store.rules.requirePaidForHighCompression ||
-    (isActivePaid && ent.allowHighCompression) ||
+    (activeOverride ? activeOverride.allowHighCompression : isActiveMainPaid && ent.allowHighCompression) ||
     credits > 0 ||
     singleUnlockCredits > 0;
 
   return {
     authenticated: Boolean(userId),
     isPremium: isActivePaid,
-    planId: isActivePaid ? ent.planId : 'plan-free',
-    planName: isActivePaid ? ent.planName : 'Free Starter',
-    expiresAt: isActivePaid ? ent.expiresAt : null,
+    planId: activeOverride ? `prod-sub:${activeOverride.productId}` : isActiveMainPaid ? ent.planId : 'plan-free',
+    planName: activeOverride
+      ? `${activeOverride.label} (Product Override)`
+      : isActiveMainPaid
+        ? ent.planName
+        : 'Free Starter',
+    expiresAt: activeOverride ? activeOverride.expiresAt : isActiveMainPaid ? ent.expiresAt : null,
     credits,
     singleUnlockCredits,
     period,
@@ -643,6 +778,10 @@ export function computeMemberStatus(
     periodResetAt: resetAt,
     allowFullQuality,
     allowHighCompression,
+    effectiveSource,
+    activeOverrideProductId: activeOverride?.productId || null,
+    activeOverrideProductName: activeOverride?.productName || null,
+    productSubscriptions: activeProductSubs,
   };
 }
 
@@ -838,6 +977,28 @@ export function applyPaidOrderEntitlements(store: EcommerceStore, order: StoreOr
           prod.stock = Math.max(0, prod.stock - item.quantity);
         }
       }
+    } else if (item.kind === 'product_subscription') {
+      const prod = store.products.find((p) => p.id === item.refId);
+      const ov = prod?.subscriptionOverride;
+      if (prod && ov && ov.enabled) {
+        const dur = durationMsForInterval(ov.interval);
+        const existingSub = ent.productSubscriptions?.[prod.id];
+        const base = existingSub?.expiresAt && existingSub.expiresAt > nowMs ? existingSub.expiresAt : nowMs;
+        const nextExp = dur === null ? null : base + dur * Math.max(1, item.quantity);
+        if (!ent.productSubscriptions) ent.productSubscriptions = {};
+        ent.productSubscriptions[prod.id] = {
+          productId: prod.id,
+          productName: prod.name,
+          label: ov.label || `${prod.name} Subscription`,
+          expiresAt: nextExp,
+          downloadsPerPeriod: ov.downloadsPerPeriod,
+          downloadPeriod: ov.downloadPeriod,
+          allowFullQuality: ov.allowFullQuality,
+          allowHighCompression: ov.allowHighCompression,
+          overrideGlobalPlan: ov.overrideGlobalPlan,
+          updatedAt: nowMs,
+        };
+      }
     } else if (item.kind === 'single_unlock' || item.kind === 'high_compression_unlock') {
       ent.singleUnlockCredits += Math.max(1, item.quantity);
     }
@@ -900,6 +1061,20 @@ export function createOrderFromServerCatalog(
         unitPrice: prod.price,
         quantity: qty,
         lineTotal: roundMoney(prod.price * qty, 0),
+      });
+    } else if (kind === 'product_subscription') {
+      const prod = store.products.find((p) => p.id === refId && p.active);
+      const ov = prod?.subscriptionOverride;
+      if (!prod || !ov || !ov.enabled) {
+        return { error: 'The selected product subscription override is no longer available.' };
+      }
+      resolved.push({
+        kind: 'product_subscription',
+        refId: prod.id,
+        name: `${ov.label || prod.name} (${ov.interval}) — ${prod.name}`,
+        unitPrice: ov.price,
+        quantity: qty,
+        lineTotal: roundMoney(ov.price * qty, 0),
       });
     } else if (kind === 'single_unlock') {
       const price = store.rules.oneTimeUnlockPrice;
@@ -975,4 +1150,254 @@ export function sanitizeAdsTxtContent(raw: unknown): string {
     .replace(/\r/g, '\n')
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
     .slice(0, 65_536);
+}
+
+// =====================================================================
+// ISOLATED ADMIN CUSTOMER SANDBOX (never mutates live orders/revenue/stock)
+// =====================================================================
+
+export const SANDBOX_VISITOR_ID = 'sandbox-customer';
+export const SANDBOX_USER_ID = 'sandbox-user';
+
+function sandboxFilePath(dataDir: string): string {
+  return path.join(dataDir, 'ecommerce_sandbox.json');
+}
+
+export function createDefaultSandboxStore(): SandboxStore {
+  return {
+    persona: 'free_member',
+    orders: [],
+    entitlements: {},
+    usage: {},
+    events: [],
+    nextOrderSeq: 5001,
+    updatedAt: Date.now(),
+  };
+}
+
+export function loadSandboxStore(dataDir: string): SandboxStore {
+  const file = sandboxFilePath(dataDir);
+  try {
+    if (!fs.existsSync(file)) {
+      const def = createDefaultSandboxStore();
+      saveSandboxStore(dataDir, def);
+      return def;
+    }
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return {
+      persona: raw?.persona || 'free_member',
+      orders: Array.isArray(raw?.orders) ? raw.orders.slice(0, 200) : [],
+      entitlements: raw?.entitlements && typeof raw.entitlements === 'object' ? raw.entitlements : {},
+      usage: raw?.usage && typeof raw.usage === 'object' ? raw.usage : {},
+      events: Array.isArray(raw?.events) ? raw.events.slice(0, 150) : [],
+      nextOrderSeq: Math.max(5001, Number(raw?.nextOrderSeq) || 5001),
+      updatedAt: Number(raw?.updatedAt) || Date.now(),
+    };
+  } catch {
+    return createDefaultSandboxStore();
+  }
+}
+
+export function saveSandboxStore(dataDir: string, sb: SandboxStore): void {
+  const file = sandboxFilePath(dataDir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  sb.updatedAt = Date.now();
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(sb, null, 2), 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+export function logSandboxEvent(
+  sb: SandboxStore,
+  action: string,
+  status: 'ok' | 'blocked' | 'error',
+  httpCode: number,
+  message: string,
+  detail?: string
+): void {
+  sb.events.unshift({
+    id: `sbx-ev-${crypto.randomBytes(4).toString('hex')}`,
+    timestamp: Date.now(),
+    action,
+    status,
+    httpCode,
+    message,
+    detail,
+  });
+  if (sb.events.length > 120) sb.events.length = 120;
+}
+
+export function buildSandboxViewStore(liveStore: EcommerceStore, sb: SandboxStore): EcommerceStore {
+  return {
+    rules: liveStore.rules,
+    plans: liveStore.plans,
+    // Clone products so sandbox stock never mutates live catalog
+    products: liveStore.products.map((p) => ({ ...p, stock: -1 })),
+    orders: sb.orders,
+    entitlements: sb.entitlements,
+    usage: sb.usage,
+    nextOrderSeq: sb.nextOrderSeq,
+    updatedAt: sb.updatedAt,
+  };
+}
+
+export function getSandboxIdentity(persona: SandboxPersonaId): { userId: string | null; visitorId: string } {
+  return persona === 'free_guest'
+    ? { userId: null, visitorId: SANDBOX_VISITOR_ID }
+    : { userId: SANDBOX_USER_ID, visitorId: SANDBOX_VISITOR_ID };
+}
+
+export function applySandboxPersona(
+  liveStore: EcommerceStore,
+  sb: SandboxStore,
+  persona: SandboxPersonaId
+): void {
+  const now = Date.now();
+  sb.persona = persona;
+  sb.entitlements = {};
+  sb.usage = {};
+  const { userId, visitorId } = getSandboxIdentity(persona);
+  const key = getMemberKey(userId, visitorId);
+
+  if (persona === 'limit_reached') {
+    const limit = liveStore.rules.freeDownloadsLimit > 0 ? liveStore.rules.freeDownloadsLimit : 3;
+    const { key: periodKey } = getPeriodWindow(liveStore.rules.freePeriod, now);
+    sb.usage[key] = {
+      key,
+      periodKey,
+      period: liveStore.rules.freePeriod,
+      count: limit,
+      updatedAt: now,
+    };
+  } else if (persona === 'main_pro') {
+    const proPlan =
+      liveStore.plans.find((p) => p.active && p.interval !== 'free' && p.featured) ||
+      liveStore.plans.find((p) => p.active && p.interval !== 'free');
+    sb.entitlements[key] = {
+      key,
+      userId,
+      email: 'sandbox-customer@example.com',
+      name: 'Sandbox Pro Customer',
+      planId: proPlan?.id || 'plan-pro-monthly',
+      planName: proPlan?.name || 'Pro Monthly',
+      expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+      allowFullQuality: proPlan?.allowFullQuality ?? true,
+      allowHighCompression: proPlan?.allowHighCompression ?? true,
+      downloadsPerPeriod: proPlan?.downloadsPerPeriod ?? 0,
+      downloadPeriod: proPlan?.downloadPeriod ?? 'month',
+      credits: 25,
+      singleUnlockCredits: 0,
+      updatedAt: now,
+    };
+  } else if (persona === 'product_override') {
+    const overrideProd = liveStore.products.find((p) => p.active && p.subscriptionOverride?.enabled);
+    const ov = overrideProd?.subscriptionOverride;
+    sb.entitlements[key] = {
+      key,
+      userId,
+      email: 'sandbox-customer@example.com',
+      name: 'Sandbox Override Customer',
+      planId: 'plan-pro-monthly',
+      planName: 'Main Pro (Overridden)',
+      expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+      allowFullQuality: false,
+      allowHighCompression: false,
+      downloadsPerPeriod: 2,
+      downloadPeriod: 'day',
+      credits: 0,
+      singleUnlockCredits: 0,
+      productSubscriptions: overrideProd && ov
+        ? {
+            [overrideProd.id]: {
+              productId: overrideProd.id,
+              productName: overrideProd.name,
+              label: ov.label,
+              expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+              downloadsPerPeriod: ov.downloadsPerPeriod,
+              downloadPeriod: ov.downloadPeriod,
+              allowFullQuality: ov.allowFullQuality,
+              allowHighCompression: ov.allowHighCompression,
+              overrideGlobalPlan: ov.overrideGlobalPlan,
+              updatedAt: now,
+            },
+          }
+        : {
+            'sandbox-sample-prod': {
+              productId: 'sandbox-sample-prod',
+              productName: 'Sample Product',
+              label: 'Sample Product Override Pass',
+              expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+              downloadsPerPeriod: 0,
+              downloadPeriod: 'month',
+              allowFullQuality: true,
+              allowHighCompression: true,
+              overrideGlobalPlan: true,
+              updatedAt: now,
+            },
+          },
+      updatedAt: now,
+    };
+  }
+
+  logSandboxEvent(sb, 'persona', 'ok', 200, `Switched simulated customer persona to "${persona}".`);
+}
+
+export function createSandboxOrder(
+  liveStore: EcommerceStore,
+  sb: SandboxStore,
+  params: {
+    customerName?: string;
+    customerEmail?: string;
+    paymentMethod?: string;
+    autoApprove?: boolean;
+    requestedItems: Array<{ kind: string; refId: string; quantity?: number }>;
+  }
+): { order?: StoreOrder; error?: string } {
+  const viewStore = buildSandboxViewStore(liveStore, sb);
+  const { userId, visitorId } = getSandboxIdentity(sb.persona);
+  const result = createOrderFromServerCatalog(viewStore, {
+    userId,
+    visitorId,
+    customerName: params.customerName || 'Sandbox Customer',
+    customerEmail: params.customerEmail || 'sandbox-customer@example.com',
+    notes: 'Sandbox preview test order (no live charge)',
+    paymentMethod: params.paymentMethod || 'card',
+    requestedItems: params.requestedItems,
+  });
+
+  if (result.error || !result.order) {
+    logSandboxEvent(sb, 'checkout', 'error', 400, result.error || 'Sandbox checkout failed.');
+    return result;
+  }
+
+  const order = result.order;
+  order.orderNumber = `SBX-${sb.nextOrderSeq}`;
+  sb.nextOrderSeq += 1;
+  order.isSandbox = true;
+
+  // Replace viewStore's autoApprove decision with sandbox explicit autoApprove flag
+  const shouldApprove = Boolean(params.autoApprove);
+  order.status = shouldApprove ? 'paid' : 'pending';
+  order.paidAt = shouldApprove ? Date.now() : null;
+  order.approvedBy = shouldApprove ? 'sandbox-auto' : '';
+
+  // Sync back orders/entitlements from viewStore safely
+  sb.orders = [order, ...sb.orders.filter((o) => o.id !== order.id)].slice(0, 200);
+  if (shouldApprove) {
+    const applyView = buildSandboxViewStore(liveStore, sb);
+    applyPaidOrderEntitlements(applyView, order, Date.now());
+    sb.entitlements = applyView.entitlements;
+  }
+
+  logSandboxEvent(
+    sb,
+    'checkout',
+    'ok',
+    200,
+    shouldApprove
+      ? `Sandbox order ${order.orderNumber} auto-approved (${order.currencySymbol}${order.total.toFixed(2)}).`
+      : `Sandbox order ${order.orderNumber} created as Pending (${order.currencySymbol}${order.total.toFixed(2)}).`,
+    order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')
+  );
+  return { order };
 }
