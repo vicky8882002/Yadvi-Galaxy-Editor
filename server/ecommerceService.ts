@@ -817,57 +817,58 @@ export function convertAllCatalogPrices(
   oldDefaultCode: string,
   newDefaultCode: string
 ): { convertedCount: number; factor: number } {
-  const oldCur = store.currencies.find((c) => c.code === oldDefaultCode.toUpperCase());
-  const newCur = store.currencies.find((c) => c.code === newDefaultCode.toUpperCase());
-  if (!oldCur || !newCur || oldCur.rateFromUsd <= 0 || newCur.rateFromUsd <= 0) {
+  const oldCur = store.currencies.find((c) => c.code.toUpperCase() === oldDefaultCode.toUpperCase());
+  const newCur = store.currencies.find((c) => c.code.toUpperCase() === newDefaultCode.toUpperCase());
+  const oldRate = Number(oldCur?.rateFromUsd) || 0;
+  const newRate = Number(newCur?.rateFromUsd) || 0;
+  if (!oldCur || !newCur || oldRate <= 0 || newRate <= 0) {
     return { convertedCount: 0, factor: 1 };
   }
-  const factor = newCur.rateFromUsd / oldCur.rateFromUsd;
-  const dec = Math.max(0, Math.min(3, newCur.decimals ?? 2));
+  const factor = newRate / oldRate;
+  const dec = Math.max(0, Math.min(3, Number.isInteger(newCur.decimals) ? newCur.decimals : 2));
   let convertedCount = 0;
 
   store.plans = store.plans.map((p) => {
-    if (p.interval === 'free' || p.price <= 0) return p;
+    const price = Number(p.price) || 0;
+    if (p.interval === 'free' || price <= 0) return p;
     convertedCount += 1;
-    return { ...p, price: convertMoneyValue(p.price, oldCur.rateFromUsd, newCur.rateFromUsd, dec) };
+    return { ...p, price: convertMoneyValue(price, oldRate, newRate, dec) };
   });
 
   store.products = store.products.map((prod) => {
-    let next = { ...prod };
-    if (prod.price > 0) {
+    const next = { ...prod };
+    const price = Number(prod.price) || 0;
+    if (price > 0) {
       convertedCount += 1;
-      next.price = convertMoneyValue(prod.price, oldCur.rateFromUsd, newCur.rateFromUsd, dec);
+      next.price = convertMoneyValue(price, oldRate, newRate, dec);
     }
-    if (typeof prod.comparePrice === 'number' && prod.comparePrice > 0) {
-      next.comparePrice = convertMoneyValue(prod.comparePrice, oldCur.rateFromUsd, newCur.rateFromUsd, dec);
-    }
-    if (prod.subscriptionOverride && prod.subscriptionOverride.price > 0) {
+    const comparePrice = Number(prod.comparePrice) || 0;
+    if (comparePrice > 0) {
       convertedCount += 1;
-      next.subscriptionOverride = {
-        ...prod.subscriptionOverride,
-        price: convertMoneyValue(prod.subscriptionOverride.price, oldCur.rateFromUsd, newCur.rateFromUsd, dec),
-      };
+      next.comparePrice = convertMoneyValue(comparePrice, oldRate, newRate, dec);
+    }
+    if (prod.subscriptionOverride) {
+      const ovPrice = Number(prod.subscriptionOverride.price) || 0;
+      if (ovPrice > 0) {
+        convertedCount += 1;
+        next.subscriptionOverride = {
+          ...prod.subscriptionOverride,
+          price: convertMoneyValue(ovPrice, oldRate, newRate, dec),
+        };
+      }
     }
     return next;
   });
 
-  if (store.rules.oneTimeUnlockPrice > 0) {
+  const unlockPrice = Number(store.rules.oneTimeUnlockPrice) || 0;
+  if (unlockPrice > 0) {
     convertedCount += 1;
-    store.rules.oneTimeUnlockPrice = convertMoneyValue(
-      store.rules.oneTimeUnlockPrice,
-      oldCur.rateFromUsd,
-      newCur.rateFromUsd,
-      dec
-    );
+    store.rules.oneTimeUnlockPrice = convertMoneyValue(unlockPrice, oldRate, newRate, dec);
   }
-  if (store.rules.highCompressionPrice > 0) {
+  const compPrice = Number(store.rules.highCompressionPrice) || 0;
+  if (compPrice > 0) {
     convertedCount += 1;
-    store.rules.highCompressionPrice = convertMoneyValue(
-      store.rules.highCompressionPrice,
-      oldCur.rateFromUsd,
-      newCur.rateFromUsd,
-      dec
-    );
+    store.rules.highCompressionPrice = convertMoneyValue(compPrice, oldRate, newRate, dec);
   }
 
   return { convertedCount, factor };

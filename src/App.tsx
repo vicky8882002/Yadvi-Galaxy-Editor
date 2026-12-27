@@ -193,10 +193,23 @@ export default function App() {
       setMemberStatus(res.member);
       if (Array.isArray(res.currencies) && res.currencies.length > 0) {
         setCurrencies(res.currencies);
+        const serverDef = (res.rules?.currencyCode || res.currencies[0].code || 'USD').toUpperCase();
+        let prevServerDef: string | null = null;
+        try {
+          prevServerDef = window.localStorage.getItem('yadvi-galaxy-last-default-currency');
+          if (prevServerDef !== serverDef) {
+            window.localStorage.setItem('yadvi-galaxy-last-default-currency', serverDef);
+            window.localStorage.setItem('yadvi-galaxy-currency', serverDef);
+          }
+        } catch {
+          // ignore storage errors
+        }
         setActiveCurrencyCode((prev) => {
+          if (prevServerDef !== serverDef) {
+            return serverDef;
+          }
           const valid = res.currencies!.some((c) => c.code === prev);
-          if (valid) return prev;
-          return res.rules?.currencyCode || res.currencies![0].code || 'USD';
+          return valid ? prev : serverDef;
         });
       }
       return res;
@@ -1172,6 +1185,18 @@ export default function App() {
               setAuthModalOpen(true);
             }}
             onBackToSite={() => handleNavigate('home')}
+            onMonetizationUpdated={(newDef) => {
+              if (newDef) {
+                const upper = newDef.toUpperCase();
+                handleCurrencyChange(upper);
+                try {
+                  window.localStorage.setItem('yadvi-galaxy-last-default-currency', upper);
+                } catch {
+                  // ignore storage errors
+                }
+              }
+              void refreshMonetization(token);
+            }}
           />
         )}
       </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   RefreshCw,
   Search,
@@ -13,7 +14,7 @@ import {
   ArrowRight,
   X,
 } from 'lucide-react';
-import type { CurrencyEntry, FxSyncMeta } from '../types';
+import type { CurrencyEntry, FxSyncMeta, StoreProduct, SubscriptionPlan } from '../types';
 import {
   apiAdminSaveCurrencies,
   apiAdminSyncLiveCurrencies,
@@ -25,8 +26,10 @@ interface AdminCurrenciesPanelProps {
   token: string;
   currencies: CurrencyEntry[];
   defaultCurrencyCode: string;
+  plans?: SubscriptionPlan[];
+  products?: StoreProduct[];
   fxSync?: FxSyncMeta;
-  onUpdated: (state: AdminEcommerceStateResponse) => void;
+  onUpdated: (state: AdminEcommerceStateResponse, newDefaultCode?: string) => void;
   onNotify: (msg: string, tone?: 'ok' | 'err') => void;
 }
 
@@ -61,6 +64,8 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
   token,
   currencies,
   defaultCurrencyCode,
+  plans = [],
+  products = [],
   fxSync,
   onUpdated,
   onNotify,
@@ -74,6 +79,7 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
   const [draft, setDraft] = useState<CurrencyEntry[]>(() => mergeCurrenciesWithDefaults(currencies));
   const [defaultCode, setDefaultCode] = useState<string>(serverDefaultCode);
   const [pendingDefaultModal, setPendingDefaultModal] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(fxSync?.autoSyncEnabled ?? true);
   const [intervalHours, setIntervalHours] = useState<number>(fxSync?.intervalHours ?? 24);
   const [search, setSearch] = useState('');
@@ -130,6 +136,7 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
 
   const commitSave = async (targetDefaultCode: string, convertPrices: boolean) => {
     setSaving(true);
+    setStatusBanner(null);
     try {
       const normalized = draft.map((c) => ({
         ...c,
@@ -143,23 +150,24 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
         intervalHours,
         convertPrices,
       });
-      setDefaultCode(targetDefaultCode);
+      const savedDef = (next.rules?.currencyCode || targetDefaultCode).toUpperCase();
+      setDefaultCode(savedDef);
+      if (Array.isArray(next.currencies)) {
+        setDraft(mergeCurrenciesWithDefaults(next.currencies));
+      }
       setPendingDefaultModal(null);
       setDirty(false);
-      onUpdatedRef.current(next);
-      if (convertPrices && next.convertedPrices) {
-        onNotifyRef.current(
-          `Default currency changed to ${targetDefaultCode} and converted ${next.convertedCount || 0} subscription, product & unlock prices!`,
-          'ok'
-        );
-      } else {
-        onNotifyRef.current(
-          `Saved ${enabledCount} enabled currencies. Default currency set to ${targetDefaultCode}.`,
-          'ok'
-        );
-      }
+      onUpdatedRef.current(next, savedDef !== serverDefaultCode ? savedDef : undefined);
+      const msg =
+        convertPrices && next.convertedPrices
+          ? `Default currency changed ${serverDefaultCode} → ${savedDef} and converted ${next.convertedCount || 0} subscription, product & unlock prices!`
+          : `Saved ${enabledCount} enabled currencies. Default currency is now ${savedDef}.`;
+      setStatusBanner({ text: msg, tone: 'ok' });
+      onNotifyRef.current(msg, 'ok');
     } catch (err: any) {
-      onNotifyRef.current(err?.message || 'Failed to save currencies.', 'err');
+      const msg = err?.message || 'Failed to save currencies.';
+      setStatusBanner({ text: msg, tone: 'err' });
+      onNotifyRef.current(msg, 'err');
     } finally {
       setSaving(false);
     }
@@ -214,6 +222,32 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
 
   return (
     <div className="space-y-5">
+      {statusBanner && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2 ${
+            statusBanner.tone === 'err'
+              ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
+              : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {statusBanner.tone === 'err' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            {statusBanner.text}
+          </span>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            className="p-0.5 hover:opacity-70 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Live Daily FX Rate Auto-Sync Card */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -492,22 +526,36 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
         </div>
       </div>
 
-      {/* Confirmation Modal when Default Currency changes */}
-      {pendingDefaultModal && (() => {
+      {/* Confirmation Modal when Default Currency changes (rendered in document.body portal so nothing can clip/hide it) */}
+      {pendingDefaultModal && typeof document !== 'undefined' && createPortal((() => {
         const oldCur = draft.find((c) => c.code === serverDefaultCode) || draft[0];
         const newCur = draft.find((c) => c.code === pendingDefaultModal) || draft[0];
         const ratio = oldCur.rateFromUsd > 0 ? newCur.rateFromUsd / oldCur.rateFromUsd : 1;
-        const fmtSample = (amt: number, dec = newCur.decimals ?? 2) => {
+        const dec = newCur.decimals ?? 2;
+        const fmtNew = (amt: number) => {
           const v = amt * ratio;
           return `${newCur.symbol}${v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
         };
+        const previewItems: Array<{ label: string; oldAmt: number }> = [];
+        const firstPlan = plans.find((p) => p.interval !== 'free' && Number(p.price) > 0);
+        if (firstPlan) previewItems.push({ label: `Plan: ${firstPlan.name}`, oldAmt: Number(firstPlan.price) });
+        const firstProd = products.find((p) => Number(p.price) > 0);
+        if (firstProd) previewItems.push({ label: `Product: ${firstProd.name}`, oldAmt: Number(firstProd.price) });
+        if (previewItems.length === 0) {
+          previewItems.push({ label: 'Sample plan', oldAmt: 9.99 });
+          previewItems.push({ label: 'Sample unlock', oldAmt: 1.99 });
+        }
         return (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4"
             role="dialog"
             aria-modal="true"
+            onClick={() => !saving && setPendingDefaultModal(null)}
           >
-            <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1">
                   <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
@@ -519,6 +567,7 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
                 </div>
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => setPendingDefaultModal(null)}
                   className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 >
@@ -538,24 +587,20 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5 text-xs">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Conversion Preview (1 {oldCur.code} = {ratio.toFixed(ratio >= 10 ? 2 : 4)} {newCur.code})
+                  Live Preview (1 {oldCur.code} = {ratio.toFixed(ratio >= 10 ? 2 : 4)} {newCur.code})
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600 dark:text-slate-400">Sample {oldCur.symbol}9.99 plan</span>
-                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                    {oldCur.symbol}9.99 → {fmtSample(9.99)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600 dark:text-slate-400">Sample {oldCur.symbol}1.99 unlock</span>
-                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
-                    {oldCur.symbol}1.99 → {fmtSample(1.99)}
-                  </span>
-                </div>
+                {previewItems.map((it) => (
+                  <div key={it.label} className="flex items-center justify-between gap-2">
+                    <span className="text-slate-600 dark:text-slate-400 truncate">{it.label}</span>
+                    <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                      {oldCur.symbol}{it.oldAmt.toFixed(oldCur.decimals ?? 2)} → {fmtNew(it.oldAmt)}
+                    </span>
+                  </div>
+                ))}
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                Choose <strong>Yes, Convert All Prices</strong> to automatically recalculate all subscription plans, shop products, per-product subscription overrides, and one-time unlock prices. Or keep the existing numbers and only switch the currency code/symbol.
+                Choose <strong>Yes, Convert All Prices</strong> to recalculate all subscription plans, shop products, compare prices, per-product subscription overrides, and one-time unlock prices right now.
               </p>
 
               <div className="flex flex-col gap-2 pt-1">
@@ -587,7 +632,7 @@ export const AdminCurrenciesPanel: React.FC<AdminCurrenciesPanelProps> = ({
             </div>
           </div>
         );
-      })()}
+      })(), document.body)}
     </div>
   );
 };

@@ -46,6 +46,7 @@ interface AdminEcommercePanelProps {
   token: string;
   refreshKey?: number;
   onNotify?: (msg: string, type?: 'ok' | 'err') => void;
+  onMonetizationUpdated?: (newDefaultCode?: string) => void;
 }
 
 type EcoTab = 'rules' | 'plans' | 'products' | 'product-subs' | 'currencies' | 'orders' | 'members' | 'sandbox';
@@ -85,11 +86,20 @@ const EMPTY_PRODUCT: Partial<StoreProduct> = {
   active: true,
 };
 
-export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token, refreshKey = 0, onNotify }) => {
+export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({
+  token,
+  refreshKey = 0,
+  onNotify,
+  onMonetizationUpdated,
+}) => {
   const onNotifyRef = useRef(onNotify);
+  const onMonetizationUpdatedRef = useRef(onMonetizationUpdated);
   useEffect(() => {
     onNotifyRef.current = onNotify;
   }, [onNotify]);
+  useEffect(() => {
+    onMonetizationUpdatedRef.current = onMonetizationUpdated;
+  }, [onMonetizationUpdated]);
 
   const [tab, setTab] = useState<EcoTab>('rules');
   const [loading, setLoading] = useState(true);
@@ -122,6 +132,12 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
   const applyServerState = useCallback((data: AdminEcommerceStateResponse) => {
     setState(data);
     setRulesDraft(data.rules);
+  }, []);
+
+  const handleMutatedState = useCallback((data: AdminEcommerceStateResponse, newDefaultCode?: string) => {
+    setState(data);
+    setRulesDraft(data.rules);
+    onMonetizationUpdatedRef.current?.(newDefaultCode);
   }, []);
 
   const load = useCallback(async () => {
@@ -544,25 +560,33 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-600 dark:text-slate-400">Currency Symbol</span>
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">Default Currency Symbol</span>
                   <input
                     type="text"
+                    readOnly
                     value={rulesDraft.currencySymbol}
-                    onChange={(e) => setRulesDraft((r) => (r ? { ...r, currencySymbol: e.target.value.slice(0, 4) } : r))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 cursor-not-allowed"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-slate-600 dark:text-slate-400">Currency Code</span>
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">Default Currency Code</span>
                   <input
                     type="text"
+                    readOnly
                     value={rulesDraft.currencyCode}
-                    onChange={(e) =>
-                      setRulesDraft((r) => (r ? { ...r, currencyCode: e.target.value.toUpperCase().slice(0, 5) } : r))
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 font-mono cursor-not-allowed"
                   />
                 </label>
+                <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
+                  <span>Change the default currency in the Currencies tab so all plans &amp; products convert properly.</span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('currencies')}
+                    className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer shrink-0"
+                  >
+                    Change Default Currency
+                  </button>
+                </div>
                 <label className="block space-y-1">
                   <span className="text-[11px] text-slate-600 dark:text-slate-400">Single HD Unlock Price</span>
                   <input
@@ -843,8 +867,10 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({ token,
           token={token}
           currencies={state.currencies || []}
           defaultCurrencyCode={rulesDraft.currencyCode || 'USD'}
+          plans={state.plans}
+          products={state.products}
           fxSync={state.fxSync}
-          onUpdated={applyServerState}
+          onUpdated={handleMutatedState}
           onNotify={(msg, type) => onNotify?.(msg, type)}
         />
       )}

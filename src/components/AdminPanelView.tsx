@@ -150,6 +150,7 @@ interface AdminPanelViewProps {
   onLogout?: () => void;
   onRequireLogin: () => void;
   onBackToSite: () => void;
+  onMonetizationUpdated?: (newDefaultCode?: string) => void;
 }
 
 const ACCENT_OPTIONS: Array<{ id: SiteConfig['accentColor']; label: string; swatch: string }> = [
@@ -172,6 +173,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   onLogout,
   onRequireLogin,
   onBackToSite,
+  onMonetizationUpdated,
 }) => {
   const [section, setSectionState] = useState<AdminSection>(readInitialAdminSection);
   const [status, setStatus] = useState<AdminStatusResponse | null>(null);
@@ -2055,6 +2057,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             token={token}
             refreshKey={refreshKey}
             onNotify={flash}
+            onMonetizationUpdated={onMonetizationUpdated}
           />
         )}
       </main>

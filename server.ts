@@ -4584,7 +4584,15 @@ async function startServer() {
 
   app.put('/api/admin/ecommerce/rules', requireAdmin, jsonParser, (req, res) => {
     const store = loadEcommerceStore(DATA_DIR);
-    store.rules = sanitizeRules(req.body, store.rules);
+    const nextRules = sanitizeRules(req.body, store.rules);
+    const matchedCur = store.currencies.find((c) => c.code === nextRules.currencyCode);
+    if (matchedCur) {
+      nextRules.currencySymbol = matchedCur.symbol;
+      store.currencies = store.currencies.map((c) =>
+        c.code === matchedCur.code ? { ...c, enabled: true } : c
+      );
+    }
+    store.rules = nextRules;
     saveEcommerceStore(DATA_DIR, store);
     res.json(buildAdminEcommercePayload(store));
   });
@@ -4828,6 +4836,44 @@ async function startServer() {
       ...buildAdminEcommercePayload(store),
       convertedPrices,
       convertedCount,
+      previousDefaultCode: prevDefaultCode,
+      defaultCurrencyCode: finalDefaultCode,
+    });
+  });
+
+  app.post('/api/admin/ecommerce/currencies/convert-now', requireAdmin, jsonParser, (req, res) => {
+    const store = loadEcommerceStore(DATA_DIR);
+    const fromCode = String(req.body?.fromCurrencyCode || '').trim().toUpperCase();
+    const toCode = String(req.body?.toCurrencyCode || store.rules.currencyCode || 'USD').trim().toUpperCase();
+    if (!fromCode || !toCode || fromCode === toCode) {
+      res.status(400).json({ error: 'Choose two different currency codes to convert between.' });
+      return;
+    }
+    const targetCur = store.currencies.find((c) => c.code === toCode);
+    if (!targetCur) {
+      res.status(404).json({ error: `Target currency "${toCode}" not found.` });
+      return;
+    }
+    const conv = convertAllCatalogPrices(store, fromCode, toCode);
+    store.currencies = store.currencies.map((c) => (c.code === toCode ? { ...c, enabled: true } : c));
+    store.rules = {
+      ...store.rules,
+      currencyCode: targetCur.code,
+      currencySymbol: targetCur.symbol,
+    };
+    saveEcommerceStore(DATA_DIR, store);
+    logSystemError(
+      'info',
+      'admin',
+      `Converted ${conv.convertedCount} prices from ${fromCode} to ${toCode}`,
+      '/api/admin/ecommerce/currencies/convert-now'
+    );
+    res.json({
+      ...buildAdminEcommercePayload(store),
+      convertedPrices: true,
+      convertedCount: conv.convertedCount,
+      previousDefaultCode: fromCode,
+      defaultCurrencyCode: toCode,
     });
   });
 
