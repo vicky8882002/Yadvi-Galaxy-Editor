@@ -642,13 +642,14 @@ export function sanitizeProductSubscriptionOverride(
 
 export function sanitizeCurrencies(raw: unknown, defaultCode: string): CurrencyEntry[] {
   const merged = mergeCurrenciesWithDefaults(Array.isArray(raw) ? (raw as CurrencyEntry[]) : undefined);
-  const defUpper = (defaultCode || 'USD').toUpperCase();
+  const defUpper = String(defaultCode || 'USD').trim().toUpperCase();
   return merged.map((c) => {
+    const rawRate = Number(c?.rateFromUsd);
     const rate =
       c.code === 'USD'
         ? 1
-        : Number.isFinite(c.rateFromUsd) && c.rateFromUsd > 0
-          ? Math.min(10_000_000, Math.max(0.000001, c.rateFromUsd))
+        : Number.isFinite(rawRate) && rawRate > 0
+          ? Math.min(10_000_000, Math.max(0.000001, rawRate))
           : 1;
     return {
       ...c,
@@ -715,8 +716,11 @@ export interface FxSyncResult {
  */
 export async function syncLiveCurrencyRates(dataDir: string): Promise<FxSyncResult> {
   const store = loadEcommerceStore(dataDir);
+  if (!store.fxSync) {
+    store.fxSync = { ...DEFAULT_FX_SYNC };
+  }
   const now = Date.now();
-  const intervalMs = Math.max(1, store.fxSync.intervalHours || 24) * 60 * 60 * 1000;
+  const intervalMs = Math.max(1, Number(store.fxSync.intervalHours) || 24) * 60 * 60 * 1000;
   let rateMap: Record<string, number> | null = null;
   let source = '';
   const errors: string[] = [];
@@ -817,8 +821,9 @@ export function convertAllCatalogPrices(
   oldDefaultCode: string,
   newDefaultCode: string
 ): { convertedCount: number; factor: number } {
-  const oldCur = store.currencies.find((c) => c.code.toUpperCase() === oldDefaultCode.toUpperCase());
-  const newCur = store.currencies.find((c) => c.code.toUpperCase() === newDefaultCode.toUpperCase());
+  const curList = Array.isArray(store.currencies) ? store.currencies : [];
+  const oldCur = curList.find((c) => c.code.toUpperCase() === oldDefaultCode.toUpperCase());
+  const newCur = curList.find((c) => c.code.toUpperCase() === newDefaultCode.toUpperCase());
   const oldRate = Number(oldCur?.rateFromUsd) || 0;
   const newRate = Number(newCur?.rateFromUsd) || 0;
   if (!oldCur || !newCur || oldRate <= 0 || newRate <= 0) {
@@ -919,9 +924,23 @@ export function saveEcommerceStore(dataDir: string, store: EcommerceStore): void
   const file = storeFilePath(dataDir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   store.updatedAt = Date.now();
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  const payload = JSON.stringify(store, null, 2);
+  const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, payload, 'utf8');
+    try {
+      fs.renameSync(tmp, file);
+    } catch {
+      // Fallback for Windows/Docker bind mounts where atomic rename over an open target throws EPERM/EBUSY/EXDEV
+      fs.writeFileSync(file, payload, 'utf8');
+    }
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore temp cleanup failure
+    }
+  }
 }
 
 export function getPeriodWindow(period: QuotaPeriod, nowMs = Date.now()): { key: string; resetAt: number } {

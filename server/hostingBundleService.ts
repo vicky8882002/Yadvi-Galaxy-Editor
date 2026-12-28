@@ -5,6 +5,14 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import mysql from 'mysql2/promise';
 import pg from 'pg';
 import type { SiteConfig } from '../src/types.ts';
+import {
+  loadFullStateFromMysql,
+  loadFullStateFromPostgres,
+  syncFullSchemaToMysql,
+  syncFullSchemaToPostgres,
+  type FullDbSyncDataset,
+  type LoadedFullDbState,
+} from './fullDbSync.ts';
 
 export type DbEngineId = 'sqlite' | 'mysql' | 'postgresql' | 'json' | 'csv';
 export type DbTargetEngine = 'mysql' | 'postgresql' | 'nodejs';
@@ -136,6 +144,7 @@ export interface HostingExportContext {
     oauthConfiguredCount: number;
   };
   configuredSecretNames: string[];
+  fullDbData?: FullDbSyncDataset;
 }
 
 const FILE_DESCRIPTIONS: Record<string, string> = {
@@ -1358,6 +1367,65 @@ async function openMysqlConnection(options: {
   return { conn, mode: 'plain-public-key' };
 }
 
+export async function loadExternalDbState(
+  engine: 'mysql' | 'postgresql',
+  target: DbTargetConfig
+): Promise<LoadedFullDbState> {
+  const defaultPort = engine === 'mysql' ? 3306 : 5432;
+  const host = (target.host || '').trim();
+  const port = Number(target.port) || defaultPort;
+  const database = (target.database || '').trim();
+  const user = (target.user || '').trim();
+  const ssl = Boolean(target.ssl);
+
+  if (!host || !database || !user) {
+    return { hasAnyData: false };
+  }
+
+  if (engine === 'mysql') {
+    const password =
+      typeof target.password === 'string' && target.password.length > 0
+        ? target.password
+        : (process.env.DB_PASS || process.env.DB_PASSWORD || '').trim();
+    let conn: mysql.Connection | null = null;
+    try {
+      const opened = await openMysqlConnection({
+        host,
+        port,
+        user,
+        password,
+        database,
+        ssl,
+        connectTimeout: 6000,
+      });
+      conn = opened.conn;
+      return await loadFullStateFromMysql(conn);
+    } finally {
+      await conn?.end().catch(() => undefined);
+    }
+  }
+
+  const password =
+    typeof target.password === 'string' && target.password.length > 0
+      ? target.password
+      : (process.env.PG_PASSWORD || process.env.PG_PASS || '').trim();
+  const client = new pg.Client({
+    host,
+    port,
+    user,
+    password,
+    database,
+    connectionTimeoutMillis: 6000,
+    ssl: ssl ? { rejectUnauthorized: false } : undefined,
+  });
+  try {
+    await client.connect();
+    return await loadFullStateFromPostgres(client);
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
 export async function testExternalDbConnection(
   engine: 'mysql' | 'postgresql',
   target: DbTargetConfig
@@ -1891,8 +1959,13 @@ export async function runMultiTargetSync(params: {
               [k, v]
             );
           }
+          if (ctx.fullDbData) {
+            const fullRes = await syncFullSchemaToMysql(conn, ctx.fullDbData);
+            message = `Synced ${fullRes.tablesSynced + 1} tables to MySQL (${target.database}): ${fullRes.summary}.`;
+          } else {
+            message = `Synced snapshot to MySQL (${target.database}).`;
+          }
           ok = true;
-          message = `Synced snapshot to MySQL (${target.database}).`;
         } finally {
           await conn?.end().catch(() => undefined);
         }
@@ -1935,8 +2008,13 @@ export async function runMultiTargetSync(params: {
               [k, v]
             );
           }
+          if (ctx.fullDbData) {
+            const fullRes = await syncFullSchemaToPostgres(client, ctx.fullDbData);
+            message = `Synced ${fullRes.tablesSynced + 1} tables to PostgreSQL (${target.database}): ${fullRes.summary}.`;
+          } else {
+            message = `Synced snapshot to PostgreSQL (${target.database}).`;
+          }
           ok = true;
-          message = `Synced snapshot to PostgreSQL (${target.database}).`;
         } finally {
           await client.end().catch(() => undefined);
         }

@@ -55,6 +55,7 @@ import {
   getEnvDbConfig,
   getServerClockLabel,
   loadDbSyncStore,
+  loadExternalDbState,
   normalizeDbSyncTarget,
   runMultiTargetSync,
   sanitizeDailyTimes,
@@ -65,6 +66,7 @@ import {
   type HostingExportContext,
 } from './server/hostingBundleService.ts';
 import {
+  DEFAULT_FX_SYNC,
   applyPaidOrderEntitlements,
   applySandboxPersona,
   buildSandboxViewStore,
@@ -1957,10 +1959,127 @@ function createShareToken(meta: VaultFileMeta): string {
 }
 
 async function startServer() {
+  const hadSiteConfigAtBoot = fs.existsSync(SITE_CONFIG_FILE);
+  const hadAuthEmailAtBoot = fs.existsSync(AUTH_EMAIL_CONFIG_FILE);
+  const hadCmsAtBoot = fs.existsSync(CMS_CONTENT_FILE);
+  const hadEcoFileAtBoot = fs.existsSync(path.resolve(DATA_DIR, 'ecommerce.json'));
   const app = express();
   app.set('trust proxy', 1);
   app.use(cookieParser());
   loadAuthEmailConfig();
+
+  // Auto-hydrate non-secret .env settings (SMTP host/port/from, brand, contact email)
+  // Note: Google AdSense and ads.txt are intentionally NOT read from .env — they are stored strictly in the database.
+  // Private secrets (passwords, API keys, DB_PASS, SESSION_SECRET) stay strictly in process.env.
+  const hydrateNonSecretEnvSettings = () => {
+    let siteChanged = false;
+    let emailChanged = false;
+
+    const envBrand = (process.env.BRAND_NAME || '').trim();
+    if (envBrand && (!siteConfig.brandName || siteConfig.brandName === DEFAULT_SITE_CONFIG.brandName)) {
+      siteConfig.brandName = envBrand.slice(0, 80);
+      siteChanged = true;
+    }
+
+    const envContactEmail = (process.env.CONTACT_EMAIL || process.env.ADMIN_EMAIL || '').trim();
+    if (envContactEmail && !siteConfig.contactEmail && isValidEmail(envContactEmail)) {
+      siteConfig.contactEmail = envContactEmail;
+      siteChanged = true;
+    }
+
+    const envSmtpHost = (process.env.SMTP_HOST || '').trim();
+    if (envSmtpHost && (!emailSettingsConfig.smtpHost || emailSettingsConfig.smtpHost === DEFAULT_EMAIL_SETTINGS.smtpHost)) {
+      emailSettingsConfig.smtpHost = envSmtpHost.slice(0, 190);
+      emailChanged = true;
+    }
+    const envSmtpPort = Number(process.env.SMTP_PORT);
+    if (Number.isFinite(envSmtpPort) && envSmtpPort > 0 && envSmtpPort <= 65535 && emailSettingsConfig.smtpPort === DEFAULT_EMAIL_SETTINGS.smtpPort) {
+      emailSettingsConfig.smtpPort = Math.round(envSmtpPort);
+      emailChanged = true;
+    }
+    if (process.env.SMTP_SECURE !== undefined && process.env.SMTP_SECURE !== '') {
+      const wantSecure = ['true', '1', 'yes', 'ssl'].includes(process.env.SMTP_SECURE.trim().toLowerCase());
+      if (emailSettingsConfig.smtpSecure !== wantSecure) {
+        emailSettingsConfig.smtpSecure = wantSecure;
+        emailChanged = true;
+      }
+    }
+    const envFromEmail = (
+      process.env.SMTP_FROM ||
+      process.env.EMAIL_FROM ||
+      process.env.MAIL_FROM_ADDRESS ||
+      process.env.MAIL_FROM ||
+      process.env.SMTP_USER ||
+      process.env.GMAIL_USER ||
+      process.env.OUTLOOK_USER ||
+      process.env.YAHOO_EMAIL ||
+      process.env.ZOHO_USER ||
+      process.env.ICLOUD_USER ||
+      ''
+    ).trim();
+    if (envFromEmail && isValidEmail(envFromEmail) && (!emailSettingsConfig.fromEmail || emailSettingsConfig.fromEmail === DEFAULT_EMAIL_SETTINGS.fromEmail)) {
+      emailSettingsConfig.fromEmail = envFromEmail;
+      emailChanged = true;
+    }
+    const envFromName = (process.env.SMTP_FROM_NAME || process.env.EMAIL_FROM_NAME || process.env.MAIL_FROM_NAME || envBrand || '').trim();
+    if (envFromName && (!emailSettingsConfig.fromName || emailSettingsConfig.fromName === DEFAULT_EMAIL_SETTINGS.fromName)) {
+      emailSettingsConfig.fromName = envFromName.slice(0, 120);
+      emailChanged = true;
+    }
+    const envReplyTo = (process.env.EMAIL_REPLY_TO || process.env.SMTP_REPLY_TO || envContactEmail || '').trim();
+    if (envReplyTo && isValidEmail(envReplyTo) && (!emailSettingsConfig.replyTo || emailSettingsConfig.replyTo === DEFAULT_EMAIL_SETTINGS.replyTo)) {
+      emailSettingsConfig.replyTo = envReplyTo;
+      emailChanged = true;
+    }
+    const envMailgunDomain = (process.env.MAILGUN_DOMAIN || '').trim();
+    if (envMailgunDomain && !emailSettingsConfig.mailgunDomain) {
+      emailSettingsConfig.mailgunDomain = envMailgunDomain;
+      emailChanged = true;
+    }
+
+    if (emailSettingsConfig.activeProvider === 'preview_outbox') {
+      if (envSmtpHost && (process.env.SMTP_USER || '').trim()) {
+        emailSettingsConfig.activeProvider = 'custom_smtp';
+        emailChanged = true;
+      } else if ((process.env.GMAIL_USER || '').trim() && (process.env.GMAIL_APP_PASSWORD || '').trim()) {
+        emailSettingsConfig.activeProvider = 'gmail_smtp';
+        emailChanged = true;
+      } else if ((process.env.OUTLOOK_USER || '').trim() && (process.env.OUTLOOK_PASSWORD || '').trim()) {
+        emailSettingsConfig.activeProvider = 'outlook_smtp';
+        emailChanged = true;
+      } else if ((process.env.YAHOO_EMAIL || '').trim() && (process.env.YAHOO_APP_PASSWORD || '').trim()) {
+        emailSettingsConfig.activeProvider = 'yahoo_smtp';
+        emailChanged = true;
+      } else if ((process.env.ZOHO_USER || '').trim() && (process.env.ZOHO_PASSWORD || '').trim()) {
+        emailSettingsConfig.activeProvider = 'zoho_smtp';
+        emailChanged = true;
+      } else if ((process.env.ICLOUD_USER || '').trim() && (process.env.ICLOUD_APP_PASSWORD || '').trim()) {
+        emailSettingsConfig.activeProvider = 'icloud_smtp';
+        emailChanged = true;
+      } else if ((process.env.AWS_SES_SMTP_HOST || '').trim() && (process.env.AWS_SES_SMTP_USER || '').trim()) {
+        emailSettingsConfig.activeProvider = 'amazon_ses_smtp';
+        emailChanged = true;
+      } else if ((process.env.RESEND_API_KEY || '').trim()) {
+        emailSettingsConfig.activeProvider = 'resend';
+        emailChanged = true;
+      } else if ((process.env.SENDGRID_API_KEY || '').trim()) {
+        emailSettingsConfig.activeProvider = 'sendgrid';
+        emailChanged = true;
+      }
+    }
+
+    if (siteChanged) {
+      siteConfig.updatedAt = Date.now();
+      saveSiteConfig();
+      console.log('[env] Hydrated brand/contact site config from server .env');
+    }
+    if (emailChanged) {
+      emailSettingsConfig.updatedAt = Date.now();
+      saveAuthEmailConfig();
+      console.log(`[env] Hydrated email/SMTP config from server .env (provider: ${emailSettingsConfig.activeProvider})`);
+    }
+  };
+  hydrateNonSecretEnvSettings();
 
   // Security headers (allow visitors on whichever protocol they open: HTTP or HTTPS)
   app.use((req, res, next) => {
@@ -2535,6 +2654,7 @@ async function startServer() {
     }
     cmsItems.set(result.item.id, result.item);
     saveCmsContent();
+    scheduleExternalDbSync();
     logSystemError(
       'info',
       'admin',
@@ -2557,6 +2677,7 @@ async function startServer() {
     }
     cmsItems.set(result.item.id, result.item);
     saveCmsContent();
+    scheduleExternalDbSync();
     logSystemError(
       'info',
       'admin',
@@ -2574,6 +2695,7 @@ async function startServer() {
     }
     cmsItems.delete(req.params.id);
     saveCmsContent();
+    scheduleExternalDbSync();
     logSystemError(
       'info',
       'admin',
@@ -2736,6 +2858,7 @@ async function startServer() {
     try {
       siteConfig = mergeAndSanitizeSiteConfig(req.body || {}, siteConfig);
       saveSiteConfig();
+      scheduleExternalDbSync();
       logSystemError('info', 'admin', `Site settings updated by ${req.user!.email}`, '/api/admin/settings');
       res.json({ config: siteConfig });
     } catch (err: any) {
@@ -3109,6 +3232,7 @@ async function startServer() {
   app.put('/api/admin/auth-methods', requireAdmin, jsonParser, (req, res) => {
     authMethodsConfig = sanitizeAuthMethods(req.body, authMethodsConfig);
     saveAuthEmailConfig();
+    scheduleExternalDbSync();
     logSystemError('info', 'admin', 'Updated sign-in methods / active login design', '/api/admin/auth-methods');
     res.json({ authMethods: authMethodsConfig, publicAuthConfig: getPublicAuthConfig() });
   });
@@ -3116,6 +3240,7 @@ async function startServer() {
   app.put('/api/admin/email/settings', requireAdmin, jsonParser, (req, res) => {
     emailSettingsConfig = sanitizeEmailSettings(req.body, emailSettingsConfig);
     saveAuthEmailConfig();
+    scheduleExternalDbSync();
     logSystemError(
       'info',
       'admin',
@@ -3128,6 +3253,7 @@ async function startServer() {
   app.put('/api/admin/email/templates', requireAdmin, jsonParser, (req, res) => {
     emailTemplatesConfig = sanitizeEmailTemplates(req.body, emailTemplatesConfig);
     saveAuthEmailConfig();
+    scheduleExternalDbSync();
     logSystemError('info', 'admin', 'Updated Petal email templates', '/api/admin/email/templates');
     res.json({ emailTemplates: emailTemplatesConfig });
   });
@@ -3216,20 +3342,24 @@ async function startServer() {
       (m) => getOAuthCredentials(m.id).configured
     ).length;
 
+    const eco = loadEcommerceStore(DATA_DIR);
+    const customers = Array.from(usersById.values()).map((u) => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: getUserRole(u),
+      phone: u.phone,
+      company: u.company,
+      notes: u.notes,
+      createdAt: u.createdAt,
+    }));
+    const backups = listBackupSnapshots(DATA_DIR);
+
     return {
       rootDir: ROOT_DIR,
       dataDir: DATA_DIR,
       siteConfig,
-      customers: Array.from(usersById.values()).map((u) => ({
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        role: getUserRole(u),
-        phone: u.phone,
-        company: u.company,
-        notes: u.notes,
-        createdAt: u.createdAt,
-      })),
+      customers,
       authEmailSummary: {
         activeEmailProvider: emailSettingsConfig.activeProvider,
         emailPasswordEnabled: authMethodsConfig.emailPasswordEnabled,
@@ -3240,7 +3370,112 @@ async function startServer() {
         oauthConfiguredCount,
       },
       configuredSecretNames,
+      fullDbData: {
+        siteConfig,
+        users: customers,
+        cmsItems: Array.from(cmsItems.values()).map((it) => ({
+          id: it.id,
+          type: it.type,
+          status: it.status,
+          slug: it.slug,
+          title: it.title,
+          excerpt: it.excerpt,
+          contentHtml: it.contentHtml,
+          featuredImage: it.featuredImage,
+          category: it.category,
+          tags: it.tags,
+          seoTitle: it.seoTitle,
+          seoDescription: it.seoDescription,
+          publishedAt: it.publishedAt,
+          updatedAt: it.updatedAt,
+        })),
+        ecommerce: {
+          rules: eco.rules as unknown as Record<string, any>,
+          plans: eco.plans as unknown as Array<Record<string, any>>,
+          products: eco.products as unknown as Array<Record<string, any>>,
+          currencies: eco.currencies as unknown as Array<Record<string, any>>,
+          orders: eco.orders as unknown as Array<Record<string, any>>,
+          entitlements: eco.entitlements as unknown as Record<string, any>,
+        },
+        emailSettings: {
+          activeProvider: emailSettingsConfig.activeProvider,
+          fromName: emailSettingsConfig.fromName,
+          fromEmail: emailSettingsConfig.fromEmail,
+          replyTo: emailSettingsConfig.replyTo,
+          smtpHost: emailSettingsConfig.smtpHost,
+          smtpPort: emailSettingsConfig.smtpPort,
+          smtpSecure: emailSettingsConfig.smtpSecure,
+          mailgunDomain: emailSettingsConfig.mailgunDomain,
+          mailgunRegion: emailSettingsConfig.mailgunRegion,
+          updatedAt: emailSettingsConfig.updatedAt,
+        },
+        authMethods: {
+          emailPasswordEnabled: authMethodsConfig.emailPasswordEnabled,
+          registrationEnabled: authMethodsConfig.registrationEnabled,
+          forgotPasswordEnabled: authMethodsConfig.forgotPasswordEnabled,
+          magicLinkOtpEnabled: authMethodsConfig.magicLinkOtpEnabled,
+          loginDesignId: authMethodsConfig.loginDesignId,
+          oauthProviders: authMethodsConfig.oauthProviders as unknown as Array<Record<string, any>>,
+          updatedAt: authMethodsConfig.updatedAt,
+        },
+        errorLogs: errorLogs.slice(0, 100).map((lg) => ({
+          id: lg.id,
+          level: lg.level,
+          source: lg.source,
+          path: lg.path,
+          message: lg.message,
+          timestamp: lg.timestamp,
+        })),
+        backupSnapshots: backups.map((b) => ({
+          id: b.id,
+          reason: b.reason,
+          label: b.label,
+          sizeBytes: b.sizeBytes,
+          createdAt: b.createdAt,
+        })),
+      },
     };
+  };
+
+  const startupEnvCfg = getEnvDbConfig();
+  let externalDbBootRestoreDone =
+    startupEnvCfg.preferredEngine !== 'mysql' && startupEnvCfg.preferredEngine !== 'postgresql';
+  let externalSyncDebounce: ReturnType<typeof setTimeout> | null = null;
+  const scheduleExternalDbSync = (targetIds?: string[]) => {
+    if (!externalDbBootRestoreDone) return;
+    if (externalSyncDebounce) {
+      clearTimeout(externalSyncDebounce);
+    }
+    externalSyncDebounce = setTimeout(async () => {
+      externalSyncDebounce = null;
+      if (dbSyncInFlight || !externalDbBootRestoreDone) return;
+      try {
+        const store = loadDbSyncStore(DATA_DIR);
+        const externalTargets = store.targets.filter(
+          (t) =>
+            t.engine !== 'nodejs' &&
+            t.enabled &&
+            t.host &&
+            t.database &&
+            t.user &&
+            (!targetIds || targetIds.includes(t.id))
+        );
+        if (externalTargets.length === 0) return;
+        dbSyncInFlight = true;
+        await runMultiTargetSync({
+          store,
+          ctx: buildExportContext(),
+          sourceTargetId: 'local',
+          targetIds: externalTargets.map((t) => t.id),
+          trigger: 'manual',
+        });
+      } catch (err: any) {
+        console.warn(`[DB Auto-Sync] Background mirror warning: ${err?.message || err}`);
+      } finally {
+        dbSyncInFlight = false;
+      }
+    }, 2000);
+    externalSyncDebounce.unref?.();
   };
 
   app.get('/api/admin/php-bundle', requireAdmin, (_req, res) => {
@@ -3398,6 +3633,9 @@ async function startServer() {
     }
     store.targets.push(created);
     saveDbSyncStore(DATA_DIR, store);
+    if (created.engine !== 'nodejs' && created.enabled) {
+      scheduleExternalDbSync([created.id]);
+    }
     logSystemError('info', 'admin', `Added ${created.engine} sync DB: ${created.label}`, '/api/admin/db-sync/targets');
     res.status(201).json({
       target: toPublicDbSyncTarget(created),
@@ -3421,6 +3659,9 @@ async function startServer() {
     }
     store.targets[idx] = updated;
     saveDbSyncStore(DATA_DIR, store);
+    if (updated.engine !== 'nodejs' && updated.enabled) {
+      scheduleExternalDbSync([updated.id]);
+    }
     res.json({
       target: toPublicDbSyncTarget(updated),
       status: buildDbSyncStatusPayload(store),
@@ -4457,10 +4698,20 @@ async function startServer() {
     }
   });
 
-  // Error handler for oversized uploads
-  app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+  // Error handler for oversized uploads and unexpected /api errors (always return JSON on API routes)
+  app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     if (err?.type === 'entity.too.large') {
       res.status(413).json({ error: 'File exceeds the 40 MB upload limit.' });
+      return;
+    }
+    if (req.path.startsWith('/api/')) {
+      const msg = err instanceof Error ? err.message : 'Unexpected server error.';
+      logSystemError('error', 'server', msg, req.path);
+      if (!res.headersSent) {
+        res.status(Number(err?.status) >= 400 && Number(err?.status) < 600 ? Number(err.status) : 500).json({
+          error: msg || 'Internal server error.',
+        });
+      }
       return;
     }
     next(err);
@@ -4588,6 +4839,7 @@ async function startServer() {
           : 'free-lite';
     const result = consumeDownloadQuota(store, { userId, visitorId, tier });
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     if (!result.allowed) {
       res.status(tier === 'free-lite' ? 429 : 402).json({
         allowed: false,
@@ -4623,6 +4875,7 @@ async function startServer() {
       return;
     }
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     logSystemError(
       'info',
       'admin',
@@ -4652,18 +4905,24 @@ async function startServer() {
   });
 
   app.put('/api/admin/ecommerce/rules', requireAdmin, jsonParser, (req, res) => {
-    const store = loadEcommerceStore(DATA_DIR);
-    const nextRules = sanitizeRules(req.body, store.rules);
-    const matchedCur = store.currencies.find((c) => c.code === nextRules.currencyCode);
-    if (matchedCur) {
-      nextRules.currencySymbol = matchedCur.symbol;
-      store.currencies = store.currencies.map((c) =>
-        c.code === matchedCur.code ? { ...c, enabled: true } : c
-      );
+    try {
+      const store = loadEcommerceStore(DATA_DIR);
+      const nextRules = sanitizeRules(req.body, store.rules);
+      const matchedCur = store.currencies.find((c) => c.code === nextRules.currencyCode);
+      if (matchedCur) {
+        nextRules.currencySymbol = matchedCur.symbol;
+        store.currencies = store.currencies.map((c) =>
+          c.code === matchedCur.code ? { ...c, enabled: true } : c
+        );
+      }
+      store.rules = nextRules;
+      saveEcommerceStore(DATA_DIR, store);
+      scheduleExternalDbSync();
+      res.json(buildAdminEcommercePayload(store));
+    } catch (err: any) {
+      logSystemError('error', 'server', err?.message || 'Failed to save store rules.', '/api/admin/ecommerce/rules');
+      res.status(500).json({ error: err?.message || 'Failed to save store rules.' });
     }
-    store.rules = nextRules;
-    saveEcommerceStore(DATA_DIR, store);
-    res.json(buildAdminEcommercePayload(store));
   });
 
   app.post('/api/admin/ecommerce/plans', requireAdmin, jsonParser, (req, res) => {
@@ -4677,6 +4936,7 @@ async function startServer() {
     }
     store.plans.sort((a, b) => a.sortOrder - b.sortOrder);
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
@@ -4689,6 +4949,7 @@ async function startServer() {
     }
     store.plans = store.plans.filter((p) => p.id !== id);
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
@@ -4702,6 +4963,7 @@ async function startServer() {
       store.products.unshift(nextProd);
     }
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
@@ -4710,6 +4972,7 @@ async function startServer() {
     const store = loadEcommerceStore(DATA_DIR);
     store.products = store.products.filter((p) => p.id !== id);
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
@@ -4735,6 +4998,7 @@ async function startServer() {
       logSystemError('info', 'admin', `Approved order ${order.orderNumber} (${order.customerEmail})`, '/api/admin/ecommerce/orders');
     }
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
@@ -4743,6 +5007,7 @@ async function startServer() {
     const store = loadEcommerceStore(DATA_DIR);
     store.orders = store.orders.filter((o) => o.id !== id);
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
@@ -4774,6 +5039,7 @@ async function startServer() {
     if (req.body?.revoke) {
       delete store.entitlements[key];
       saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
       res.json(buildAdminEcommercePayload(store));
       return;
     }
@@ -4817,6 +5083,7 @@ async function startServer() {
     };
 
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
@@ -4838,112 +5105,128 @@ async function startServer() {
       );
     }
     saveEcommerceStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json(buildAdminEcommercePayload(store));
   });
 
   // --- World Currencies & Daily Live Exchange Rate Sync ---
   app.put('/api/admin/ecommerce/currencies', requireAdmin, jsonParser, (req, res) => {
-    const store = loadEcommerceStore(DATA_DIR);
-    const prevDefaultCode = (store.rules.currencyCode || 'USD').toUpperCase();
-    const reqDefault =
-      typeof req.body?.defaultCurrencyCode === 'string'
-        ? req.body.defaultCurrencyCode.trim().toUpperCase()
-        : prevDefaultCode;
+    try {
+      const store = loadEcommerceStore(DATA_DIR);
+      const prevDefaultCode = String(store.rules?.currencyCode || 'USD').trim().toUpperCase();
+      const reqDefault =
+        typeof req.body?.defaultCurrencyCode === 'string' && req.body.defaultCurrencyCode.trim()
+          ? req.body.defaultCurrencyCode.trim().toUpperCase()
+          : prevDefaultCode;
 
-    const incomingCurrencies = Array.isArray(req.body?.currencies) ? req.body.currencies : store.currencies;
-    const sanitized = sanitizeCurrencies(incomingCurrencies, reqDefault);
-    const matchedDef = sanitized.find((c) => c.code === reqDefault);
-    const finalDefaultCode = matchedDef ? matchedDef.code : prevDefaultCode;
-    const finalList = matchedDef
-      ? sanitized.map((c) => (c.code === finalDefaultCode ? { ...c, enabled: true } : c))
-      : sanitizeCurrencies(sanitized, finalDefaultCode);
+      const incomingCurrencies = Array.isArray(req.body?.currencies) ? req.body.currencies : store.currencies;
+      const sanitized = sanitizeCurrencies(incomingCurrencies, reqDefault);
+      const matchedDef = sanitized.find((c) => c.code === reqDefault);
+      const finalDefaultCode = matchedDef ? matchedDef.code : prevDefaultCode;
+      const finalList = matchedDef
+        ? sanitized.map((c) => (c.code === finalDefaultCode ? { ...c, enabled: true } : c))
+        : sanitizeCurrencies(sanitized, finalDefaultCode);
 
-    store.currencies = finalList;
-    let convertedPrices = false;
-    let convertedCount = 0;
-    if (req.body?.convertPrices === true && finalDefaultCode !== prevDefaultCode) {
-      const conv = convertAllCatalogPrices(store, prevDefaultCode, finalDefaultCode);
-      convertedPrices = true;
-      convertedCount = conv.convertedCount;
-      logSystemError(
-        'info',
-        'admin',
-        `Converted ${convertedCount} subscription/product prices from ${prevDefaultCode} to ${finalDefaultCode}`,
-        '/api/admin/ecommerce/currencies'
-      );
-    }
+      store.currencies = finalList;
+      let convertedPrices = false;
+      let convertedCount = 0;
+      if (req.body?.convertPrices === true && finalDefaultCode !== prevDefaultCode) {
+        const conv = convertAllCatalogPrices(store, prevDefaultCode, finalDefaultCode);
+        convertedPrices = true;
+        convertedCount = conv.convertedCount;
+        logSystemError(
+          'info',
+          'admin',
+          `Converted ${convertedCount} subscription/product prices from ${prevDefaultCode} to ${finalDefaultCode}`,
+          '/api/admin/ecommerce/currencies'
+        );
+      }
 
-    if (matchedDef) {
-      store.rules = {
-        ...store.rules,
-        currencyCode: matchedDef.code,
-        currencySymbol: matchedDef.symbol,
-      };
-    }
-
-    if (req.body?.autoSyncEnabled !== undefined) {
-      store.fxSync = {
-        ...store.fxSync,
-        autoSyncEnabled: Boolean(req.body.autoSyncEnabled),
-      };
-    }
-    if (req.body?.intervalHours !== undefined) {
-      const ih = Number(req.body.intervalHours);
-      if (Number.isFinite(ih) && ih >= 1 && ih <= 168) {
-        store.fxSync = {
-          ...store.fxSync,
-          intervalHours: Math.round(ih),
-          nextSyncAt: store.fxSync.lastSyncedAt
-            ? store.fxSync.lastSyncedAt + Math.round(ih) * 60 * 60 * 1000
-            : Date.now() + Math.round(ih) * 60 * 60 * 1000,
+      if (matchedDef) {
+        store.rules = {
+          ...store.rules,
+          currencyCode: matchedDef.code,
+          currencySymbol: matchedDef.symbol,
         };
       }
-    }
 
-    saveEcommerceStore(DATA_DIR, store);
-    res.json({
-      ...buildAdminEcommercePayload(store),
-      convertedPrices,
-      convertedCount,
-      previousDefaultCode: prevDefaultCode,
-      defaultCurrencyCode: finalDefaultCode,
-    });
+      const currentFx = store.fxSync || { ...DEFAULT_FX_SYNC };
+      if (req.body?.autoSyncEnabled !== undefined) {
+        store.fxSync = {
+          ...currentFx,
+          autoSyncEnabled: Boolean(req.body.autoSyncEnabled),
+        };
+      } else {
+        store.fxSync = currentFx;
+      }
+      if (req.body?.intervalHours !== undefined) {
+        const ih = Number(req.body.intervalHours);
+        if (Number.isFinite(ih) && ih >= 1 && ih <= 168) {
+          store.fxSync = {
+            ...store.fxSync,
+            intervalHours: Math.round(ih),
+            nextSyncAt: store.fxSync.lastSyncedAt
+              ? store.fxSync.lastSyncedAt + Math.round(ih) * 60 * 60 * 1000
+              : Date.now() + Math.round(ih) * 60 * 60 * 1000,
+          };
+        }
+      }
+
+      saveEcommerceStore(DATA_DIR, store);
+      scheduleExternalDbSync();
+      res.json({
+        ...buildAdminEcommercePayload(store),
+        convertedPrices,
+        convertedCount,
+        previousDefaultCode: prevDefaultCode,
+        defaultCurrencyCode: finalDefaultCode,
+      });
+    } catch (err: any) {
+      logSystemError('error', 'server', err?.message || 'Failed to update currencies.', '/api/admin/ecommerce/currencies');
+      res.status(500).json({ error: err?.message || 'Failed to save currencies.' });
+    }
   });
 
   app.post('/api/admin/ecommerce/currencies/convert-now', requireAdmin, jsonParser, (req, res) => {
-    const store = loadEcommerceStore(DATA_DIR);
-    const fromCode = String(req.body?.fromCurrencyCode || '').trim().toUpperCase();
-    const toCode = String(req.body?.toCurrencyCode || store.rules.currencyCode || 'USD').trim().toUpperCase();
-    if (!fromCode || !toCode || fromCode === toCode) {
-      res.status(400).json({ error: 'Choose two different currency codes to convert between.' });
-      return;
+    try {
+      const store = loadEcommerceStore(DATA_DIR);
+      const fromCode = String(req.body?.fromCurrencyCode || '').trim().toUpperCase();
+      const toCode = String(req.body?.toCurrencyCode || store.rules?.currencyCode || 'USD').trim().toUpperCase();
+      if (!fromCode || !toCode || fromCode === toCode) {
+        res.status(400).json({ error: 'Choose two different currency codes to convert between.' });
+        return;
+      }
+      const targetCur = store.currencies.find((c) => c.code === toCode);
+      if (!targetCur) {
+        res.status(404).json({ error: `Target currency "${toCode}" not found.` });
+        return;
+      }
+      const conv = convertAllCatalogPrices(store, fromCode, toCode);
+      store.currencies = store.currencies.map((c) => (c.code === toCode ? { ...c, enabled: true } : c));
+      store.rules = {
+        ...store.rules,
+        currencyCode: targetCur.code,
+        currencySymbol: targetCur.symbol,
+      };
+      saveEcommerceStore(DATA_DIR, store);
+      scheduleExternalDbSync();
+      logSystemError(
+        'info',
+        'admin',
+        `Converted ${conv.convertedCount} prices from ${fromCode} to ${toCode}`,
+        '/api/admin/ecommerce/currencies/convert-now'
+      );
+      res.json({
+        ...buildAdminEcommercePayload(store),
+        convertedPrices: true,
+        convertedCount: conv.convertedCount,
+        previousDefaultCode: fromCode,
+        defaultCurrencyCode: toCode,
+      });
+    } catch (err: any) {
+      logSystemError('error', 'server', err?.message || 'Failed to convert currency prices.', '/api/admin/ecommerce/currencies/convert-now');
+      res.status(500).json({ error: err?.message || 'Failed to convert currency prices.' });
     }
-    const targetCur = store.currencies.find((c) => c.code === toCode);
-    if (!targetCur) {
-      res.status(404).json({ error: `Target currency "${toCode}" not found.` });
-      return;
-    }
-    const conv = convertAllCatalogPrices(store, fromCode, toCode);
-    store.currencies = store.currencies.map((c) => (c.code === toCode ? { ...c, enabled: true } : c));
-    store.rules = {
-      ...store.rules,
-      currencyCode: targetCur.code,
-      currencySymbol: targetCur.symbol,
-    };
-    saveEcommerceStore(DATA_DIR, store);
-    logSystemError(
-      'info',
-      'admin',
-      `Converted ${conv.convertedCount} prices from ${fromCode} to ${toCode}`,
-      '/api/admin/ecommerce/currencies/convert-now'
-    );
-    res.json({
-      ...buildAdminEcommercePayload(store),
-      convertedPrices: true,
-      convertedCount: conv.convertedCount,
-      previousDefaultCode: fromCode,
-      defaultCurrencyCode: toCode,
-    });
   });
 
   app.post('/api/admin/ecommerce/currencies/sync', requireAdmin, async (_req, res) => {
@@ -4956,6 +5239,7 @@ async function startServer() {
         });
         return;
       }
+      scheduleExternalDbSync();
       res.json({
         syncResult: {
           ok: true,
@@ -4965,6 +5249,7 @@ async function startServer() {
         ...buildAdminEcommercePayload(result.store),
       });
     } catch (err: any) {
+      logSystemError('error', 'server', err?.message || 'Live exchange rate sync failed.', '/api/admin/ecommerce/currencies/sync');
       res.status(500).json({ error: err?.message || 'Live exchange rate sync failed.' });
     }
   });
@@ -5254,31 +5539,197 @@ async function startServer() {
 
   const runEnvDbStartupCheck = async () => {
     const envCfg = getEnvDbConfig();
-    if (envCfg.preferredEngine !== 'mysql' && envCfg.preferredEngine !== 'postgresql') return;
+    if (envCfg.preferredEngine !== 'mysql' && envCfg.preferredEngine !== 'postgresql') {
+      externalDbBootRestoreDone = true;
+      return;
+    }
     const engine = envCfg.preferredEngine;
     const ep = engine === 'mysql' ? envCfg.mysql : envCfg.postgres;
-    const res = await testExternalDbConnection(engine, {
-      enabled: true,
-      host: ep.host,
-      port: ep.port,
-      database: ep.database,
-      user: ep.user,
-      ssl: ep.ssl,
-    });
-    envDbStartupStatus = {
-      checkedAt: Date.now(),
-      engine,
-      ok: res.ok,
-      message: res.message,
-      latencyMs: res.latencyMs,
-      hints: res.hints,
-    };
-    if (res.ok) {
+    try {
+      const res = await testExternalDbConnection(engine, {
+        enabled: true,
+        host: ep.host,
+        port: ep.port,
+        database: ep.database,
+        user: ep.user,
+        ssl: ep.ssl,
+      });
+      envDbStartupStatus = {
+        checkedAt: Date.now(),
+        engine,
+        ok: res.ok,
+        message: res.message,
+        latencyMs: res.latencyMs,
+        hints: res.hints,
+      };
+      if (!res.ok) {
+        console.warn(`[DB] Failed to connect to ${engine.toUpperCase()} from .env: ${res.message}`);
+        logSystemError('warn', 'server', `Startup ${engine.toUpperCase()} .env connection failed: ${res.message}`, 'startup');
+        return;
+      }
+
       console.log(`[DB] Connected to ${engine.toUpperCase()} from .env (${ep.user}@${ep.host}:${ep.port}/${ep.database}) in ${res.latencyMs}ms`);
+
+      // STEP 1: DB-first restore so a fresh GitHub import NEVER wipes saved AdSense, ads.txt, CMS, or store data.
+      let dbStateHasData = false;
+      try {
+        const loaded = await loadExternalDbState(engine, {
+          enabled: true,
+          host: ep.host,
+          port: ep.port,
+          database: ep.database,
+          user: ep.user,
+          ssl: ep.ssl,
+        });
+        dbStateHasData = loaded.hasAnyData;
+
+        // 1a. Site config + AdSense + ads.txt
+        if (loaded.siteConfig || loaded.adsTxtEntry) {
+          const dbSite = loaded.siteConfig || {};
+          const dbAds = loaded.adsTxtEntry;
+          const dbHasAds = Boolean(
+            dbAds?.adsenseClientId ||
+              dbAds?.adsTxtContent?.trim() ||
+              dbSite.adsenseClientId ||
+              dbSite.adsTxtContent?.trim()
+          );
+          const localHasAds = Boolean(siteConfig.adsenseClientId || siteConfig.adsTxtContent?.trim());
+          const dbSiteUpdated = Number(dbAds?.updatedAt || dbSite.updatedAt || 0);
+          const localSiteUpdated = Number(siteConfig.updatedAt || 0);
+
+          if (!hadSiteConfigAtBoot || (!localHasAds && dbHasAds) || (dbSiteUpdated > localSiteUpdated)) {
+            const mergedInput: Record<string, any> = {
+              ...siteConfig,
+              ...dbSite,
+            };
+            if (dbAds) {
+              mergedInput.adsenseEnabled = dbAds.adsenseEnabled;
+              mergedInput.adsenseClientId = dbAds.adsenseClientId || mergedInput.adsenseClientId || '';
+              mergedInput.adsTxtContent = dbAds.adsTxtContent || mergedInput.adsTxtContent || '';
+              if (Array.isArray(dbAds.adSlots) && dbAds.adSlots.length > 0) {
+                mergedInput.adSlots = dbAds.adSlots;
+              }
+            }
+            siteConfig = mergeAndSanitizeSiteConfig(mergedInput, siteConfig);
+            if (dbSiteUpdated > 0) siteConfig.updatedAt = dbSiteUpdated;
+            saveSiteConfig();
+            console.log(`[DB Restore] Restored site config, AdSense & ads.txt from ${engine.toUpperCase()}`);
+          } else if (dbHasAds && localHasAds) {
+            // Preserve ads.txt if local accidentally cleared only one field while DB has both
+            let patched = false;
+            if (!siteConfig.adsenseClientId && (dbAds?.adsenseClientId || dbSite.adsenseClientId)) {
+              siteConfig.adsenseClientId = String(dbAds?.adsenseClientId || dbSite.adsenseClientId);
+              patched = true;
+            }
+            if (!siteConfig.adsTxtContent?.trim() && (dbAds?.adsTxtContent?.trim() || dbSite.adsTxtContent?.trim())) {
+              siteConfig.adsTxtContent = sanitizeAdsTxtContent(dbAds?.adsTxtContent || dbSite.adsTxtContent || '');
+              patched = true;
+            }
+            if (patched) {
+              saveSiteConfig();
+              console.log(`[DB Restore] Backfilled missing AdSense/ads.txt fields from ${engine.toUpperCase()}`);
+            }
+          }
+        }
+
+        // 1b. Non-secret Email & Auth settings
+        let authEmailRestored = false;
+        if (loaded.emailSettings) {
+          const dbEmailUpdated = Number(loaded.emailSettings.updatedAt || 0);
+          if (!hadAuthEmailAtBoot || dbEmailUpdated > Number(emailSettingsConfig.updatedAt || 0)) {
+            emailSettingsConfig = sanitizeEmailSettings(loaded.emailSettings, emailSettingsConfig);
+            if (dbEmailUpdated > 0) emailSettingsConfig.updatedAt = dbEmailUpdated;
+            authEmailRestored = true;
+          }
+        }
+        if (loaded.authMethods) {
+          const dbAuthUpdated = Number(loaded.authMethods.updatedAt || 0);
+          if (!hadAuthEmailAtBoot || dbAuthUpdated > Number(authMethodsConfig.updatedAt || 0)) {
+            authMethodsConfig = sanitizeAuthMethods(loaded.authMethods, authMethodsConfig);
+            if (dbAuthUpdated > 0) authMethodsConfig.updatedAt = dbAuthUpdated;
+            authEmailRestored = true;
+          }
+        }
+        if (authEmailRestored) {
+          saveAuthEmailConfig();
+          console.log(`[DB Restore] Restored email & auth settings from ${engine.toUpperCase()}`);
+        }
+
+        // 1c. CMS pages & posts
+        if (Array.isArray(loaded.cmsItems) && loaded.cmsItems.length > 0 && (!hadCmsAtBoot || cmsItems.size === 0)) {
+          cmsItems.clear();
+          for (const raw of loaded.cmsItems) {
+            if (!raw?.id || !raw?.slug || !raw?.title) continue;
+            const type: CmsContentType = raw.type === 'page' ? 'page' : 'post';
+            const status: CmsContentStatus = raw.status === 'published' ? 'published' : 'draft';
+            cmsItems.set(String(raw.id), {
+              id: String(raw.id),
+              type,
+              title: String(raw.title).slice(0, 180),
+              slug: String(raw.slug).slice(0, 80),
+              excerpt: String(raw.excerpt || '').slice(0, 500),
+              contentHtml: String(raw.contentHtml || '').slice(0, 400_000),
+              featuredImage: sanitizeSafeUrl(raw.featuredImage, true),
+              videoUrl: sanitizeSafeUrl(raw.videoUrl, false),
+              category: String(raw.category || (type === 'post' ? 'Guides' : '')).slice(0, 60),
+              tags: Array.isArray(raw.tags) ? raw.tags.map((t: any) => String(t || '').trim()).filter(Boolean).slice(0, 15) : [],
+              author: String(raw.author || 'Admin').slice(0, 80),
+              status,
+              seoTitle: String(raw.seoTitle || '').slice(0, 120),
+              seoDescription: String(raw.seoDescription || '').slice(0, 220),
+              showInFooter: Boolean(raw.showInFooter),
+              createdAt: Number(raw.createdAt) || Date.now(),
+              updatedAt: Number(raw.updatedAt) || Date.now(),
+              publishedAt: raw.publishedAt ? Number(raw.publishedAt) : undefined,
+            });
+          }
+          saveCmsContent();
+          console.log(`[DB Restore] Restored ${cmsItems.size} CMS pages/posts from ${engine.toUpperCase()}`);
+        }
+
+        // 1d. E-commerce store (rules, default currency, plans, products, currencies, orders, entitlements)
+        if (loaded.ecommerce) {
+          const eco = loadEcommerceStore(DATA_DIR);
+          const dbEco = loaded.ecommerce;
+          const localDefCode = String(eco.rules?.currencyCode || 'USD').toUpperCase();
+          const dbDefCode = String(dbEco.rules?.currencyCode || 'USD').toUpperCase();
+          const shouldRestoreEco =
+            !hadEcoFileAtBoot ||
+            (dbEco.maxUpdatedAt > Number(eco.updatedAt || 0)) ||
+            (localDefCode === 'USD' && dbDefCode !== 'USD');
+
+          if (shouldRestoreEco) {
+            if (dbEco.rules) {
+              eco.rules = sanitizeRules(dbEco.rules, eco.rules);
+            }
+            if (Array.isArray(dbEco.plans) && dbEco.plans.length > 0) {
+              eco.plans = dbEco.plans.map((p: any) => sanitizePlan(p)).sort((a, b) => a.sortOrder - b.sortOrder);
+            }
+            if (Array.isArray(dbEco.products) && dbEco.products.length > 0) {
+              eco.products = dbEco.products.map((p: any) => sanitizeProduct(p));
+            }
+            if (Array.isArray(dbEco.currencies) && dbEco.currencies.length > 0) {
+              eco.currencies = sanitizeCurrencies(dbEco.currencies, eco.rules.currencyCode);
+            }
+            if (Array.isArray(dbEco.orders) && dbEco.orders.length > 0) {
+              eco.orders = dbEco.orders as any;
+            }
+            if (dbEco.entitlements && Object.keys(dbEco.entitlements).length > 0) {
+              eco.entitlements = dbEco.entitlements as any;
+            }
+            saveEcommerceStore(DATA_DIR, eco);
+            console.log(`[DB Restore] Restored store catalog, currencies & orders from ${engine.toUpperCase()} (default: ${eco.rules.currencyCode})`);
+          }
+        }
+      } catch (restoreErr: any) {
+        console.warn(`[DB Restore] Non-fatal restore warning: ${restoreErr?.message || restoreErr}`);
+      }
+
+      // STEP 2: Seed/mirror schema to external DB ONLY when it's empty or after restore preserved saved records.
       try {
         const syncStore = loadDbSyncStore(DATA_DIR);
         const match = syncStore.targets.find((t) => t.engine === engine && t.enabled);
-        if (match) {
+        if (match && (!dbStateHasData || hadSiteConfigAtBoot || hadEcoFileAtBoot)) {
           await runMultiTargetSync({
             store: syncStore,
             ctx: buildExportContext(),
@@ -5290,9 +5741,8 @@ async function startServer() {
       } catch (syncErr: any) {
         console.warn(`[DB] Initial .env snapshot mirror warning: ${syncErr?.message || syncErr}`);
       }
-    } else {
-      console.warn(`[DB] Failed to connect to ${engine.toUpperCase()} from .env: ${res.message}`);
-      logSystemError('warn', 'server', `Startup ${engine.toUpperCase()} .env connection failed: ${res.message}`, 'startup');
+    } finally {
+      externalDbBootRestoreDone = true;
     }
   };
   const envDbTimer = setTimeout(() => {
