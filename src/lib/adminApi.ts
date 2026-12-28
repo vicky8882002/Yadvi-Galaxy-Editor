@@ -18,6 +18,8 @@ import type {
 export interface AdminStatusResponse {
   hasAdmin: boolean;
   passcodeConfigured: boolean;
+  persistentSessionSecret?: boolean;
+  sessionTimeoutDays?: number;
 }
 
 export interface AdminOverviewStats {

@@ -250,11 +250,29 @@ export default function App() {
       const msg = e.reason instanceof Error ? e.reason.message : String(e.reason || 'Unhandled promise rejection');
       apiReportClientError({ message: msg, path: window.location.pathname, level: 'error' });
     };
+    let lastRestoreCheckAt = Date.now();
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastRestoreCheckAt < 6 * 60 * 60 * 1000) return;
+      lastRestoreCheckAt = now;
+      apiRestoreSession()
+        .then((res) => {
+          if (res?.token && res?.user) {
+            setToken(res.token);
+            setUser(res.user);
+          }
+        })
+        .catch(() => undefined);
+    };
+
     window.addEventListener('error', onError);
     window.addEventListener('unhandledrejection', onRejection);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('error', onError);
       window.removeEventListener('unhandledrejection', onRejection);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 

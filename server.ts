@@ -636,18 +636,20 @@ function isHttpsRequest(req: Request): boolean {
 
 function setSessionCookie(req: Request, res: Response, token: string, rememberMe: boolean) {
   const secure = isHttpsRequest(req);
-  const maxAge = rememberMe ? `; Max-Age=${Math.floor(REMEMBER_SESSION_TTL_MS / 1000)}` : '';
+  const maxAgeSec = Math.floor(REMEMBER_SESSION_TTL_MS / 1000);
+  const expiresUtc = new Date(Date.now() + REMEMBER_SESSION_TTL_MS).toUTCString();
+  const lifetime = rememberMe ? `; Max-Age=${maxAgeSec}; Expires=${expiresUtc}` : '';
   const attrs = secure
-    ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned${maxAge}`
-    : `Path=/; HttpOnly; SameSite=Lax${maxAge}`;
+    ? `Path=/; HttpOnly; Secure; SameSite=None; Partitioned${lifetime}`
+    : `Path=/; HttpOnly; SameSite=Lax${lifetime}`;
   res.append('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${attrs}`);
 }
 
 function clearSessionCookie(req: Request, res: Response) {
   const secure = isHttpsRequest(req);
   const attrs = secure
-    ? 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
-    : 'Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+    ? 'Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT'
+    : 'Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
   res.append('Set-Cookie', `${SESSION_COOKIE}=; ${attrs}`);
 }
 
@@ -1736,7 +1738,12 @@ function refreshSessionCookieIfNeeded(
     });
     nextHash = sha256HexServer(nextToken);
     if (nextHash !== tokenHash) {
-      sessionsByHash.delete(tokenHash);
+      // Keep the previous token hash valid briefly so parallel in-flight requests using the old Bearer token never 401.
+      const graceExpiresAt = Math.min(storedSession.expiresAt, now + 2 * 60 * 1000);
+      sessionsByHash.set(tokenHash, {
+        ...storedSession,
+        expiresAt: graceExpiresAt,
+      });
     }
   }
   const updated: StoredSession = {
@@ -2596,6 +2603,8 @@ async function startServer() {
     res.json({
       hasAdmin: hasAnyAdmin(),
       passcodeConfigured: Boolean(ADMIN_ENV_PASSCODE),
+      persistentSessionSecret: HAS_PERSISTENT_SESSION_SECRET,
+      sessionTimeoutDays: Math.floor(REMEMBER_SESSION_TTL_MS / (24 * 60 * 60 * 1000)),
     });
   });
 
