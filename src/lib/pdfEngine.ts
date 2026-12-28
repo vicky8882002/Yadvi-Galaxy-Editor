@@ -206,8 +206,252 @@ export async function extractPdfTextByPage(pdfBytes: Uint8Array): Promise<string
 }
 
 /**
- * Samples the median background pixel color near the outer corners of a text box
- * on the rendered page preview so covering edited original PDF text matches seamlessly.
+ * Converts a pdfjs color arg (hex string, numeric RGB tuple, etc.) to normalized #rrggbb.
+ */
+function normalizePdfColor(arg: unknown): string | null {
+  if (typeof arg === 'string') {
+    const s = arg.trim().toLowerCase();
+    if (/^#[0-9a-f]{6}$/.test(s)) return s;
+    if (/^#[0-9a-f]{3}$/.test(s)) {
+      return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+    }
+    const rgbMatch = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(s);
+    if (rgbMatch) {
+      const r = Math.min(255, Math.max(0, Number(rgbMatch[1])));
+      const g = Math.min(255, Math.max(0, Number(rgbMatch[2])));
+      const b = Math.min(255, Math.max(0, Number(rgbMatch[3])));
+      return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+    }
+    return null;
+  }
+  if (Array.isArray(arg) && arg.length >= 3) {
+    const maxVal = Math.max(Number(arg[0]) || 0, Number(arg[1]) || 0, Number(arg[2]) || 0);
+    const scale = maxVal <= 1 ? 255 : 1;
+    const r = Math.min(255, Math.max(0, Math.round((Number(arg[0]) || 0) * scale)));
+    const g = Math.min(255, Math.max(0, Math.round((Number(arg[1]) || 0) * scale)));
+    const b = Math.min(255, Math.max(0, Math.round((Number(arg[2]) || 0) * scale)));
+    return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const cr = Math.min(255, Math.max(0, Math.round(r)));
+  const cg = Math.min(255, Math.max(0, Math.round(g)));
+  const cb = Math.min(255, Math.max(0, Math.round(b)));
+  return `#${cr.toString(16).padStart(2, '0')}${cg.toString(16).padStart(2, '0')}${cb.toString(16).padStart(2, '0')}`;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec((hex || '').trim());
+  if (!m) return [255, 255, 255];
+  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+function medianNum(values: number[]): number {
+  if (!values.length) return 255;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+function multiplyMatrices(m1: number[], m2: number[]): number[] {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+}
+
+interface ColorSpan {
+  text: string;
+  x: number;
+  y: number;
+  color: string;
+}
+
+/**
+ * Walks PDF operator list to capture exact fill colors active for every text run.
+ * Handles RGB, Gray, CMYK, ICCBased, save/restore stacks, CTM and text matrices.
+ */
+async function extractPageTextColorSpans(
+  page: any,
+  viewportTransform: number[]
+): Promise<ColorSpan[]> {
+  const spans: ColorSpan[] = [];
+  try {
+    const ops = await page.getOperatorList();
+    if (!ops || !Array.isArray(ops.fnArray) || !Array.isArray(ops.argsArray)) return spans;
+
+    const OPS = pdfjsLib.OPS;
+    let ctm = [1, 0, 0, 1, 0, 0];
+    let fillColor = '#000000';
+    let textLeading = 0;
+    let textMatrix = [1, 0, 0, 1, 0, 0];
+    let textLineMatrix = [1, 0, 0, 1, 0, 0];
+    const stack: Array<{ ctm: number[]; fillColor: string; textLeading: number }> = [];
+
+    const decodeGlyphs = (arr: unknown): string => {
+      if (!Array.isArray(arr)) return '';
+      let out = '';
+      for (const g of arr) {
+        if (g && typeof g === 'object' && 'unicode' in g && typeof (g as any).unicode === 'string') {
+          out += (g as any).unicode;
+        }
+      }
+      return out;
+    };
+
+    const recordSpan = (rawText: string) => {
+      const cleaned = rawText.replace(/\s+/g, ' ').trim();
+      if (!cleaned) return;
+      const combined = multiplyMatrices(viewportTransform, multiplyMatrices(ctm, textMatrix));
+      spans.push({
+        text: cleaned,
+        x: combined[4],
+        y: combined[5],
+        color: fillColor,
+      });
+    };
+
+    for (let i = 0; i < ops.fnArray.length; i++) {
+      const fn = ops.fnArray[i];
+      const args = ops.argsArray[i];
+
+      switch (fn) {
+        case OPS.save:
+          stack.push({ ctm: [...ctm], fillColor, textLeading });
+          break;
+        case OPS.restore: {
+          const prev = stack.pop();
+          if (prev) {
+            ctm = prev.ctm;
+            fillColor = prev.fillColor;
+            textLeading = prev.textLeading;
+          }
+          break;
+        }
+        case OPS.transform:
+          if (Array.isArray(args) && args.length >= 6) {
+            ctm = multiplyMatrices(ctm, [
+              Number(args[0]) || 0,
+              Number(args[1]) || 0,
+              Number(args[2]) || 0,
+              Number(args[3]) || 0,
+              Number(args[4]) || 0,
+              Number(args[5]) || 0,
+            ]);
+          }
+          break;
+        case OPS.setFillRGBColor: {
+          const parsed =
+            normalizePdfColor(args?.[0]) ||
+            (Array.isArray(args) && args.length >= 3 ? normalizePdfColor(args) : null);
+          if (parsed) fillColor = parsed;
+          break;
+        }
+        case OPS.setFillGray: {
+          const g = Math.min(1, Math.max(0, Number(args?.[0]) || 0));
+          const v = Math.round(g * 255);
+          fillColor = rgbToHex(v, v, v);
+          break;
+        }
+        case OPS.setFillCMYKColor: {
+          if (Array.isArray(args) && args.length >= 4) {
+            const c = Number(args[0]) || 0;
+            const m = Number(args[1]) || 0;
+            const y = Number(args[2]) || 0;
+            const k = Number(args[3]) || 0;
+            fillColor = rgbToHex(
+              255 * (1 - c) * (1 - k),
+              255 * (1 - m) * (1 - k),
+              255 * (1 - y) * (1 - k)
+            );
+          }
+          break;
+        }
+        case OPS.beginText:
+          textMatrix = [1, 0, 0, 1, 0, 0];
+          textLineMatrix = [1, 0, 0, 1, 0, 0];
+          break;
+        case OPS.endText:
+          break;
+        case OPS.setLeading:
+          textLeading = Number(args?.[0]) || 0;
+          break;
+        case OPS.setTextMatrix: {
+          const mat = Array.isArray(args?.[0]) || ArrayBuffer.isView(args?.[0])
+            ? Array.from(args[0] as ArrayLike<number>)
+            : Array.isArray(args) && args.length >= 6
+              ? args
+              : null;
+          if (mat && mat.length >= 6) {
+            textMatrix = [
+              Number(mat[0]) || 0,
+              Number(mat[1]) || 0,
+              Number(mat[2]) || 0,
+              Number(mat[3]) || 0,
+              Number(mat[4]) || 0,
+              Number(mat[5]) || 0,
+            ];
+            textLineMatrix = [...textMatrix];
+          }
+          break;
+        }
+        case OPS.moveText: {
+          const tx = Number(args?.[0]) || 0;
+          const ty = Number(args?.[1]) || 0;
+          textLineMatrix = multiplyMatrices(textLineMatrix, [1, 0, 0, 1, tx, ty]);
+          textMatrix = [...textLineMatrix];
+          break;
+        }
+        case OPS.setLeadingMoveText: {
+          const tx = Number(args?.[0]) || 0;
+          const ty = Number(args?.[1]) || 0;
+          textLeading = -ty;
+          textLineMatrix = multiplyMatrices(textLineMatrix, [1, 0, 0, 1, tx, ty]);
+          textMatrix = [...textLineMatrix];
+          break;
+        }
+        case OPS.nextLine:
+          textLineMatrix = multiplyMatrices(textLineMatrix, [1, 0, 0, 1, 0, -textLeading]);
+          textMatrix = [...textLineMatrix];
+          break;
+        case OPS.showText:
+        case OPS.showSpacedText: {
+          const txt = decodeGlyphs(args?.[0]);
+          recordSpan(txt);
+          break;
+        }
+        case OPS.nextLineShowText: {
+          textLineMatrix = multiplyMatrices(textLineMatrix, [1, 0, 0, 1, 0, -textLeading]);
+          textMatrix = [...textLineMatrix];
+          recordSpan(decodeGlyphs(args?.[0]));
+          break;
+        }
+        case OPS.nextLineSetSpacingShowText: {
+          textLineMatrix = multiplyMatrices(textLineMatrix, [1, 0, 0, 1, 0, -textLeading]);
+          textMatrix = [...textLineMatrix];
+          recordSpan(decodeGlyphs(args?.[2]));
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  } catch {
+    // Fallback to rendered pixel sampling below
+  }
+  return spans;
+}
+
+/**
+ * Samples the TRUE median background color around the outer perimeter ring of a text box
+ * (24+ points along top, bottom, left, and right edges) so tinted headers, dark cards,
+ * and colored banners match seamlessly instead of creating a white patch.
  */
 function sampleBoxBackgroundColor(
   ctx: CanvasRenderingContext2D | null,
@@ -218,37 +462,107 @@ function sampleBoxBackgroundColor(
   w: number,
   h: number
 ): string {
-  if (!ctx) return '#ffffff';
-  const points = [
-    [Math.max(0, Math.floor(x * canvasW) - 2), Math.max(0, Math.floor(y * canvasH) - 1)],
-    [Math.min(canvasW - 1, Math.ceil((x + w) * canvasW) + 2), Math.max(0, Math.floor(y * canvasH) - 1)],
-    [Math.max(0, Math.floor(x * canvasW) - 2), Math.min(canvasH - 1, Math.ceil((y + h) * canvasH) + 1)],
-    [Math.min(canvasW - 1, Math.ceil((x + w) * canvasW) + 2), Math.min(canvasH - 1, Math.ceil((y + h) * canvasH) + 1)],
-  ];
-  let rSum = 0;
-  let gSum = 0;
-  let bSum = 0;
-  let count = 0;
-  for (const [px, py] of points) {
+  if (!ctx || canvasW < 4 || canvasH < 4) return '#ffffff';
+  const left = Math.max(0, Math.floor(x * canvasW));
+  const right = Math.min(canvasW - 1, Math.ceil((x + w) * canvasW));
+  const top = Math.max(0, Math.floor(y * canvasH));
+  const bottom = Math.min(canvasH - 1, Math.ceil((y + h) * canvasH));
+
+  const ringTop = Math.max(0, top - 2);
+  const ringBottom = Math.min(canvasH - 1, bottom + 2);
+  const ringLeft = Math.max(0, left - 2);
+  const ringRight = Math.min(canvasW - 1, right + 2);
+
+  const rs: number[] = [];
+  const gs: number[] = [];
+  const bs: number[] = [];
+  const coords: Array<[number, number]> = [];
+
+  const hSteps = 8;
+  for (let i = 0; i <= hSteps; i++) {
+    const px = Math.round(left + ((right - left) * i) / hSteps);
+    coords.push([px, ringTop], [px, ringBottom]);
+  }
+  const vSteps = 4;
+  for (let i = 1; i < vSteps; i++) {
+    const py = Math.round(top + ((bottom - top) * i) / vSteps);
+    coords.push([ringLeft, py], [ringRight, py]);
+  }
+
+  for (const [px, py] of coords) {
     try {
-      const data = ctx.getImageData(px, py, 1, 1).data;
-      rSum += data[0];
-      gSum += data[1];
-      bSum += data[2];
-      count += 1;
+      const d = ctx.getImageData(px, py, 1, 1).data;
+      if (d[3] < 20) continue;
+      rs.push(d[0]);
+      gs.push(d[1]);
+      bs.push(d[2]);
     } catch {
       // ignore readback errors
     }
   }
-  if (!count) return '#ffffff';
-  const r = Math.round(rSum / count);
-  const g = Math.round(gSum / count);
-  const b = Math.round(bSum / count);
-  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+  if (!rs.length) return '#ffffff';
+  return rgbToHex(medianNum(rs), medianNum(gs), medianNum(bs));
 }
 
 /**
- * Extracts real selectable text runs from an uploaded PDF into editable positioned overlay boxes.
+ * Pixel-contrast fallback: detects the strongest foreground glyph ink color inside a text box
+ * relative to its background color (works for colored, gray, or white-on-dark PDF text).
+ */
+function sampleBoxForegroundColor(
+  ctx: CanvasRenderingContext2D | null,
+  canvasW: number,
+  canvasH: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  bgHex: string
+): string | null {
+  if (!ctx || canvasW < 4 || canvasH < 4) return null;
+  const left = Math.max(0, Math.floor(x * canvasW));
+  const top = Math.max(0, Math.floor(y * canvasH));
+  const width = Math.min(canvasW - left, Math.max(2, Math.ceil(w * canvasW)));
+  const height = Math.min(canvasH - top, Math.max(2, Math.ceil(h * canvasH)));
+
+  let imgData: Uint8ClampedArray;
+  try {
+    imgData = ctx.getImageData(left, top, width, height).data;
+  } catch {
+    return null;
+  }
+
+  const [br, bg, bb] = hexToRgb(bgHex);
+  const stride = Math.max(1, Math.floor(Math.sqrt((width * height) / 2400)));
+  const candidates: Array<{ r: number; g: number; b: number; dist: number }> = [];
+
+  for (let py = 0; py < height; py += stride) {
+    for (let px = 0; px < width; px += stride) {
+      const idx = (py * width + px) * 4;
+      if (imgData[idx + 3] < 128) continue;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+      const dist = Math.hypot(r - br, g - bg, b - bb);
+      if (dist > 28) {
+        candidates.push({ r, g, b, dist });
+      }
+    }
+  }
+
+  if (candidates.length < 3) return null;
+  candidates.sort((a, b) => b.dist - a.dist);
+  // Keep top 30% highest-contrast pixels to exclude anti-aliased halo pixels blended with background
+  const topSlice = candidates.slice(0, Math.max(3, Math.floor(candidates.length * 0.3)));
+  return rgbToHex(
+    medianNum(topSlice.map((p) => p.r)),
+    medianNum(topSlice.map((p) => p.g)),
+    medianNum(topSlice.map((p) => p.b))
+  );
+}
+
+/**
+ * Extracts real selectable text runs from an uploaded PDF into editable positioned overlay boxes,
+ * preserving exact original font family, weight, italic, size, text color, and background match.
  * Lines remain visually untouched (transparent overlay) until edited, moved, styled, or deleted.
  */
 export async function extractPdfEditableTextElements(
@@ -267,10 +581,13 @@ export async function extractPdfEditableTextElements(
 
     const page = await pdf.getPage(pageNum);
     const vp = page.getViewport({ scale: 1 });
-    const content = await page.getTextContent();
+    const [content, colorSpans] = await Promise.all([
+      page.getTextContent(),
+      extractPageTextColorSpans(page, vp.transform),
+    ]);
     const styles = (content.styles || {}) as Record<string, { fontFamily?: string }>;
 
-    // Optional preview canvas for background color sampling
+    // Rendered preview canvas for exact median background matching & ink-color fallback
     let sampleCtx: CanvasRenderingContext2D | null = null;
     let sampleW = 0;
     let sampleH = 0;
@@ -289,6 +606,29 @@ export async function extractPdfEditableTextElements(
       sampleCtx = null;
     }
 
+    const findOpColorForRun = (runText: string, left: number, baselineY: number, fontSize: number): string | null => {
+      if (!colorSpans.length) return null;
+      const needle = runText.replace(/\s+/g, ' ').trim();
+      let best: ColorSpan | null = null;
+      let bestScore = Infinity;
+      const yTol = Math.max(4, fontSize * 0.65);
+      const xTol = Math.max(12, fontSize * 2.5);
+      for (const sp of colorSpans) {
+        const dy = Math.abs(sp.y - baselineY);
+        if (dy > yTol) continue;
+        const dx = Math.abs(sp.x - left);
+        if (dx > xTol && !sp.text.includes(needle) && !needle.includes(sp.text)) continue;
+        const textBonus =
+          sp.text === needle ? -100 : sp.text.includes(needle) || needle.includes(sp.text) ? -40 : 0;
+        const score = dy * 4 + dx + textBonus;
+        if (score < bestScore) {
+          bestScore = score;
+          best = sp;
+        }
+      }
+      return best?.color || null;
+    };
+
     interface Run {
       str: string;
       left: number;
@@ -298,6 +638,7 @@ export async function extractPdfEditableTextElements(
       baselineY: number;
       fontSize: number;
       rawFont: string;
+      color: string | null;
     }
 
     const runs: Run[] = [];
@@ -309,9 +650,10 @@ export async function extractPdfEditableTextElements(
       const width = Math.max(4, Math.abs(raw.width || 0));
       const left = tx[4];
       const baselineY = tx[5];
-      const top = baselineY - fontHeight * 0.88;
-      const bottom = baselineY + fontHeight * 0.24;
+      const top = baselineY - fontHeight * 0.86;
+      const bottom = baselineY + fontHeight * 0.22;
       const rawFont = styles[raw.fontName]?.fontFamily || raw.fontName || 'Helvetica';
+      const opColor = findOpColorForRun(raw.str, left, baselineY, fontHeight);
 
       runs.push({
         str: raw.str,
@@ -322,6 +664,7 @@ export async function extractPdfEditableTextElements(
         baselineY,
         fontSize: fontHeight,
         rawFont,
+        color: opColor,
       });
     }
 
@@ -381,12 +724,41 @@ export async function extractPdfEditableTextElements(
       const isBold = /bold|black|heavy|semibold|demi/i.test(primaryRawFont);
       const isItalic = /italic|oblique/i.test(primaryRawFont);
 
-      const nx = Math.max(0, Math.min(0.96, (minLeft - 2) / Math.max(1, vp.width)));
-      const ny = Math.max(0, Math.min(0.97, (minTop - 1) / Math.max(1, vp.height)));
-      const nw = Math.max(0.04, Math.min(1 - nx, (maxRight - minLeft + 10) / Math.max(1, vp.width)));
-      const nh = Math.max(0.02, Math.min(1 - ny, (maxBottom - minTop + 4) / Math.max(1, vp.height)));
+      // Tight mask rect hugs the original glyphs so we never paint a bloated white patch over borders/backgrounds
+      const pageW = Math.max(1, vp.width);
+      const pageH = Math.max(1, vp.height);
+      const origX = Math.max(0, Math.min(0.98, (minLeft - 0.5) / pageW));
+      const origY = Math.max(0, Math.min(0.98, (minTop - 0.25) / pageH));
+      const origW = Math.max(0.015, Math.min(1 - origX, (maxRight - minLeft + 1.5) / pageW));
+      const origH = Math.max(0.012, Math.min(1 - origY, (maxBottom - minTop + 1.0) / pageH));
 
-      const coverBg = sampleBoxBackgroundColor(sampleCtx, sampleW, sampleH, nx, ny, nw, nh);
+      // Editable overlay box gets slightly extra right-hand breathing room for typing
+      const nx = Math.max(0, Math.min(0.96, (minLeft - 1) / pageW));
+      const ny = Math.max(0, Math.min(0.97, (minTop - 0.5) / pageH));
+      const nw = Math.max(0.04, Math.min(1 - nx, (maxRight - minLeft + 10) / pageW));
+      const nh = Math.max(0.02, Math.min(1 - ny, (maxBottom - minTop + 3) / pageH));
+
+      const coverBg = sampleBoxBackgroundColor(sampleCtx, sampleW, sampleH, origX, origY, origW, origH);
+
+      // Pick dominant color from operator-list runs (weighted by character length), else fall back to pixel contrast sampling
+      const colorWeights = new Map<string, number>();
+      for (const r of g) {
+        if (!r.color) continue;
+        colorWeights.set(r.color, (colorWeights.get(r.color) || 0) + Math.max(1, r.str.trim().length));
+      }
+      let detectedColor = '';
+      let maxWeight = 0;
+      for (const [col, w] of colorWeights.entries()) {
+        if (w > maxWeight) {
+          maxWeight = w;
+          detectedColor = col;
+        }
+      }
+      if (!detectedColor) {
+        detectedColor =
+          sampleBoxForegroundColor(sampleCtx, sampleW, sampleH, origX, origY, origW, origH, coverBg) ||
+          '#0f172a';
+      }
 
       elements.push({
         id: `pdf-txt-${pageInfo.id}-${elements.length}`,
@@ -398,7 +770,7 @@ export async function extractPdfEditableTextElements(
         height: nh,
         text,
         origText: text,
-        origRect: { x: nx, y: ny, width: nw, height: nh },
+        origRect: { x: origX, y: origY, width: origW, height: origH },
         isExistingPdfText: true,
         coverBg,
         modified: false,
@@ -408,7 +780,7 @@ export async function extractPdfEditableTextElements(
         fontStyle: isItalic ? 'italic' : 'normal',
         textDecoration: 'none',
         textAlign: 'left',
-        color: '#0f172a',
+        color: detectedColor,
         bgColor: 'transparent',
         lineHeight: 1.18,
         opacity: 1,
@@ -615,7 +987,7 @@ export async function exportEditedPdf(params: {
     for (const er of pageErased) {
       ctx.save();
       ctx.fillStyle = er.coverBg || '#ffffff';
-      ctx.fillRect(er.x * pageW - 1, er.y * pageH - 1, er.width * pageW + 2, er.height * pageH + 2);
+      ctx.fillRect(er.x * pageW - 0.4, er.y * pageH - 0.4, er.width * pageW + 0.8, er.height * pageH + 0.8);
       ctx.restore();
     }
 
@@ -625,10 +997,10 @@ export async function exportEditedPdf(params: {
         ctx.save();
         ctx.fillStyle = el.coverBg || '#ffffff';
         ctx.fillRect(
-          el.origRect.x * pageW - 1,
-          el.origRect.y * pageH - 1,
-          el.origRect.width * pageW + 2,
-          el.origRect.height * pageH + 2
+          el.origRect.x * pageW - 0.4,
+          el.origRect.y * pageH - 0.4,
+          el.origRect.width * pageW + 0.8,
+          el.origRect.height * pageH + 0.8
         );
         ctx.restore();
       }

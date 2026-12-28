@@ -835,7 +835,7 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
           textDecoration: 'none',
           textAlign: 'left',
           color: '#0f172a',
-          bgColor: '#ffffff',
+          bgColor: 'transparent',
           lineHeight: 1.2,
           opacity: 1,
           rotation: 0,
@@ -1686,7 +1686,7 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
                   />
                 ))}
               {pageElements
-                .filter((el) => el.isExistingPdfText && el.modified && el.origRect)
+                .filter((el) => el.isExistingPdfText && (el.modified || editingTextId === el.id) && el.origRect)
                 .map((el) => (
                   <div
                     key={`orig-cov-${el.id}`}
@@ -1828,11 +1828,10 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
                       <div
                         className="w-full h-full px-0.5 py-0 overflow-hidden"
                         style={{
-                          backgroundColor: isEditing
-                            ? el.coverBg || '#ffffff'
-                            : el.bgColor && el.bgColor !== 'transparent'
-                            ? el.bgColor
-                            : 'transparent',
+                          backgroundColor:
+                            el.bgColor && el.bgColor !== 'transparent'
+                              ? el.bgColor
+                              : 'transparent',
                           border:
                             el.borderColor && el.borderColor !== 'transparent' && (el.borderWidth ?? 0) > 0
                               ? `${el.borderWidth}px solid ${el.borderColor}`
