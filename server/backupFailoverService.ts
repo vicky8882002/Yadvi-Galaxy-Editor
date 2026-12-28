@@ -140,9 +140,20 @@ function computeTableCounts(tables: Record<string, any>): Record<string, number>
 }
 
 export function purgeExpiredBackups(dataDir: string, nowMs = Date.now()): number {
-  const dir = archiveDir(dataDir);
+  let dir: string;
+  try {
+    dir = archiveDir(dataDir);
+  } catch {
+    return 0;
+  }
   let removed = 0;
-  for (const entry of fs.readdirSync(dir)) {
+  let entries: string[] = [];
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
     if (!entry.endsWith('.json')) continue;
     const fp = path.join(dir, entry);
     try {
@@ -206,9 +217,21 @@ export function createBackupSnapshot(
 
   const fp = path.join(archiveDir(dataDir), `${id}.json`);
   const payload = JSON.stringify(snapshot, null, 2);
-  const tmp = `${fp}.tmp`;
-  fs.writeFileSync(tmp, payload, 'utf8');
-  fs.renameSync(tmp, fp);
+  const tmp = `${fp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, payload, 'utf8');
+    try {
+      fs.renameSync(tmp, fp);
+    } catch {
+      fs.writeFileSync(fp, payload, 'utf8');
+    }
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+  }
 
   // Also keep latest_settings_backup.json synced for legacy restore button
   try {
@@ -236,9 +259,16 @@ export function createBackupSnapshot(
 
 export function listBackupSnapshots(dataDir: string): BackupSummary[] {
   purgeExpiredBackups(dataDir);
-  const dir = archiveDir(dataDir);
+  let dir: string;
+  let entries: string[];
+  try {
+    dir = archiveDir(dataDir);
+    entries = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
   const items: BackupSummary[] = [];
-  for (const entry of fs.readdirSync(dir)) {
+  for (const entry of entries) {
     if (!entry.endsWith('.json')) continue;
     const fp = path.join(dir, entry);
     try {
@@ -529,11 +559,26 @@ export function loadFailoverStore(dataDir: string): FailoverConfigStore {
 
 export function saveFailoverStore(dataDir: string, fo: FailoverConfigStore): void {
   const fp = failoverFile(dataDir);
-  fs.mkdirSync(path.dirname(fp), { recursive: true });
   fo.updatedAt = Date.now();
-  const tmp = `${fp}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(fo, null, 2), 'utf8');
-  fs.renameSync(tmp, fp);
+  const payload = JSON.stringify(fo, null, 2);
+  const tmp = `${fp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    fs.writeFileSync(tmp, payload, 'utf8');
+    try {
+      fs.renameSync(tmp, fp);
+    } catch {
+      fs.writeFileSync(fp, payload, 'utf8');
+    }
+  } catch (err) {
+    console.warn(`[failover] Could not persist failover config (${err instanceof Error ? err.message : err})`);
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function logFailoverEvent(

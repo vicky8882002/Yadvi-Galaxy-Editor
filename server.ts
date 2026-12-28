@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import dns from 'dns/promises';
 import fs from 'fs';
 import net from 'net';
+import os from 'os';
 import path from 'path';
 import { getAllSeoRoutes, resolveRoute } from './src/data/routes.ts';
 import { DEFAULT_SITE_CONFIG } from './src/data/defaultSiteConfig.ts';
@@ -304,12 +305,50 @@ const isProduction = process.env.NODE_ENV === 'production';
 // Persistent storage defaults to workspace root; set YADVI_DATA_DIR / YADVI_VAULT_DIR
 // outside the Git checkout folder so GitHub deploys never wipe accounts or sessions.
 const ROOT_DIR = process.cwd();
-const resolveStorageDir = (envVar: string | undefined, fallbackName: string): string => {
+let storagePermissionWarning = '';
+let dataDirWritable = true;
+
+function isDirWritable(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, `.yg-write-probe-${process.pid}-${Date.now()}`);
+    fs.writeFileSync(probe, 'ok', 'utf8');
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const resolveStorageDir = (envVar: string | undefined, fallbackName: string): { dir: string; fallbackUsed: boolean; primary: string } => {
   const trimmed = typeof envVar === 'string' ? envVar.trim() : '';
-  return trimmed ? path.resolve(trimmed) : path.resolve(ROOT_DIR, fallbackName);
+  const primary = trimmed ? path.resolve(trimmed) : path.resolve(ROOT_DIR, fallbackName);
+  if (isDirWritable(primary)) {
+    return { dir: primary, fallbackUsed: false, primary };
+  }
+  const fallback = path.resolve(os.tmpdir(), `yadvi-galaxy-${fallbackName}`);
+  try {
+    fs.mkdirSync(fallback, { recursive: true });
+  } catch {
+    // ignore
+  }
+  console.warn(
+    `[storage] Permission denied writing to "${primary}". Falling back to writable "${fallback}" so saving and database sync keep working. ` +
+      `To persist local files in "${primary}", run on host: chown -R ${typeof process.getuid === 'function' ? `${process.getuid()}:${typeof process.getgid === 'function' ? process.getgid() : process.getuid()}` : '1000:1000'} "${primary}"`
+  );
+  return { dir: fallback, fallbackUsed: true, primary };
 };
-const VAULT_DIR = resolveStorageDir(process.env.YADVI_VAULT_DIR, 'tmp_vault');
-const DATA_DIR = resolveStorageDir(process.env.YADVI_DATA_DIR, 'data');
+
+const vaultResolved = resolveStorageDir(process.env.YADVI_VAULT_DIR, 'tmp_vault');
+const dataResolved = resolveStorageDir(process.env.YADVI_DATA_DIR, 'data');
+const VAULT_DIR = vaultResolved.dir;
+const DATA_DIR = dataResolved.dir;
+if (dataResolved.fallbackUsed) {
+  dataDirWritable = false;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : uid;
+  storagePermissionWarning = `Server cannot write to "${dataResolved.primary}" (EACCES). Using temporary writable folder "${DATA_DIR}" so MySQL/PostgreSQL sync and settings keep working. Fix on your server: chown -R ${uid}:${gid} "${dataResolved.primary}"`;
+}
 const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
 const SITE_CONFIG_FILE = path.resolve(DATA_DIR, 'site_config.json');
 const CMS_CONTENT_FILE = path.resolve(DATA_DIR, 'cms_content.json');
@@ -320,8 +359,16 @@ const SESSIONS_FILE = path.resolve(DATA_DIR, 'sessions.json');
 const VAULT_INDEX_FILE = path.resolve(DATA_DIR, '_index.json');
 const SESSION_COOKIE = 'yg_session';
 
-fs.mkdirSync(VAULT_DIR, { recursive: true });
-fs.mkdirSync(DATA_DIR, { recursive: true });
+try {
+  fs.mkdirSync(VAULT_DIR, { recursive: true });
+} catch {
+  // handled by fallback above
+}
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+} catch {
+  // handled by fallback above
+}
 
 // 7-day retention policy in milliseconds
 const FILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -3353,7 +3400,12 @@ async function startServer() {
       notes: u.notes,
       createdAt: u.createdAt,
     }));
-    const backups = listBackupSnapshots(DATA_DIR);
+    let backups: ReturnType<typeof listBackupSnapshots> = [];
+    try {
+      backups = listBackupSnapshots(DATA_DIR);
+    } catch {
+      backups = [];
+    }
 
     return {
       rootDir: ROOT_DIR,
@@ -3751,6 +3803,9 @@ async function startServer() {
         ...out,
         status: buildDbSyncStatusPayload(store),
       });
+    } catch (err: any) {
+      logSystemError('error', 'server', err?.message || 'Database sync failed.', '/api/admin/db-sync/run');
+      res.status(500).json({ error: err?.message || 'Database sync failed.' });
     } finally {
       dbSyncInFlight = false;
     }
@@ -3883,9 +3938,24 @@ async function startServer() {
     const fo = loadFailoverStore(DATA_DIR);
     const eco = loadEcommerceStore(DATA_DIR);
     const envCfg = getEnvDbConfig();
-    const backups = listBackupSnapshots(DATA_DIR);
-    const dataFootprint = computeDirectoryFootprint(DATA_DIR);
-    const vaultFootprint = computeDirectoryFootprint(VAULT_DIR);
+    let backups: ReturnType<typeof listBackupSnapshots> = [];
+    try {
+      backups = listBackupSnapshots(DATA_DIR);
+    } catch {
+      backups = [];
+    }
+    let dataFootprint = { bytes: 0, fileCount: 0 };
+    let vaultFootprint = { bytes: 0, fileCount: 0 };
+    try {
+      dataFootprint = computeDirectoryFootprint(DATA_DIR);
+    } catch {
+      // ignore read permission errors
+    }
+    try {
+      vaultFootprint = computeDirectoryFootprint(VAULT_DIR);
+    } catch {
+      // ignore read permission errors
+    }
     const activeTarget = resolveActiveDbTarget(syncStore, fo);
     const cmsArr = Array.from(cmsItems.values());
 
@@ -3914,7 +3984,9 @@ async function startServer() {
       },
       externalDataDir: Boolean(process.env.YADVI_DATA_DIR),
       externalVaultDir: Boolean(process.env.YADVI_VAULT_DIR),
-      dataDirLabel: process.env.YADVI_DATA_DIR ? process.env.YADVI_DATA_DIR : './data',
+      dataDirLabel: dataResolved.fallbackUsed ? DATA_DIR : (process.env.YADVI_DATA_DIR ? process.env.YADVI_DATA_DIR : './data'),
+      dataDirWritable,
+      storageWarning: storagePermissionWarning || null,
       vaultDirLabel: process.env.YADVI_VAULT_DIR ? process.env.YADVI_VAULT_DIR : './tmp_vault',
       vaultFileCount: vaultFootprint.fileCount,
       failoverEnabled: Boolean(fo.enabled),
@@ -3949,12 +4021,21 @@ async function startServer() {
 
   app.post('/api/admin/db-hub/safe-upgrade-sync', requireAdmin, async (_req, res) => {
     try {
-      const safetyBackup = createBackupSnapshot(
-        DATA_DIR,
-        collectLiveBackupTables(),
-        'pre_upgrade',
-        `Pre-Upgrade Safe Backup (${new Date().toLocaleDateString()})`
-      );
+      let safetyBackup: ReturnType<typeof createBackupSnapshot> | null = null;
+      let backupWarning: string | null = null;
+      try {
+        safetyBackup = createBackupSnapshot(
+          DATA_DIR,
+          collectLiveBackupTables(),
+          'pre_upgrade',
+          `Pre-Upgrade Safe Backup (${new Date().toLocaleDateString()})`
+        );
+      } catch (bkErr: any) {
+        backupWarning = `Local backup file skipped (${bkErr?.message || 'permission error'}), continuing directly to database sync.`;
+        console.warn(`[Backup] ${backupWarning}`);
+        logSystemError('warn', 'server', backupWarning, '/api/admin/db-hub/safe-upgrade-sync');
+      }
+
       const syncStore = loadDbSyncStore(DATA_DIR);
       const targetIds = syncStore.targets.filter((t) => t.enabled).map((t) => t.id);
       const syncOutcome = targetIds.length
@@ -3970,17 +4051,25 @@ async function startServer() {
       logSystemError(
         'info',
         'admin',
-        `Auto-Backup & Safe Upgrade Sync created ${safetyBackup.id} and synced ${results.length} target(s).`,
+        `Auto-Backup & Safe Upgrade Sync${safetyBackup ? ` created ${safetyBackup.id}` : ' (local archive skipped)'} and synced ${results.length} target(s).`,
         '/api/admin/db-hub/safe-upgrade-sync'
       );
+      let backups: ReturnType<typeof listBackupSnapshots> = [];
+      try {
+        backups = listBackupSnapshots(DATA_DIR);
+      } catch {
+        backups = [];
+      }
       res.json({
         ok: true,
         safetyBackup,
+        backupWarning,
         results,
         overview: buildDbHubOverview(),
-        backups: listBackupSnapshots(DATA_DIR),
+        backups,
       });
     } catch (err: any) {
+      logSystemError('error', 'server', err?.message || 'Safe upgrade sync failed.', '/api/admin/db-hub/safe-upgrade-sync');
       res.status(500).json({ error: err?.message || 'Safe upgrade sync failed.' });
     }
   });

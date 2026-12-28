@@ -108,6 +108,8 @@ interface DbHubOverview {
   externalDataDir: boolean;
   externalVaultDir: boolean;
   dataDirLabel: string;
+  dataDirWritable?: boolean;
+  storageWarning?: string | null;
   vaultDirLabel: string;
   vaultFileCount: number;
   failoverEnabled: boolean;
@@ -593,8 +595,14 @@ export function AdminPhpExportPanel({
       if (Array.isArray(data?.backups)) setBackups(data.backups);
       const okCount = Array.isArray(data?.results) ? data.results.filter((r: any) => r.ok).length : 0;
       const failCount = Array.isArray(data?.results) ? data.results.filter((r: any) => !r.ok).length : 0;
+      const firstResultMsg = Array.isArray(data?.results) && data.results[0]?.message ? ` — ${data.results[0].message}` : '';
+      const prefix = data?.safetyBackup?.id
+        ? `Saved Pre-Upgrade Backup (${data.safetyBackup.id})`
+        : data?.backupWarning
+          ? 'Local backup skipped (folder permission)'
+          : 'Pre-Upgrade check complete';
       onNotifyRef.current(
-        `Saved Pre-Upgrade Backup (${data?.safetyBackup?.id || 'OK'}) and synced ${okCount} target(s)${failCount ? `, ${failCount} failed` : ''}.`,
+        `${prefix} and synced ${okCount} target(s)${failCount ? `, ${failCount} failed` : ''}${firstResultMsg}`,
         failCount > 0 ? 'err' : 'ok'
       );
     } catch (err) {
@@ -1086,6 +1094,16 @@ export function AdminPhpExportPanel({
             </div>
           </div>
         </div>
+
+        {hub?.storageWarning && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[11.5px] text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div>
+              <div className="font-semibold">Local folder permission fallback active</div>
+              <div className="mt-0.5 text-[11px] opacity-90">{hub.storageWarning}</div>
+            </div>
+          </div>
+        )}
 
         {(hub?.envDetected?.mysqlConfigured || hub?.envDetected?.postgresConfigured) && (
           <div

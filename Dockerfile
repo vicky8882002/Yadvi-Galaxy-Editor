@@ -26,7 +26,7 @@ COPY --from=builder /app/src/types.ts ./src/types.ts
 COPY --from=builder /app/php-website ./php-website
 COPY --from=builder /app/.github ./.github
 
-RUN mkdir -p /app/data /app/tmp_vault && chown -R node:node /app
+RUN mkdir -p /app/data/backups/archive /app/tmp_vault && chown -R node:node /app
 USER node
 
 EXPOSE 3000

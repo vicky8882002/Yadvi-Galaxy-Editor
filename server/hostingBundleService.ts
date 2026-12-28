@@ -587,10 +587,25 @@ export function loadDbSyncStore(dataDir: string): DbSyncStore {
 
 export function saveDbSyncStore(dataDir: string, store: DbSyncStore): void {
   const f = dbSyncFile(dataDir);
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  const tmp = `${f}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmp, f);
+  const payload = JSON.stringify(store, null, 2);
+  const tmp = `${f}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(tmp, payload, 'utf8');
+    try {
+      fs.renameSync(tmp, f);
+    } catch {
+      fs.writeFileSync(f, payload, 'utf8');
+    }
+  } catch (err) {
+    console.warn(`[db-sync] Could not persist db_sync.json (${err instanceof Error ? err.message : err})`);
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function toPublicDbSyncTarget(t: DbSyncTarget): PublicDbSyncTarget {
@@ -1970,7 +1985,7 @@ export async function runMultiTargetSync(params: {
           await conn?.end().catch(() => undefined);
         }
       } else {
-        const password = target.password || (process.env.PG_PASSWORD || '').trim();
+        const password = target.password || (process.env.PG_PASSWORD || process.env.PG_PASS || '').trim();
         if (!target.host || !target.database || !target.user) {
           throw new Error('Host, database name, and username are required.');
         }
@@ -2022,7 +2037,10 @@ export async function runMultiTargetSync(params: {
     } catch (err) {
       ok = false;
       if (target.engine === 'mysql' || target.engine === 'postgresql') {
-        const envPass = (process.env[target.engine === 'mysql' ? 'DB_PASS' : 'PG_PASSWORD'] || '').trim();
+        const envPass =
+          target.engine === 'mysql'
+            ? (process.env.DB_PASS || process.env.DB_PASSWORD || '').trim()
+            : (process.env.PG_PASSWORD || process.env.PG_PASS || '').trim();
         const hasExplicitPass = typeof target.password === 'string' && target.password.length > 0;
         const authMode = hasExplicitPass ? 'saved-or-input' : envPass ? 'env-fallback' : 'empty';
         message = formatDbError(err, target.engine, target, authMode).message.slice(0, 260);
