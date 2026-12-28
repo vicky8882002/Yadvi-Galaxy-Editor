@@ -3442,6 +3442,7 @@ async function startServer() {
       configuredSecretNames,
       fullDbData: {
         siteConfig,
+        defaultHeaderMenu: DEFAULT_HEADER_MENU,
         users: customers,
         cmsItems: Array.from(cmsItems.values()).map((it) => ({
           id: it.id,
@@ -3452,10 +3453,14 @@ async function startServer() {
           excerpt: it.excerpt,
           contentHtml: it.contentHtml,
           featuredImage: it.featuredImage,
+          videoUrl: it.videoUrl,
           category: it.category,
           tags: it.tags,
+          author: it.author,
           seoTitle: it.seoTitle,
           seoDescription: it.seoDescription,
+          showInFooter: it.showInFooter,
+          createdAt: it.createdAt,
           publishedAt: it.publishedAt,
           updatedAt: it.updatedAt,
         })),
@@ -3479,6 +3484,7 @@ async function startServer() {
           mailgunRegion: emailSettingsConfig.mailgunRegion,
           updatedAt: emailSettingsConfig.updatedAt,
         },
+        emailTemplates: emailTemplatesConfig as unknown as Record<string, { id: string; [key: string]: any }>,
         authMethods: {
           emailPasswordEnabled: authMethodsConfig.emailPasswordEnabled,
           registrationEnabled: authMethodsConfig.registrationEnabled,
@@ -5757,9 +5763,13 @@ async function startServer() {
             authEmailRestored = true;
           }
         }
+        if (loaded.emailTemplates && (!hadAuthEmailAtBoot || Number(loaded.emailSettings?.updatedAt || 0) >= Number(emailSettingsConfig.updatedAt || 0))) {
+          emailTemplatesConfig = sanitizeEmailTemplates(loaded.emailTemplates, emailTemplatesConfig);
+          authEmailRestored = true;
+        }
         if (authEmailRestored) {
           saveAuthEmailConfig();
-          console.log(`[DB Restore] Restored email & auth settings from ${engine.toUpperCase()}`);
+          console.log(`[DB Restore] Restored email, templates & auth settings from ${engine.toUpperCase()}`);
         }
 
         // 1c. CMS pages & posts

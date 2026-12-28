@@ -2,6 +2,8 @@
 
 All-in-one Node.js + React/Vite platform featuring a PDF editor, Word studio, 72-format converter, background remover, image resizer, CMS pages & blog posts, drag-and-drop navigation menu builder, 7-day vault, optional PHP/MySQL export bundle, and multi-database sync (MySQL/MariaDB, PostgreSQL, and Node.js local JSON/CSV/SQL backups).
 
+> **Complete SQL Schema:** See [`database-schema.sql`](./database-schema.sql) for ready-to-run `CREATE TABLE` and example `SELECT` / `UPDATE` queries covering every website option (colors, fonts, header menu, footer links, logo & selected login/popup designs, top bar, popup box, tool SEO overrides, posts & pages SEO, ad slots, AdSense/`ads.txt`, SSL, email templates, auth methods, users, and store data).
+
 ---
 
 ## Quick Start (Local Development)
