@@ -183,6 +183,19 @@ CREATE TABLE IF NOT EXISTS ads_txt_entries (
   updated_at BIGINT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 9b. Complete Google Ads settings table (master toggle, publisher IDs, ads.txt, slot counts & units)
+CREATE TABLE IF NOT EXISTS google_ads_settings (
+  id VARCHAR(32) NOT NULL PRIMARY KEY,
+  enabled TINYINT(1) NOT NULL DEFAULT 0,
+  publisher_client_id VARCHAR(64) NOT NULL DEFAULT '',
+  publisher_pub_id VARCHAR(64) NOT NULL DEFAULT '',
+  ads_txt_content LONGTEXT NULL,
+  enabled_slots_count INT NOT NULL DEFAULT 0,
+  total_slots_count INT NOT NULL DEFAULT 0,
+  ad_slots_json LONGTEXT NULL,
+  updated_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 10. Non-secret email provider settings
 CREATE TABLE IF NOT EXISTS email_settings (
   id VARCHAR(32) NOT NULL PRIMARY KEY,
@@ -413,9 +426,15 @@ CREATE TABLE IF NOT EXISTS admin_settings (
 -- View footer links:
 -- SELECT sort_order, label, url FROM footer_links ORDER BY sort_order;
 
--- View AdSense, ads.txt & ad slots:
--- SELECT adsense_enabled, adsense_client_id, ads_txt_content FROM ads_txt_entries WHERE id = 'primary';
--- SELECT id, label, enabled, slot_id, format, house_title FROM ad_slots;
+-- View all Google Ads / AdSense data, ads.txt & individual ad slots:
+-- SELECT enabled, publisher_client_id, publisher_pub_id, enabled_slots_count, total_slots_count, ads_txt_content FROM google_ads_settings WHERE id = 'primary';
+-- SELECT id, label, shortcode, enabled, slot_id, format, full_width_responsive, house_title, house_url FROM ad_slots;
+
+-- Update Google Ads publisher ID & ads.txt (example):
+-- UPDATE google_ads_settings SET enabled = 1, publisher_client_id = 'ca-pub-XXXXXXXXXXXXXXXX', publisher_pub_id = 'pub-XXXXXXXXXXXXXXXX', ads_txt_content = 'google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0', updated_at = UNIX_TIMESTAMP() * 1000 WHERE id = 'primary';
+
+-- Update an individual ad slot (example):
+-- UPDATE ad_slots SET enabled = 1, slot_id = '1234567890', format = 'horizontal', updated_at = UNIX_TIMESTAMP() * 1000 WHERE id = 'header_below';
 
 -- View email template colors & fonts:
 -- SELECT id, layout, font_family, brand_color, bg_color, card_bg_color, text_color, subject FROM email_templates;

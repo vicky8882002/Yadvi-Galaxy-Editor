@@ -467,6 +467,18 @@ export async function syncFullSchemaToMysql(
       updated_at BIGINT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
+    `CREATE TABLE IF NOT EXISTS google_ads_settings (
+      id VARCHAR(32) NOT NULL PRIMARY KEY,
+      enabled TINYINT(1) NOT NULL DEFAULT 0,
+      publisher_client_id VARCHAR(64) NOT NULL DEFAULT '',
+      publisher_pub_id VARCHAR(64) NOT NULL DEFAULT '',
+      ads_txt_content LONGTEXT NULL,
+      enabled_slots_count INT NOT NULL DEFAULT 0,
+      total_slots_count INT NOT NULL DEFAULT 0,
+      ad_slots_json LONGTEXT NULL,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
     `CREATE TABLE IF NOT EXISTS email_settings (
       id VARCHAR(32) NOT NULL PRIMARY KEY,
       active_provider VARCHAR(64) NOT NULL DEFAULT 'preview_outbox',
@@ -983,6 +995,33 @@ export async function syncFullSchemaToMysql(
   );
   rowCounts.ads_txt_entries = 1;
 
+  // 9b. google_ads_settings (complete Google Ads / AdSense / ads.txt / slots store)
+  const pubIdOnly = str(sc.adsenseClientId || '', 64).replace(/^ca-/i, '');
+  const enabledSlotsCount = adSlots.filter((s) => s && s.enabled).length;
+  await conn.execute(
+    `INSERT INTO google_ads_settings (
+      id, enabled, publisher_client_id, publisher_pub_id, ads_txt_content,
+      enabled_slots_count, total_slots_count, ad_slots_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      enabled=VALUES(enabled), publisher_client_id=VALUES(publisher_client_id),
+      publisher_pub_id=VALUES(publisher_pub_id), ads_txt_content=VALUES(ads_txt_content),
+      enabled_slots_count=VALUES(enabled_slots_count), total_slots_count=VALUES(total_slots_count),
+      ad_slots_json=VALUES(ad_slots_json), updated_at=VALUES(updated_at);`,
+    [
+      'primary',
+      sc.adsenseEnabled ? 1 : 0,
+      str(sc.adsenseClientId, 64),
+      pubIdOnly,
+      str(sc.adsTxtContent || ''),
+      enabledSlotsCount,
+      adSlots.length,
+      safeJson(adSlots),
+      siteUpdated,
+    ]
+  );
+  rowCounts.google_ads_settings = 1;
+
   // 10. email_settings (non-secret fields ONLY)
   await conn.execute(
     `INSERT INTO email_settings (id, active_provider, from_name, from_email, reply_to, smtp_host, smtp_port, smtp_secure, mailgun_domain, mailgun_region, updated_at)
@@ -1417,6 +1456,12 @@ export async function syncFullSchemaToPostgres(
       id TEXT PRIMARY KEY, adsense_enabled BOOLEAN NOT NULL DEFAULT FALSE, adsense_client_id TEXT NOT NULL DEFAULT '',
       ads_txt_content TEXT, ad_slots_json TEXT, updated_at BIGINT NOT NULL
     );`,
+    `CREATE TABLE IF NOT EXISTS google_ads_settings (
+      id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT FALSE, publisher_client_id TEXT NOT NULL DEFAULT '',
+      publisher_pub_id TEXT NOT NULL DEFAULT '', ads_txt_content TEXT,
+      enabled_slots_count INT NOT NULL DEFAULT 0, total_slots_count INT NOT NULL DEFAULT 0,
+      ad_slots_json TEXT, updated_at BIGINT NOT NULL
+    );`,
     `CREATE TABLE IF NOT EXISTS email_settings (
       id TEXT PRIMARY KEY, active_provider TEXT NOT NULL DEFAULT 'preview_outbox', from_name TEXT NOT NULL DEFAULT '',
       from_email TEXT NOT NULL DEFAULT '', reply_to TEXT NOT NULL DEFAULT '', smtp_host TEXT NOT NULL DEFAULT '',
@@ -1750,6 +1795,26 @@ export async function syncFullSchemaToPostgres(
     ['primary', Boolean(sc.adsenseEnabled), str(sc.adsenseClientId, 64), str(sc.adsTxtContent || ''), safeJson(adSlots), siteUpdated]
   );
   rowCounts.ads_txt_entries = 1;
+
+  // 9b. google_ads_settings
+  const pubIdOnlyPg = str(sc.adsenseClientId || '', 64).replace(/^ca-/i, '');
+  const enabledSlotsCountPg = adSlots.filter((s) => s && s.enabled).length;
+  await client.query(
+    `INSERT INTO google_ads_settings (
+      id, enabled, publisher_client_id, publisher_pub_id, ads_txt_content,
+      enabled_slots_count, total_slots_count, ad_slots_json, updated_at
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    ON CONFLICT (id) DO UPDATE SET
+      enabled=EXCLUDED.enabled, publisher_client_id=EXCLUDED.publisher_client_id,
+      publisher_pub_id=EXCLUDED.publisher_pub_id, ads_txt_content=EXCLUDED.ads_txt_content,
+      enabled_slots_count=EXCLUDED.enabled_slots_count, total_slots_count=EXCLUDED.total_slots_count,
+      ad_slots_json=EXCLUDED.ad_slots_json, updated_at=EXCLUDED.updated_at;`,
+    [
+      'primary', Boolean(sc.adsenseEnabled), str(sc.adsenseClientId, 64), pubIdOnlyPg,
+      str(sc.adsTxtContent || ''), enabledSlotsCountPg, adSlots.length, safeJson(adSlots), siteUpdated,
+    ]
+  );
+  rowCounts.google_ads_settings = 1;
 
   // 10. email_settings
   await client.query(
@@ -2286,6 +2351,31 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
     // table may not exist yet
   }
 
+  // Dedicated google_ads_settings overlay (overrides ads_txt_entries if newer)
+  try {
+    const [rows] = (await conn.execute(
+      `SELECT enabled, publisher_client_id, ads_txt_content, ad_slots_json, updated_at FROM google_ads_settings WHERE id = ? LIMIT 1`,
+      ['primary']
+    )) as any;
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (row) {
+      const slots = safeParseJson<Array<Record<string, any>> | null>(row.ad_slots_json, null);
+      const rowUpdated = num(row.updated_at, 0);
+      if (!out.adsTxtEntry || rowUpdated >= out.adsTxtEntry.updatedAt) {
+        out.adsTxtEntry = {
+          adsenseEnabled: parseBool(row.enabled),
+          adsenseClientId: String(row.publisher_client_id ?? ''),
+          adsTxtContent: String(row.ads_txt_content ?? ''),
+          adSlots: loadedAdSlots || (Array.isArray(slots) ? slots : undefined),
+          updatedAt: rowUpdated,
+        };
+      }
+      out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
   try {
     const [rows] = (await conn.execute(
       `SELECT active_provider, from_name, from_email, reply_to, smtp_host, smtp_port, smtp_secure, mailgun_domain, mailgun_region, updated_at FROM email_settings WHERE id = ? LIMIT 1`,
@@ -2760,6 +2850,30 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
         adSlots: loadedAdSlots || (Array.isArray(slots) ? slots : undefined),
         updatedAt: num(row.updated_at, 0),
       };
+      out.hasAnyData = true;
+    }
+  } catch {
+    // skip
+  }
+
+  try {
+    const r = await client.query(
+      `SELECT enabled, publisher_client_id, ads_txt_content, ad_slots_json, updated_at FROM google_ads_settings WHERE id = $1 LIMIT 1`,
+      ['primary']
+    );
+    const row = r.rows[0];
+    if (row) {
+      const slots = safeParseJson<Array<Record<string, any>> | null>(row.ad_slots_json, null);
+      const rowUpdated = num(row.updated_at, 0);
+      if (!out.adsTxtEntry || rowUpdated >= out.adsTxtEntry.updatedAt) {
+        out.adsTxtEntry = {
+          adsenseEnabled: parseBool(row.enabled),
+          adsenseClientId: String(row.publisher_client_id ?? ''),
+          adsTxtContent: String(row.ads_txt_content ?? ''),
+          adSlots: loadedAdSlots || (Array.isArray(slots) ? slots : undefined),
+          updatedAt: rowUpdated,
+        };
+      }
       out.hasAnyData = true;
     }
   } catch {

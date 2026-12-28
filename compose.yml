@@ -19,6 +19,9 @@ services:
       PG_PORT: ${PG_PORT:-5432}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Note: container runs as non-root `node` (UID 1000:1000).
+    # Before first start on Linux host, run:
+    #   mkdir -p ./data/backups/archive ./tmp_vault && sudo chown -R 1000:1000 ./data ./tmp_vault
     volumes:
       - ./data:/app/data
       - ./tmp_vault:/app/tmp_vault

@@ -365,7 +365,7 @@ if (dataResolved.fallbackUsed) {
   dataDirWritable = false;
   const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
   const gid = typeof process.getgid === 'function' ? process.getgid() : uid;
-  storagePermissionWarning = `Server cannot write to "${dataResolved.primary}" (EACCES). Using temporary writable folder "${DATA_DIR}" so MySQL/PostgreSQL sync and settings keep working. Fix on your server: chown -R ${uid}:${gid} "${dataResolved.primary}"`;
+  storagePermissionWarning = `Container cannot write to "${dataResolved.primary}" (EACCES). Using temporary writable folder "${DATA_DIR}" so MySQL/PostgreSQL sync and settings keep working safely. On your host server run: mkdir -p ./data/backups/archive ./tmp_vault && chown -R ${uid}:${gid} ./data ./tmp_vault (or inside the container mount: chown -R ${uid}:${gid} "${dataResolved.primary}").`;
 }
 const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
 const SITE_CONFIG_FILE = path.resolve(DATA_DIR, 'site_config.json');
