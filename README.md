@@ -129,19 +129,24 @@ Copy `.env.example` to `.env` and fill in only the variables you need. Never com
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
+| `DB_CLIENT` | Optional | auto-detect | Set `mysql`, `mariadb`, `postgres`, `postgresql`, `sqlite`, or `json` to explicitly choose the preferred engine |
 | `DB_HOST` | For env MySQL | `mysql` (in Compose) | MySQL/MariaDB hostname |
 | `DB_PORT` | No | `3306` | MySQL/MariaDB TCP port |
-| `DB_NAME` | For MySQL | `yadvi_galaxy` | Database name (must exist before connecting) |
+| `DB_NAME` (or `DB_DATABASE`) | For MySQL | `yadvi_galaxy` | Database name (must exist before connecting) |
 | `DB_USER` | For MySQL | `yadvi` | MySQL username |
-| `DB_PASS` | For MySQL | — | MySQL password (used as fallback when a sync target leaves password blank) |
+| `DB_PASS` (or `DB_PASSWORD`) | For MySQL | — | MySQL password (never stored in JSON; used as fallback when a sync target leaves password blank) |
+| `DB_SSL` | No | `false` | Set `true` to enforce TLS/SSL for MySQL connections |
 | `DB_ROOT_PASS` | Only for `--profile mysql` / `all-db` | — | MariaDB root password on container init |
 | `DB_HOST_PORT` | No | `3306` | Host port exposed for Compose MariaDB |
 | `PG_HOST` | For env PostgreSQL | `postgres` (in Compose) | PostgreSQL hostname |
 | `PG_PORT` | No | `5432` | PostgreSQL TCP port |
-| `PG_DATABASE` | For PostgreSQL | `yadvi_galaxy` | PostgreSQL database name |
+| `PG_DATABASE` (or `PG_NAME`) | For PostgreSQL | `yadvi_galaxy` | PostgreSQL database name |
 | `PG_USER` | For PostgreSQL | `yadvi` | PostgreSQL username |
-| `PG_PASSWORD` | For PostgreSQL | — | PostgreSQL password (used as fallback when a sync target leaves password blank) |
+| `PG_PASSWORD` (or `PG_PASS`) | For PostgreSQL | — | PostgreSQL password (never stored in JSON; used as fallback when a sync target leaves password blank) |
+| `PG_SSL` | No | `false` | Set `true` to enforce TLS/SSL for PostgreSQL connections |
 | `PG_HOST_PORT` | No | `5432` | Host port exposed for Compose PostgreSQL |
+
+> **Automatic `.env` Database Detection:** When `DB_HOST`, `DB_NAME` (or `DB_DATABASE`), and `DB_USER` are set in server `.env`, the server automatically registers and enables the MySQL/MariaDB target (`mysql-env`), displays **MYSQL / MARIADB** in the Database Hub, runs a non-blocking connection check + initial snapshot sync on startup, and shows live status (latency or exact failure error) inside **Admin → PHP / DB Download**. Local JSON files remain active alongside MySQL/PostgreSQL as a fast cache and automatic failover store. (Same automatic detection applies to `PG_*` variables for PostgreSQL.)
 
 ### OAuth & Email (Optional)
 
@@ -193,8 +198,9 @@ The **Test Connection** button now reports the exact error code, non-empty messa
 | `ER_NO_SUCH_TABLE` | Chosen source DB has never been synced to | Switch Source Database to `Primary Node.js Store (Live)` and sync TO the DB once first |
 | `ENOTFOUND` / `EAI_AGAIN` | Typo in hostname or DNS unavailable | Check spelling or use IP / Compose service name (`mysql` or `postgres`) |
 | `ETIMEDOUT` | Firewall or Remote MySQL allowlist blocking port `3306` | Allow inbound TCP `3306` and whitelist the app server IP in cPanel/DirectAdmin Remote MySQL |
+| `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` | MySQL 8+/9+ using `sha256_password` or `caching_sha2_password` without TLS | Handled automatically: the server now tries opportunistic TLS first (encrypted) and falls back to `allowPublicKeyRetrieval: true` when the MySQL server does not support TLS. For maximum security, enable TLS on your MySQL server and set `DB_SSL=true`. |
 | `ER_NOT_SUPPORTED_AUTH_MODE` | Incompatible MySQL password plugin | Use MariaDB 11 or switch user to a compatible password auth plugin |
-| SSL / TLS errors | SSL enabled on non-TLS local DB, or disabled on TLS-required cloud DB | Toggle **Require SSL/TLS** in the target form |
+| SSL / TLS errors | SSL enabled on non-TLS local DB, or disabled on TLS-required cloud DB | Toggle **Require SSL/TLS** in the target form (or `DB_SSL` / `PG_SSL` in `.env`) |
 
 ### Compose `DB_HOST` override note
 
@@ -208,3 +214,41 @@ In `compose.yml`, `DB_HOST: ${DB_HOST:-mysql}` ensures `--profile mysql` works o
 - Saved database target passwords stay exclusively on the server and are never returned in API responses or error diagnostics.
 - SQL sync operations use parameterized queries, and admin routes require authenticated administrator sessions.
 - Mount `./data` and `./tmp_vault` as persistent volumes (or set `YADVI_DATA_DIR` / `YADVI_VAULT_DIR` outside the Git directory) so deployments never erase accounts, sessions, settings, or backups.
+
+---
+
+## Database Hub, 30-Day Rotating Backups, Restore & Auto-Failover
+
+Open **Admin Panel → PHP / DB Download** to manage backups, cross-engine mirroring, and disaster recovery:
+
+- **Auto-Backup & Safe Upgrade / Sync DB:** Creates a `pre_upgrade` safety backup before syncing all enabled targets—recommended before pulling GitHub updates or deploying upgrades.
+- **30-Day Rotating Archive:** Automatic daily 24-hour snapshots are kept on a rolling 30-day cycle inside `/data/backups/`.
+- **Whole-Store Export & Import (`.JSON` & `.CSV`):** Download or upload a full snapshot (user password hashes and secret reset tokens are excluded for security).
+- **Granular Compare & Restore Wizard:**
+  - Choose **Whole Database** or a **Single Table**.
+  - Choose **Replace**, **Merge**, or **Add as New Query** (position: Start / Middle / End).
+  - Previews diffs before writing and automatically saves a `pre_restore` safety backup first.
+- **Auto-Failover & Recovery Sync:** Monitors active database health; if an external database goes down, traffic automatically falls back to the local store and resyncs when the repaired database returns.
+- **Hosting Setup Guides & PHP Bundle:** Includes step-by-step `.env` procedures for cPanel, DirectAdmin, CWP7, aaPanel, Docker Compose, Plesk/VPS, and Railway/Render/Coolify, plus downloadable Complete ZIP and Illustrated Manual PDF.
+
+---
+
+## Monetization, Multi-Currency, Ads.txt & Admin Notes
+
+- **Default Currency Switching & Automatic Price Conversion:**
+  - Change the default currency **only** in **Admin → E-commerce → Currencies** by clicking **Set Default** (the currency code and symbol fields in the Rules tab are read-only to prevent drift).
+  - The confirmation modal previews real conversions from your store's first paid plan and first product, converts all subscription plans, shop products, compare prices, per-product subscription overrides, and one-time unlock prices when confirmed, and syncs the storefront/top bar immediately.
+  - Supports daily live FX rate sync (ExchangeRate-API Open Access with jsDelivr fallback) plus manual per-currency activation/deactivation and rate overrides.
+- **E-Commerce & Download Gate:** Supports free daily/weekly/monthly download quotas (1–5+), low-size/KB downloads vs. HD/high-compression paid unlocks, subscription plans, **per-product subscription overrides**, and an isolated **Admin Customer Order Sandbox**.
+- **Google AdSense (`ads.txt`):** Manage and verify your publisher entry under **Admin → Ads.txt** so Google AdSense and other ad networks can validate `/ads.txt`.
+- **Storefront Bar, Translator & Popup Builder:** Top bar with welcome/offer text, Google Translate switcher, sign-in, cart button, and currency switcher; popup builder with editor options and 200 styles.
+- **Admin Refresh Control:** Manual refresh plus optional 1-hour auto-refresh toggle (ON/OFF) to prevent continuous re-fetching.
+- **Legal Pages:** Includes India & GDPR-aware Privacy Policy, Terms & Conditions, **no-refund policy**, **30-day file auto-deletion** (no recovery once deleted), and copyright/piracy takedown rights upon complaint.
+
+---
+
+## Syncing Updates to GitHub
+
+1. Commit all source files (including `README.md`, `.gitignore`, `.dockerignore`, and `src/data/`). Never commit `.env` or `/data/`.
+2. Use the GitHub panel in AI Studio to push/sync changes, then pull on your server and run `Auto-Backup & Safe Upgrade / Sync DB` if upgrading an existing deployment.
+
