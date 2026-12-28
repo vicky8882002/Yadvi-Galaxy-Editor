@@ -112,6 +112,32 @@ interface DbHubOverview {
   vaultFileCount: number;
   failoverEnabled: boolean;
   enabledExternalTargets: number;
+  envDetected?: {
+    dbClient: string;
+    preferredEngine: 'mysql' | 'postgresql' | 'nodejs';
+    mysqlConfigured: boolean;
+    mysqlHost: string;
+    mysqlPort: number;
+    mysqlDatabase: string;
+    mysqlUser: string;
+    mysqlSsl: boolean;
+    mysqlHasPassword: boolean;
+    postgresConfigured: boolean;
+    postgresHost: string;
+    postgresPort: number;
+    postgresDatabase: string;
+    postgresUser: string;
+    postgresSsl: boolean;
+    postgresHasPassword: boolean;
+  };
+  envStartupStatus?: {
+    checkedAt: number;
+    engine: 'mysql' | 'postgresql';
+    ok: boolean;
+    message: string;
+    latencyMs: number;
+    hints?: string[];
+  } | null;
   dbStatus: DbSyncStatusResponse;
 }
 
@@ -450,7 +476,9 @@ export function AdminPhpExportPanel({
   );
 
   const hydrateTargetCards = (status: DbSyncStatusResponse) => {
-    const my = status.targets.find((t: PublicDbSyncTarget) => t.engine === 'mysql');
+    const my =
+      status.targets.find((t: PublicDbSyncTarget) => t.engine === 'mysql' && t.enabled && t.host) ||
+      status.targets.find((t: PublicDbSyncTarget) => t.engine === 'mysql');
     if (my) {
       setMysqlTargetId(my.id);
       setMysqlAutoMirror(Boolean(my.autoSync && my.enabled));
@@ -462,7 +490,9 @@ export function AdminPhpExportPanel({
       setMysqlPass(my.hasPassword ? '********' : '');
       setMysqlSsl(Boolean(my.ssl));
     }
-    const pg = status.targets.find((t: PublicDbSyncTarget) => t.engine === 'postgresql');
+    const pg =
+      status.targets.find((t: PublicDbSyncTarget) => t.engine === 'postgresql' && t.enabled && t.host) ||
+      status.targets.find((t: PublicDbSyncTarget) => t.engine === 'postgresql');
     if (pg) {
       setPgTargetId(pg.id);
       setPgAutoMirror(Boolean(pg.autoSync && pg.enabled));
@@ -1056,6 +1086,38 @@ export function AdminPhpExportPanel({
             </div>
           </div>
         </div>
+
+        {(hub?.envDetected?.mysqlConfigured || hub?.envDetected?.postgresConfigured) && (
+          <div
+            className={`rounded-lg border px-3.5 py-2.5 text-[11.5px] flex flex-wrap items-center justify-between gap-2 ${
+              hub.envStartupStatus?.ok === false
+                ? 'border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200'
+                : 'border-[#9fd3ae] bg-[#edf9f0] text-[#163822] dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200'
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              {hub.envStartupStatus?.ok === false ? (
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#216e39] dark:text-emerald-400" />
+              )}
+              <div>
+                <div className="font-semibold">
+                  {hub.envDetected.mysqlConfigured
+                    ? `Server .env MySQL detected (${hub.envDetected.mysqlHost}:${hub.envDetected.mysqlPort} / ${hub.envDetected.mysqlDatabase})`
+                    : `Server .env PostgreSQL detected (${hub.envDetected.postgresHost}:${hub.envDetected.postgresPort} / ${hub.envDetected.postgresDatabase})`}
+                  {hub.envStartupStatus?.ok === true && ` · Connected (${hub.envStartupStatus.latencyMs}ms)`}
+                  {hub.envStartupStatus?.ok === false && ' · Connection failed (falling back to local JSON store)'}
+                </div>
+                <div className="opacity-85">
+                  {hub.envStartupStatus?.ok === false
+                    ? hub.envStartupStatus.message
+                    : 'Your .env database target is automatically loaded and synced; local JSON files remain active as a fast cache and failover mirror.'}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* ==================== CARD 2: MULTI-ENGINE AUTO-SYNC & DISASTER RESTORE (Screenshots 2 & 3) ==================== */}

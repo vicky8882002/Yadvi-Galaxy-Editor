@@ -341,12 +341,169 @@ export function normalizeDbSyncTarget(raw: any, existing?: DbSyncTarget): DbSync
   };
 }
 
+export interface EnvDbEndpointConfig {
+  configured: boolean;
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  ssl: boolean;
+  hasPassword: boolean;
+}
+
+export interface EnvDbConfig {
+  dbClient: string;
+  preferredEngine: 'mysql' | 'postgresql' | 'nodejs';
+  mysql: EnvDbEndpointConfig;
+  postgres: EnvDbEndpointConfig;
+}
+
+function parseEnvBool(raw: string | undefined): boolean {
+  const v = (raw || '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on' || v === 'require' || v === 'required';
+}
+
+export function getEnvDbConfig(): EnvDbConfig {
+  const dbClient = (process.env.DB_CLIENT || '').trim().toLowerCase();
+  const mysqlHost = (process.env.DB_HOST || '').trim();
+  const mysqlPort = Number(process.env.DB_PORT) || 3306;
+  const mysqlDb = (process.env.DB_NAME || process.env.DB_DATABASE || '').trim();
+  const mysqlUser = (process.env.DB_USER || '').trim();
+  const mysqlPass = (process.env.DB_PASS || process.env.DB_PASSWORD || '').trim();
+  const mysqlSsl = parseEnvBool(process.env.DB_SSL);
+  const mysqlConfigured = Boolean(mysqlHost && mysqlDb && mysqlUser);
+
+  const pgHost = (process.env.PG_HOST || '').trim();
+  const pgPort = Number(process.env.PG_PORT) || 5432;
+  const pgDb = (process.env.PG_DATABASE || process.env.PG_NAME || '').trim();
+  const pgUser = (process.env.PG_USER || '').trim();
+  const pgPass = (process.env.PG_PASSWORD || process.env.PG_PASS || '').trim();
+  const pgSsl = parseEnvBool(process.env.PG_SSL);
+  const pgConfigured = Boolean(pgHost && pgDb && pgUser);
+
+  let preferredEngine: 'mysql' | 'postgresql' | 'nodejs' = 'nodejs';
+  if ((dbClient === 'mysql' || dbClient === 'mariadb') && mysqlConfigured) {
+    preferredEngine = 'mysql';
+  } else if ((dbClient === 'postgres' || dbClient === 'postgresql') && pgConfigured) {
+    preferredEngine = 'postgresql';
+  } else if (dbClient === 'sqlite' || dbClient === 'json' || dbClient === 'nodejs') {
+    preferredEngine = 'nodejs';
+  } else if (mysqlConfigured) {
+    preferredEngine = 'mysql';
+  } else if (pgConfigured) {
+    preferredEngine = 'postgresql';
+  }
+
+  return {
+    dbClient,
+    preferredEngine,
+    mysql: {
+      configured: mysqlConfigured,
+      host: mysqlHost,
+      port: mysqlPort,
+      database: mysqlDb,
+      user: mysqlUser,
+      ssl: mysqlSsl,
+      hasPassword: Boolean(mysqlPass),
+    },
+    postgres: {
+      configured: pgConfigured,
+      host: pgHost,
+      port: pgPort,
+      database: pgDb,
+      user: pgUser,
+      ssl: pgSsl,
+      hasPassword: Boolean(pgPass),
+    },
+  };
+}
+
+function applyEnvDbTargets(targets: DbSyncTarget[]): DbSyncTarget[] {
+  const envCfg = getEnvDbConfig();
+  const next = [...targets];
+
+  if (envCfg.mysql.configured && envCfg.dbClient !== 'sqlite' && envCfg.dbClient !== 'json') {
+    const existingIdx = next.findIndex((t) => t.engine === 'mysql');
+    if (existingIdx >= 0) {
+      const existing = next[existingIdx];
+      if (!existing.host || !existing.database || !existing.user) {
+        next[existingIdx] = {
+          ...existing,
+          host: existing.host || envCfg.mysql.host,
+          port: existing.port || envCfg.mysql.port,
+          database: existing.database || envCfg.mysql.database,
+          user: existing.user || envCfg.mysql.user,
+          ssl: existing.ssl || envCfg.mysql.ssl,
+          enabled: existing.enabled || true,
+          autoSync: existing.autoSync || true,
+        };
+      }
+    } else {
+      next.push(
+        normalizeDbSyncTarget({
+          id: 'mysql-env',
+          label: 'MySQL / MariaDB (.env)',
+          engine: 'mysql',
+          enabled: true,
+          autoSync: true,
+          host: envCfg.mysql.host,
+          port: envCfg.mysql.port,
+          database: envCfg.mysql.database,
+          user: envCfg.mysql.user,
+          ssl: envCfg.mysql.ssl,
+          lastSyncMessage: 'Configured from server .env variables.',
+        })
+      );
+    }
+  }
+
+  if (envCfg.postgres.configured && envCfg.dbClient !== 'sqlite' && envCfg.dbClient !== 'json') {
+    const existingIdx = next.findIndex((t) => t.engine === 'postgresql');
+    if (existingIdx >= 0) {
+      const existing = next[existingIdx];
+      if (!existing.host || !existing.database || !existing.user) {
+        next[existingIdx] = {
+          ...existing,
+          host: existing.host || envCfg.postgres.host,
+          port: existing.port || envCfg.postgres.port,
+          database: existing.database || envCfg.postgres.database,
+          user: existing.user || envCfg.postgres.user,
+          ssl: existing.ssl || envCfg.postgres.ssl,
+          enabled: existing.enabled || true,
+          autoSync: existing.autoSync || true,
+        };
+      }
+    } else {
+      next.push(
+        normalizeDbSyncTarget({
+          id: 'postgresql-env',
+          label: 'PostgreSQL (.env)',
+          engine: 'postgresql',
+          enabled: true,
+          autoSync: true,
+          host: envCfg.postgres.host,
+          port: envCfg.postgres.port,
+          database: envCfg.postgres.database,
+          user: envCfg.postgres.user,
+          ssl: envCfg.postgres.ssl,
+          lastSyncMessage: 'Configured from server .env variables.',
+        })
+      );
+    }
+  }
+
+  return next;
+}
+
 export function loadDbSyncStore(dataDir: string): DbSyncStore {
   try {
     const f = dbSyncFile(dataDir);
-    if (!fs.existsSync(f)) return createDefaultDbSync();
+    if (!fs.existsSync(f)) {
+      const def = createDefaultDbSync();
+      return { ...def, targets: applyEnvDbTargets(def.targets) };
+    }
     const raw = JSON.parse(fs.readFileSync(f, 'utf8'));
-    const targets: DbSyncTarget[] = [];
+    let targets: DbSyncTarget[] = [];
 
     if (Array.isArray(raw?.targets)) {
       for (const item of raw.targets.slice(0, MAX_DB_TARGETS)) {
@@ -384,6 +541,7 @@ export function loadDbSyncStore(dataDir: string): DbSyncStore {
     if (!targets.some((t) => t.id === 'local-nodejs-primary')) {
       targets.unshift(createDefaultNodeTarget());
     }
+    targets = applyEnvDbTargets(targets);
 
     const schedRaw = raw?.schedule || {};
     const schedule: DbSyncScheduleConfig = {
@@ -413,7 +571,8 @@ export function loadDbSyncStore(dataDir: string): DbSyncStore {
       lastSyncSummary: String(raw?.lastSyncSummary || 'Ready.'),
     };
   } catch {
-    return createDefaultDbSync();
+    const def = createDefaultDbSync();
+    return { ...def, targets: applyEnvDbTargets(def.targets) };
   }
 }
 
@@ -426,7 +585,12 @@ export function saveDbSyncStore(dataDir: string, store: DbSyncStore): void {
 }
 
 export function toPublicDbSyncTarget(t: DbSyncTarget): PublicDbSyncTarget {
-  const envPassName = t.engine === 'postgresql' ? 'PG_PASSWORD' : 'DB_PASS';
+  const hasEnvPass =
+    t.engine === 'postgresql'
+      ? Boolean((process.env.PG_PASSWORD || process.env.PG_PASS || '').trim())
+      : t.engine === 'mysql'
+        ? Boolean((process.env.DB_PASS || process.env.DB_PASSWORD || '').trim())
+        : false;
   return {
     id: t.id,
     label: t.label,
@@ -439,8 +603,7 @@ export function toPublicDbSyncTarget(t: DbSyncTarget): PublicDbSyncTarget {
     database: t.database,
     user: t.user,
     ssl: t.ssl,
-    hasPassword:
-      t.engine === 'nodejs' ? false : Boolean(t.password || (process.env[envPassName] || '').trim()),
+    hasPassword: t.engine === 'nodejs' ? false : Boolean(t.password || hasEnvPass),
     localFolder: t.localFolder,
     formats: t.formats,
     builtIn: t.builtIn,
@@ -1090,6 +1253,10 @@ function formatDbError(
     hints.push(
       `The "admin_settings" table is missing in "${target.database}". Sync TO this database once first or import php-website/schema.sql.`
     );
+  } else if (upperCode === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' || upperMsg.includes('PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED') || upperMsg.includes('RSA PUBLIC KEY')) {
+    hints.push(
+      `MySQL requested sha256_password / caching_sha2_password RSA public key authentication. Enable "Require TLS/SSL" for encrypted auth (recommended), or retry after saving to use automatic TLS / allowPublicKeyRetrieval fallback.`
+    );
   } else if (upperCode === 'ER_NOT_SUPPORTED_AUTH_MODE') {
     hints.push(
       `MySQL authentication plugin is incompatible. Update the user password plugin or use MariaDB 11 / mysql_native_password.`
@@ -1110,6 +1277,85 @@ function formatDbError(
       : rawMessage;
 
   return { message: message.slice(0, 320), errorCode: code, hints };
+}
+
+function isMysqlTlsFallbackError(err: unknown): boolean {
+  const { code, message } = extractRawDbErrorDetails(err);
+  const upperCode = code.toUpperCase();
+  const upperMsg = message.toUpperCase();
+  // Never fall back to plaintext for real auth, missing database, or network-unreachable errors.
+  if (
+    upperCode === 'ER_ACCESS_DENIED_ERROR' ||
+    upperCode === 'ER_BAD_DB_ERROR' ||
+    upperCode === 'ECONNREFUSED' ||
+    upperCode === 'ENOTFOUND' ||
+    upperCode === 'EAI_AGAIN' ||
+    upperCode === 'ETIMEDOUT' ||
+    upperMsg.includes('ACCESS DENIED')
+  ) {
+    return false;
+  }
+  return (
+    upperCode === 'HANDSHAKE_NO_SSL_SUPPORT' ||
+    upperCode === 'SERVER_DOES_NOT_SUPPORT_SSL' ||
+    upperCode === 'HANDSHAKE_SSL_ERROR' ||
+    upperCode === 'PROTOCOL_CONNECTION_LOST' ||
+    upperCode === 'ECONNRESET' ||
+    upperMsg.includes('DOES NOT SUPPORT SSL') ||
+    upperMsg.includes('NO_SSL_SUPPORT') ||
+    upperMsg.includes('SSL CONNECTION ERROR') ||
+    upperMsg.includes('WRONG VERSION NUMBER') ||
+    upperMsg.includes('SSL') ||
+    upperMsg.includes('TLS')
+  );
+}
+
+async function openMysqlConnection(options: {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+  ssl: boolean;
+  connectTimeout?: number;
+}): Promise<{ conn: mysql.Connection; mode: 'tls' | 'tls-auto' | 'plain-public-key' }> {
+  const base: mysql.ConnectionOptions = {
+    host: options.host,
+    port: options.port,
+    user: options.user,
+    password: options.password,
+    database: options.database,
+    connectTimeout: options.connectTimeout ?? 6000,
+  };
+
+  if (options.ssl) {
+    const conn = await mysql.createConnection({
+      ...base,
+      ssl: { rejectUnauthorized: false },
+    });
+    return { conn, mode: 'tls' };
+  }
+
+  // First try opportunistic TLS (encrypted & natively satisfies sha256_password / caching_sha2_password).
+  try {
+    const conn = await mysql.createConnection({
+      ...base,
+      ssl: { rejectUnauthorized: false },
+    });
+    return { conn, mode: 'tls-auto' };
+  } catch (tlsErr) {
+    if (!isMysqlTlsFallbackError(tlsErr)) {
+      throw tlsErr;
+    }
+  }
+
+  // Fallback for non-TLS MySQL 8+/9+ servers using sha256_password / caching_sha2_password.
+  const conn = await mysql.createConnection({
+    ...base,
+    ssl: undefined,
+    allowPublicKeyRetrieval: true,
+  });
+  return { conn, mode: 'plain-public-key' };
 }
 
 export async function testExternalDbConnection(
@@ -1142,7 +1388,7 @@ export async function testExternalDbConnection(
   }
 
   if (engine === 'mysql') {
-    const envPass = (process.env.DB_PASS || '').trim();
+    const envPass = (process.env.DB_PASS || process.env.DB_PASSWORD || '').trim();
     const hasExplicitPass = typeof target.password === 'string' && target.password.length > 0;
     const password = hasExplicitPass ? target.password! : envPass;
     const authMode: 'saved-or-input' | 'env-fallback' | 'empty' = hasExplicitPass
@@ -1152,25 +1398,32 @@ export async function testExternalDbConnection(
         : 'empty';
     let conn: mysql.Connection | null = null;
     try {
-      conn = await mysql.createConnection({
+      const opened = await openMysqlConnection({
         host,
         port,
         user,
         password,
         database,
+        ssl,
         connectTimeout: 6000,
-        ssl: ssl ? { rejectUnauthorized: false } : undefined,
       });
+      conn = opened.conn;
       await conn.ping();
+      const hints: string[] = [];
+      if (authMode === 'env-fallback') {
+        hints.push('Connected using DB_PASS from server .env because the target password field is empty.');
+      }
+      if (opened.mode === 'tls-auto') {
+        hints.push('Automatically negotiated TLS encryption (recommended for sha256_password / caching_sha2_password).');
+      } else if (opened.mode === 'plain-public-key') {
+        hints.push('Server did not support TLS, so connected using allowPublicKeyRetrieval=true. Enable TLS on the MySQL server for stronger security.');
+      }
       return {
         ok: true,
         latencyMs: Date.now() - start,
-        message: `MySQL connection succeeded (${user}@${host}:${port}/${database}).`,
-        target: { engine, host, port, database, user, ssl, authMode },
-        hints:
-          authMode === 'env-fallback'
-            ? ['Connected using DB_PASS from server .env because the target password field is empty.']
-            : undefined,
+        message: `MySQL connection succeeded (${user}@${host}:${port}/${database})${opened.mode === 'tls-auto' ? ' via auto-TLS' : opened.mode === 'plain-public-key' ? ' via public-key retrieval' : ''}.`,
+        target: { engine, host, port, database, user, ssl: ssl || opened.mode === 'tls-auto', authMode },
+        hints: hints.length > 0 ? hints : undefined,
       };
     } catch (err) {
       const formatted = formatDbError(err, 'mysql', { ...target, host, port, database, user, ssl }, authMode);
@@ -1392,20 +1645,21 @@ async function readSnapshotFromSource(
   }
 
   if (source.engine === 'mysql') {
-    const envPass = (process.env.DB_PASS || '').trim();
+    const envPass = (process.env.DB_PASS || process.env.DB_PASSWORD || '').trim();
     const hasExplicitPass = typeof source.password === 'string' && source.password.length > 0;
     const authMode = hasExplicitPass ? 'saved-or-input' : envPass ? 'env-fallback' : 'empty';
     let conn: mysql.Connection | null = null;
     try {
-      conn = await mysql.createConnection({
+      const opened = await openMysqlConnection({
         host: source.host,
         port: source.port || 3306,
         user: source.user,
         password: hasExplicitPass ? source.password! : envPass,
         database: source.database,
+        ssl: Boolean(source.ssl),
         connectTimeout: 6000,
-        ssl: source.ssl ? { rejectUnauthorized: false } : undefined,
       });
+      conn = opened.conn;
       const [rows] = await conn.execute(
         'SELECT setting_value FROM admin_settings WHERE setting_key = ? LIMIT 1',
         ['yadvi_galaxy_backup_json']
@@ -1598,21 +1852,22 @@ export async function runMultiTargetSync(params: {
         ok = true;
         message = `Saved ${written.join(', ').toUpperCase()} to ${target.database}.`;
       } else if (target.engine === 'mysql') {
-        const password = target.password || (process.env.DB_PASS || '').trim();
+        const password = target.password || (process.env.DB_PASS || process.env.DB_PASSWORD || '').trim();
         if (!target.host || !target.database || !target.user) {
           throw new Error('Host, database name, and username are required.');
         }
         let conn: mysql.Connection | null = null;
         try {
-          conn = await mysql.createConnection({
+          const opened = await openMysqlConnection({
             host: target.host,
             port: target.port || 3306,
             user: target.user,
             password,
             database: target.database,
+            ssl: Boolean(target.ssl),
             connectTimeout: 6000,
-            ssl: target.ssl ? { rejectUnauthorized: false } : undefined,
           });
+          conn = opened.conn;
           await conn.execute(
             `CREATE TABLE IF NOT EXISTS admin_settings (
               setting_key VARCHAR(120) NOT NULL PRIMARY KEY,

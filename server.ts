@@ -52,6 +52,7 @@ import {
   computeNextScheduledRunAt,
   evaluateDueScheduledSync,
   generateConfigurationManualPdf,
+  getEnvDbConfig,
   getServerClockLabel,
   loadDbSyncStore,
   normalizeDbSyncTarget,
@@ -59,6 +60,7 @@ import {
   sanitizeDailyTimes,
   saveDbSyncStore,
   testDbSyncTarget,
+  testExternalDbConnection,
   toPublicDbSyncTarget,
   type HostingExportContext,
 } from './server/hostingBundleService.ts';
@@ -3271,24 +3273,62 @@ async function startServer() {
   });
 
   let dbSyncInFlight = false;
+  let envDbStartupStatus: {
+    checkedAt: number;
+    engine: 'mysql' | 'postgresql';
+    ok: boolean;
+    message: string;
+    latencyMs: number;
+    hints?: string[];
+  } | null = null;
 
-  const buildDbSyncStatusPayload = (store = loadDbSyncStore(DATA_DIR)) => ({
-    activeEngine: 'nodejs',
-    activeLabel: 'Primary Node.js Store (JSON / CSV / SQL)',
-    targets: store.targets.map(toPublicDbSyncTarget),
-    schedule: {
-      ...store.schedule,
-      nextRunAt: computeNextScheduledRunAt(store),
-      serverClock: getServerClockLabel(),
-      serverTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    },
-    history: store.history,
-    isSyncing: dbSyncInFlight,
-    lastBackupAt: store.lastBackupAt,
-    lastSyncAt: store.lastSyncAt,
-    lastSyncSummary: store.lastSyncSummary,
-    hasLocalBackup: fs.existsSync(path.resolve(DATA_DIR, 'backups', 'latest_settings_backup.json')),
-  });
+  const resolveActiveDbTarget = (
+    syncStore = loadDbSyncStore(DATA_DIR),
+    fo = loadFailoverStore(DATA_DIR)
+  ) => {
+    const envCfg = getEnvDbConfig();
+    if (fo.activeTargetId && fo.activeTargetId !== 'local') {
+      const explicit = syncStore.targets.find((t) => t.id === fo.activeTargetId);
+      if (explicit) return explicit;
+    }
+    if (envCfg.preferredEngine === 'mysql') {
+      const my = syncStore.targets.find((t) => t.engine === 'mysql' && t.enabled) || syncStore.targets.find((t) => t.engine === 'mysql');
+      if (my) return my;
+    }
+    if (envCfg.preferredEngine === 'postgresql') {
+      const pgTarget = syncStore.targets.find((t) => t.engine === 'postgresql' && t.enabled) || syncStore.targets.find((t) => t.engine === 'postgresql');
+      if (pgTarget) return pgTarget;
+    }
+    return syncStore.targets.find((t) => t.id === fo.activeTargetId) || syncStore.targets[0];
+  };
+
+  const buildDbSyncStatusPayload = (store = loadDbSyncStore(DATA_DIR)) => {
+    const activeTarget = resolveActiveDbTarget(store);
+    const activeEngine = activeTarget?.engine || 'nodejs';
+    const activeLabel =
+      activeEngine === 'mysql'
+        ? activeTarget?.label || 'MySQL / MariaDB'
+        : activeEngine === 'postgresql'
+          ? activeTarget?.label || 'PostgreSQL'
+          : 'Primary Node.js Store (JSON / CSV / SQL)';
+    return {
+      activeEngine,
+      activeLabel,
+      targets: store.targets.map(toPublicDbSyncTarget),
+      schedule: {
+        ...store.schedule,
+        nextRunAt: computeNextScheduledRunAt(store),
+        serverClock: getServerClockLabel(),
+        serverTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      },
+      history: store.history,
+      isSyncing: dbSyncInFlight,
+      lastBackupAt: store.lastBackupAt,
+      lastSyncAt: store.lastSyncAt,
+      lastSyncSummary: store.lastSyncSummary,
+      hasLocalBackup: fs.existsSync(path.resolve(DATA_DIR, 'backups', 'latest_settings_backup.json')),
+    };
+  };
 
   // Server-side automatic multi-DB sync scheduler (checks every 30s)
   const dbScheduleTimer = setInterval(async () => {
@@ -3592,10 +3632,11 @@ async function startServer() {
     const syncStore = loadDbSyncStore(DATA_DIR);
     const fo = loadFailoverStore(DATA_DIR);
     const eco = loadEcommerceStore(DATA_DIR);
+    const envCfg = getEnvDbConfig();
     const backups = listBackupSnapshots(DATA_DIR);
     const dataFootprint = computeDirectoryFootprint(DATA_DIR);
     const vaultFootprint = computeDirectoryFootprint(VAULT_DIR);
-    const activeTarget = syncStore.targets.find((t) => t.id === fo.activeTargetId) || syncStore.targets[0];
+    const activeTarget = resolveActiveDbTarget(syncStore, fo);
     const cmsArr = Array.from(cmsItems.values());
 
     return {
@@ -3628,6 +3669,25 @@ async function startServer() {
       vaultFileCount: vaultFootprint.fileCount,
       failoverEnabled: Boolean(fo.enabled),
       enabledExternalTargets: syncStore.targets.filter((t) => t.enabled && !t.builtIn).length,
+      envDetected: {
+        dbClient: envCfg.dbClient,
+        preferredEngine: envCfg.preferredEngine,
+        mysqlConfigured: envCfg.mysql.configured,
+        mysqlHost: envCfg.mysql.host,
+        mysqlPort: envCfg.mysql.port,
+        mysqlDatabase: envCfg.mysql.database,
+        mysqlUser: envCfg.mysql.user,
+        mysqlSsl: envCfg.mysql.ssl,
+        mysqlHasPassword: envCfg.mysql.hasPassword,
+        postgresConfigured: envCfg.postgres.configured,
+        postgresHost: envCfg.postgres.host,
+        postgresPort: envCfg.postgres.port,
+        postgresDatabase: envCfg.postgres.database,
+        postgresUser: envCfg.postgres.user,
+        postgresSsl: envCfg.postgres.ssl,
+        postgresHasPassword: envCfg.postgres.hasPassword,
+      },
+      envStartupStatus: envDbStartupStatus,
       dbStatus: buildDbSyncStatusPayload(syncStore),
     };
   };
@@ -5182,6 +5242,54 @@ async function startServer() {
     void runFailoverHealthPass(false);
   }, 60 * 1000);
   failoverTimer.unref?.();
+
+  const runEnvDbStartupCheck = async () => {
+    const envCfg = getEnvDbConfig();
+    if (envCfg.preferredEngine !== 'mysql' && envCfg.preferredEngine !== 'postgresql') return;
+    const engine = envCfg.preferredEngine;
+    const ep = engine === 'mysql' ? envCfg.mysql : envCfg.postgres;
+    const res = await testExternalDbConnection(engine, {
+      enabled: true,
+      host: ep.host,
+      port: ep.port,
+      database: ep.database,
+      user: ep.user,
+      ssl: ep.ssl,
+    });
+    envDbStartupStatus = {
+      checkedAt: Date.now(),
+      engine,
+      ok: res.ok,
+      message: res.message,
+      latencyMs: res.latencyMs,
+      hints: res.hints,
+    };
+    if (res.ok) {
+      console.log(`[DB] Connected to ${engine.toUpperCase()} from .env (${ep.user}@${ep.host}:${ep.port}/${ep.database}) in ${res.latencyMs}ms`);
+      try {
+        const syncStore = loadDbSyncStore(DATA_DIR);
+        const match = syncStore.targets.find((t) => t.engine === engine && t.enabled);
+        if (match) {
+          await runMultiTargetSync({
+            store: syncStore,
+            ctx: buildExportContext(),
+            sourceTargetId: 'local',
+            targetIds: [match.id],
+            trigger: 'manual',
+          });
+        }
+      } catch (syncErr: any) {
+        console.warn(`[DB] Initial .env snapshot mirror warning: ${syncErr?.message || syncErr}`);
+      }
+    } else {
+      console.warn(`[DB] Failed to connect to ${engine.toUpperCase()} from .env: ${res.message}`);
+      logSystemError('warn', 'server', `Startup ${engine.toUpperCase()} .env connection failed: ${res.message}`, 'startup');
+    }
+  };
+  const envDbTimer = setTimeout(() => {
+    void runEnvDbStartupCheck();
+  }, 1500);
+  envDbTimer.unref?.();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(
