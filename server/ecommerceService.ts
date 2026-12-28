@@ -879,15 +879,24 @@ export function convertAllCatalogPrices(
   return { convertedCount, factor };
 }
 
+const memoryEcoStoreByFile = new Map<string, EcommerceStore>();
+const warnedEcoWriteErrors = new Set<string>();
+
 export function loadEcommerceStore(dataDir: string): EcommerceStore {
   const file = storeFilePath(dataDir);
+  const cached = memoryEcoStoreByFile.get(file);
   try {
     if (!fs.existsSync(file)) {
+      if (cached) return structuredClone(cached);
       const def = createDefaultStore();
       saveEcommerceStore(dataDir, def);
-      return def;
+      return structuredClone(def);
     }
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const diskUpdatedAt = Number(raw?.updatedAt) || 0;
+    if (cached && cached.updatedAt > diskUpdatedAt) {
+      return structuredClone(cached);
+    }
     const rules = sanitizeRules(raw?.rules, DEFAULT_RULES);
     const plans: SubscriptionPlan[] = Array.isArray(raw?.plans) && raw.plans.length > 0
       ? raw.plans.map((p: any) => sanitizePlan(p))
@@ -903,7 +912,7 @@ export function loadEcommerceStore(dataDir: string): EcommerceStore {
     const currencies = sanitizeCurrencies(raw?.currencies, rules.currencyCode);
     const fxSync = sanitizeFxSync(raw?.fxSync);
 
-    return {
+    const loaded: EcommerceStore = {
       rules,
       plans: plans.sort((a, b) => a.sortOrder - b.sortOrder),
       products,
@@ -913,26 +922,41 @@ export function loadEcommerceStore(dataDir: string): EcommerceStore {
       currencies,
       fxSync,
       nextOrderSeq: Math.max(1001, Number(raw?.nextOrderSeq) || 1001),
-      updatedAt: Number(raw?.updatedAt) || Date.now(),
+      updatedAt: diskUpdatedAt || Date.now(),
     };
+    memoryEcoStoreByFile.set(file, structuredClone(loaded));
+    return loaded;
   } catch {
-    return createDefaultStore();
+    if (cached) return structuredClone(cached);
+    const def = createDefaultStore();
+    memoryEcoStoreByFile.set(file, structuredClone(def));
+    return def;
   }
 }
 
 export function saveEcommerceStore(dataDir: string, store: EcommerceStore): void {
   const file = storeFilePath(dataDir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   store.updatedAt = Date.now();
+  // Always update in-memory cache first so the live site & MySQL/PG sync immediately reflect changes
+  // even if the local disk mount is read-only or owned by root (EACCES).
+  memoryEcoStoreByFile.set(file, structuredClone(store));
   const payload = JSON.stringify(store, null, 2);
   const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
   try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(tmp, payload, 'utf8');
     try {
       fs.renameSync(tmp, file);
     } catch {
       // Fallback for Windows/Docker bind mounts where atomic rename over an open target throws EPERM/EBUSY/EXDEV
       fs.writeFileSync(file, payload, 'utf8');
+    }
+  } catch (err) {
+    if (!warnedEcoWriteErrors.has(file)) {
+      warnedEcoWriteErrors.add(file);
+      console.warn(
+        `[ecommerce] Could not write "${file}" (${err instanceof Error ? err.message : err}). Keeping live store in memory and continuing MySQL/PostgreSQL sync.`
+      );
     }
   } finally {
     try {
@@ -1452,34 +1476,63 @@ export function createDefaultSandboxStore(): SandboxStore {
 
 export function loadSandboxStore(dataDir: string): SandboxStore {
   const file = sandboxFilePath(dataDir);
+  const cached = memorySandboxByFile.get(file);
   try {
     if (!fs.existsSync(file)) {
+      if (cached) return structuredClone(cached);
       const def = createDefaultSandboxStore();
       saveSandboxStore(dataDir, def);
-      return def;
+      return structuredClone(def);
     }
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return {
+    const diskUpdatedAt = Number(raw?.updatedAt) || 0;
+    if (cached && cached.updatedAt > diskUpdatedAt) {
+      return structuredClone(cached);
+    }
+    const loaded: SandboxStore = {
       persona: raw?.persona || 'free_member',
       orders: Array.isArray(raw?.orders) ? raw.orders.slice(0, 200) : [],
       entitlements: raw?.entitlements && typeof raw.entitlements === 'object' ? raw.entitlements : {},
       usage: raw?.usage && typeof raw.usage === 'object' ? raw.usage : {},
       events: Array.isArray(raw?.events) ? raw.events.slice(0, 150) : [],
       nextOrderSeq: Math.max(5001, Number(raw?.nextOrderSeq) || 5001),
-      updatedAt: Number(raw?.updatedAt) || Date.now(),
+      updatedAt: diskUpdatedAt || Date.now(),
     };
+    memorySandboxByFile.set(file, structuredClone(loaded));
+    return loaded;
   } catch {
-    return createDefaultSandboxStore();
+    if (cached) return structuredClone(cached);
+    const def = createDefaultSandboxStore();
+    memorySandboxByFile.set(file, structuredClone(def));
+    return def;
   }
 }
 
+const memorySandboxByFile = new Map<string, SandboxStore>();
+
 export function saveSandboxStore(dataDir: string, sb: SandboxStore): void {
   const file = sandboxFilePath(dataDir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   sb.updatedAt = Date.now();
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(sb, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  memorySandboxByFile.set(file, structuredClone(sb));
+  const payload = JSON.stringify(sb, null, 2);
+  const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, payload, 'utf8');
+    try {
+      fs.renameSync(tmp, file);
+    } catch {
+      fs.writeFileSync(file, payload, 'utf8');
+    }
+  } catch (err) {
+    console.warn(`[sandbox] Could not write "${file}" (${err instanceof Error ? err.message : err}). Keeping sandbox in memory.`);
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function logSandboxEvent(

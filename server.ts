@@ -329,6 +329,24 @@ const resolveStorageDir = (envVar: string | undefined, fallbackName: string): { 
   const fallback = path.resolve(os.tmpdir(), `yadvi-galaxy-${fallbackName}`);
   try {
     fs.mkdirSync(fallback, { recursive: true });
+    // Copy existing readable JSON files from the read-only/root-owned primary dir so no saved data is lost
+    try {
+      for (const entry of fs.readdirSync(primary)) {
+        if (!entry.endsWith('.json')) continue;
+        const src = path.join(primary, entry);
+        const dst = path.join(fallback, entry);
+        if (fs.existsSync(dst)) continue;
+        try {
+          if (fs.statSync(src).isFile()) {
+            fs.copyFileSync(src, dst);
+          }
+        } catch {
+          // skip unreadable file
+        }
+      }
+    } catch {
+      // primary dir not readable either; start clean in fallback
+    }
   } catch {
     // ignore
   }
