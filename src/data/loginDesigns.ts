@@ -112,7 +112,7 @@ const STYLE_VARIANTS: StyleVariant[] = [
     cardShape: 'soft',
     fontStyle: 'display',
     description: 'Wide brand showcase on the left paired with a crisp sign-in panel.',
-    tagline: '1,000+ Google fonts, hybrid OCR, and 7-day privacy vault.',
+    tagline: '1,000+ Google fonts, hybrid OCR, and 30-day privacy vault.',
     badge: 'Yadvi Galaxy Cloud',
   },
   {
@@ -142,7 +142,7 @@ const STYLE_VARIANTS: StyleVariant[] = [
     cardShape: 'pill',
     fontStyle: 'mono',
     description: 'Floating pill-input panel over layered geometric bands.',
-    tagline: 'Fast encrypted sign-in with automatic 7-day cleanup.',
+    tagline: 'Fast encrypted sign-in with automatic 30-day cleanup.',
     badge: 'Encrypted Auth',
   },
 ];

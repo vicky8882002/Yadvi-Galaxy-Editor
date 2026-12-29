@@ -385,7 +385,53 @@ CREATE TABLE IF NOT EXISTS backup_snapshots (
   created_at BIGINT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 23. Generic key/value mirror managed automatically by sync engine
+-- 23. DB Sync schedule & non-secret mirror toggles (NO passwords stored here)
+CREATE TABLE IF NOT EXISTS db_sync_settings (
+  id VARCHAR(32) NOT NULL PRIMARY KEY,
+  schedule_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  default_interval_minutes INT NOT NULL DEFAULT 15,
+  daily_times_json TEXT NULL,
+  source_target_id VARCHAR(128) NOT NULL DEFAULT 'local',
+  targets_meta_json LONGTEXT NULL,
+  updated_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 24. Corruption / Downtime Failover Guard settings
+CREATE TABLE IF NOT EXISTS backup_failover_settings (
+  id VARCHAR(32) NOT NULL PRIMARY KEY,
+  enabled TINYINT(1) NOT NULL DEFAULT 0,
+  primary_target_id VARCHAR(128) NOT NULL DEFAULT 'local-nodejs-primary',
+  active_target_id VARCHAR(128) NOT NULL DEFAULT 'local-nodejs-primary',
+  standby_order_json TEXT NULL,
+  failure_threshold INT NOT NULL DEFAULT 2,
+  auto_failback TINYINT(1) NOT NULL DEFAULT 1,
+  check_interval_seconds INT NOT NULL DEFAULT 60,
+  updated_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 25. Anonymous visitor & traffic analytics events (no raw IPs stored)
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  visitor_hash VARCHAR(32) NOT NULL DEFAULT '',
+  event_type VARCHAR(24) NOT NULL DEFAULT 'pageview',
+  path VARCHAR(255) NOT NULL DEFAULT '/',
+  referrer_url TEXT NULL,
+  referrer_domain VARCHAR(190) NOT NULL DEFAULT 'direct',
+  traffic_type VARCHAR(32) NOT NULL DEFAULT 'direct',
+  search_engine VARCHAR(64) NOT NULL DEFAULT '',
+  search_query VARCHAR(190) NOT NULL DEFAULT '',
+  utm_source VARCHAR(100) NOT NULL DEFAULT '',
+  utm_medium VARCHAR(100) NOT NULL DEFAULT '',
+  utm_campaign VARCHAR(140) NOT NULL DEFAULT '',
+  country VARCHAR(64) NOT NULL DEFAULT 'Unknown',
+  city VARCHAR(100) NOT NULL DEFAULT 'Unknown',
+  device_type VARCHAR(24) NOT NULL DEFAULT 'Desktop',
+  browser VARCHAR(48) NOT NULL DEFAULT 'Other',
+  os VARCHAR(48) NOT NULL DEFAULT 'Other',
+  created_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 26. Generic key/value mirror managed automatically by sync engine
 CREATE TABLE IF NOT EXISTS admin_settings (
   setting_key VARCHAR(100) NOT NULL PRIMARY KEY,
   setting_value LONGTEXT NOT NULL,
@@ -441,3 +487,11 @@ CREATE TABLE IF NOT EXISTS admin_settings (
 
 -- View default currency & enabled currencies:
 -- SELECT code, name, symbol, rate_from_usd, enabled, is_default FROM ecommerce_currencies WHERE enabled = 1 OR is_default = 1;
+
+-- View Auto-Sync Main DB -> Local Mirror & Failover Guard options:
+-- SELECT schedule_enabled, default_interval_minutes, source_target_id, targets_meta_json FROM db_sync_settings WHERE id = 'primary';
+-- SELECT enabled, primary_target_id, active_target_id, failure_threshold, auto_failback, check_interval_seconds FROM backup_failover_settings WHERE id = 'primary';
+
+-- Toggle Auto-Sync Local Mirror or Failover Guard directly (example):
+-- UPDATE db_sync_settings SET schedule_enabled = 1, updated_at = UNIX_TIMESTAMP() * 1000 WHERE id = 'primary';
+-- UPDATE backup_failover_settings SET enabled = 1, updated_at = UNIX_TIMESTAMP() * 1000 WHERE id = 'primary';

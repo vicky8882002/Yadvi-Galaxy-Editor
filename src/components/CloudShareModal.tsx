@@ -74,7 +74,7 @@ export const CloudShareModal: React.FC<CloudShareModalProps> = ({
         }
       })
       .catch((err: any) => {
-        if (!cancelled) setError(err?.message || 'Could not generate 7-day share link.');
+        if (!cancelled) setError(err?.message || 'Could not generate 30-day share link.');
       })
       .finally(() => {
         if (!cancelled) setLoadingLink(false);
@@ -95,7 +95,7 @@ export const CloudShareModal: React.FC<CloudShareModalProps> = ({
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopied(true);
-      setNotice('7-day share link copied. Paste it into remote upload tools or send to any device.');
+      setNotice('30-day share link copied. Paste it into remote upload tools or send to any device.');
       window.setTimeout(() => setCopied(false), 2500);
     } catch {
       setError('Could not copy automatically. Select and copy the link manually.');
@@ -149,7 +149,7 @@ export const CloudShareModal: React.FC<CloudShareModalProps> = ({
       } else if (shareUrl) {
         await navigator.share({
           title: file.name,
-          text: `Download "${file.name}" before the 7-day timer expires:`,
+          text: `Download "${file.name}" before the 30-day timer expires:`,
           url: shareUrl,
         });
       }
@@ -238,11 +238,11 @@ export const CloudShareModal: React.FC<CloudShareModalProps> = ({
             </button>
           </div>
 
-          {/* 7-Day Expiring Share URL */}
+          {/* 30-Day Expiring Share URL */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                7-day expiring direct link (for remote upload &amp; sharing)
+                30-day expiring direct link (for remote upload &amp; sharing)
               </div>
               {shareUrl && (
                 <button
@@ -259,7 +259,7 @@ export const CloudShareModal: React.FC<CloudShareModalProps> = ({
             {loadingLink ? (
               <div className="flex items-center gap-2 text-xs text-slate-500">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Generating signed 7-day link...
+                Generating signed 30-day link...
               </div>
             ) : shareUrl ? (
               <div className="flex items-center gap-2">
@@ -296,7 +296,7 @@ export const CloudShareModal: React.FC<CloudShareModalProps> = ({
                 }}
                 className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
               >
-                Create new 7-day share link
+                Create new 30-day share link
               </button>
             )}
 
@@ -306,7 +306,7 @@ export const CloudShareModal: React.FC<CloudShareModalProps> = ({
                   <QRCodeSVG value={shareUrl} size={116} />
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Scan this QR code with your phone to save directly into iCloud Drive, Google Drive, OneDrive, Dropbox, or MEGA before the 7-day timer ends.
+                  Scan this QR code with your phone to save directly into iCloud Drive, Google Drive, OneDrive, Dropbox, or MEGA before the 30-day timer ends.
                 </p>
               </div>
             )}

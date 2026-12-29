@@ -120,7 +120,7 @@ export default function App() {
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
   const [pendingAction, setPendingAction] = useState<PendingAuthAction | null>(null);
 
-  // 7-Day Vault files
+  // 30-Day Vault files
   const [vaultFiles, setVaultFiles] = useState<VaultFile[]>([]);
   const [vaultLoading, setVaultLoading] = useState(false);
 
@@ -418,6 +418,26 @@ export default function App() {
         ? siteConfig.seoDefaultDescription
         : meta.description;
 
+    // Lightweight privacy-safe visitor analytics ping (skips /admin routes)
+    if (typeof window !== 'undefined' && !meta.canonicalPath.startsWith('/admin')) {
+      const trackKey = `${meta.canonicalPath}${window.location.search || ''}`;
+      const win = window as unknown as { __yadviLastTracked?: string };
+      if (win.__yadviLastTracked !== trackKey) {
+        win.__yadviLastTracked = trackKey;
+        fetch('/api/analytics/track', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            path: meta.canonicalPath,
+            eventType: 'pageview',
+            referrer: document.referrer || '',
+            pageSearch: window.location.search || '',
+          }),
+          keepalive: true,
+        }).catch(() => undefined);
+      }
+    }
+
     document.title = resolvedTitle;
     setMetaTag('meta[name="description"]', 'content', resolvedDesc);
     setMetaTag('meta[name="robots"]', 'content', meta.canonicalPath === '/admin' ? 'noindex, nofollow' : 'index, follow');
@@ -526,7 +546,7 @@ export default function App() {
         refreshVault(authToken);
         if (mode === 'download') {
           triggerBlobDownload(blob, filename);
-          flashBanner(`Downloaded "${filename}". Saved in your 7-day vault for auto-deletion in 7 days.`);
+          flashBanner(`Downloaded "${filename}". Saved in your 30-day vault for auto-deletion in 30 days.`);
         } else {
           setShareFile(uploaded);
           setShareBlob(blob);
@@ -573,8 +593,8 @@ export default function App() {
       if (!token || !user) {
         setAuthReason(
           mode === 'download'
-            ? `Sign in to download "${filename}" and save a temporary 7-day copy.`
-            : `Sign in to save "${filename}" to your 7-day vault and share it with free cloud drives.`
+            ? `Sign in to download "${filename}" and save a temporary 30-day copy.`
+            : `Sign in to save "${filename}" to your 30-day vault and share it with free cloud drives.`
         );
         setPendingAction({ label: filename, run: runWithAuth });
         setAuthModalOpen(true);
@@ -885,7 +905,7 @@ export default function App() {
                       className="w-full flex items-center gap-2 px-3 py-2 mt-1 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       <Clock className="w-3.5 h-3.5" />
-                      7-Day Vault ({vaultFiles.length})
+                      30-Day Vault ({vaultFiles.length})
                     </button>
                     {user.role === 'admin' && (
                       <a
@@ -1098,7 +1118,7 @@ export default function App() {
             loading={vaultLoading}
             onRefresh={() => refreshVault()}
             onRequireLogin={() => {
-              setAuthReason('Sign in to access your 7-day cloud vault and share files.');
+              setAuthReason('Sign in to access your 30-day cloud vault and share files.');
               setAuthModalOpen(true);
             }}
             onShareFile={(file) => {

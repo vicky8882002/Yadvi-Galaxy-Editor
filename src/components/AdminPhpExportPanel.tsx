@@ -507,6 +507,10 @@ export function AdminPhpExportPanel({
       setPgSsl(Boolean(pg.ssl));
     }
     setAutoSyncLocal(Boolean(status.schedule?.enabled));
+    const externalTargets = status.targets.filter((t: PublicDbSyncTarget) => t.engine !== 'nodejs');
+    if (externalTargets.length > 0) {
+      setCrossEngineMirror(externalTargets.some((t: PublicDbSyncTarget) => Boolean(t.enabled && t.autoSync)));
+    }
     setSourceDbId(status.schedule?.sourceTargetId || 'local');
   };
 
@@ -669,7 +673,7 @@ export function AdminPhpExportPanel({
 
       // Update schedule & failover guard
       const schedRes = await apiAdminSaveDbSchedule(token, {
-        enabled: autoSyncLocal || crossEngineMirror,
+        enabled: autoSyncLocal,
         defaultIntervalMinutes: latestStatus?.schedule?.defaultIntervalMinutes || 15,
         dailyTimes: latestStatus?.schedule?.dailyTimes || [],
         sourceTargetId: sourceDbId || 'local',
@@ -777,7 +781,12 @@ export function AdminPhpExportPanel({
       });
       setDbStatus(res.status);
       const anyErr = res.results.some((r) => !r.ok);
-      onNotifyRef.current(`Synced ${res.results.length} target(s): ${res.status.lastSyncSummary}`, anyErr ? 'err' : 'ok');
+      const bkNote = res.safetyBackup
+        ? `Backup saved (${res.safetyBackup.id}) → `
+        : res.backupWarning
+          ? 'Backup skipped (disk warning) → '
+          : '';
+      onNotifyRef.current(`${bkNote}Synced ${res.results.length} target(s): ${res.status.lastSyncSummary}`, anyErr ? 'err' : 'ok');
     } catch (err) {
       onNotifyRef.current(err instanceof Error ? err.message : 'Sync failed.', 'err');
     } finally {

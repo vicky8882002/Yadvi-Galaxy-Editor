@@ -317,7 +317,8 @@ export function AdminDbSyncManager({
       setSyncResults(res.results);
       onStatusChange(res.status);
       const first = res.results[0];
-      onNotify(first ? `${t.label}: ${first.message}` : 'Sync finished.', first?.ok ? 'ok' : 'err');
+      const bkNote = res.safetyBackup ? `Backup saved (${res.safetyBackup.id}) → ` : '';
+      onNotify(first ? `${bkNote}${t.label}: ${first.message}` : `${bkNote}Sync finished.`, first?.ok ? 'ok' : 'err');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Sync failed.', 'err');
     } finally {
@@ -394,8 +395,9 @@ export function AdminDbSyncManager({
       setSyncResults(res.results);
       onStatusChange(res.status);
       const anyFailed = res.results.some((r) => !r.ok);
+      const bkNote = res.safetyBackup ? `Backup saved (${res.safetyBackup.id}) → ` : '';
       onNotify(
-        `Cross-DB sync complete: ${res.status.lastSyncSummary}`,
+        `${bkNote}Cross-DB sync complete: ${res.status.lastSyncSummary}`,
         anyFailed ? 'err' : 'ok'
       );
     } catch (err) {

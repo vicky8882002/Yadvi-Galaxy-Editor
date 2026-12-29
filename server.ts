@@ -116,6 +116,14 @@ import {
   type InsertPosition,
   type RestoreMode,
 } from './server/backupFailoverService.ts';
+import {
+  analyticsEventsToCsv,
+  buildAnalyticsEvent,
+  buildAnalyticsSummary,
+  loadAnalyticsEvents,
+  replaceAnalyticsEvents,
+  saveAnalyticsEvents,
+} from './server/analyticsService.ts';
 import type {
   AdFormat,
   AdPlacementId,
@@ -388,8 +396,8 @@ try {
   // handled by fallback above
 }
 
-// 7-day retention policy in milliseconds
-const FILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// 30-day retention policy in milliseconds
+const FILE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 30 * 1000;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const REMEMBER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -485,7 +493,7 @@ const sessionsByHash = new Map<string, StoredSession>();
 const MAX_ACTIVE_SESSIONS = 2000;
 const MAX_REVOKED_SESSION_KEYS = 5000;
 
-// Ephemeral 7-day file metadata map
+// Ephemeral 30-day file metadata map
 const vaultFiles = new Map<string, VaultFileMeta>();
 
 // Persistent CMS settings & error logs
@@ -1599,7 +1607,7 @@ function purgeExpiredFiles(): number {
     }
   }
 
-  // Sweep orphaned .bin files older than 7 days
+  // Sweep orphaned .bin files older than 30 days
   try {
     const entries = fs.readdirSync(VAULT_DIR);
     for (const name of entries) {
@@ -2028,6 +2036,8 @@ async function startServer() {
   const hadAuthEmailAtBoot = fs.existsSync(AUTH_EMAIL_CONFIG_FILE);
   const hadCmsAtBoot = fs.existsSync(CMS_CONTENT_FILE);
   const hadEcoFileAtBoot = fs.existsSync(path.resolve(DATA_DIR, 'ecommerce.json'));
+  const hadDbSyncAtBoot = fs.existsSync(path.resolve(DATA_DIR, 'db_sync_config.json'));
+  const hadFailoverAtBoot = fs.existsSync(path.resolve(DATA_DIR, 'db_failover.json'));
   const app = express();
   app.set('trust proxy', 1);
   app.use(cookieParser());
@@ -2170,7 +2180,7 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      retentionMinutes: 7 * 24 * 60,
+      retentionMinutes: 30 * 24 * 60,
       activeFiles: vaultFiles.size,
     });
   });
@@ -2915,7 +2925,7 @@ async function startServer() {
       totalVaultBytes,
       enabledAds: siteConfig.adSlots.filter((s) => s.enabled).length,
       errorCount: errorLogs.filter((l) => l.level === 'error').length,
-      retentionMinutes: 7 * 24 * 60,
+      retentionMinutes: 30 * 24 * 60,
     });
   });
 
@@ -3168,7 +3178,7 @@ async function startServer() {
       res.status(404).json({ error: 'Customer not found.' });
       return;
     }
-    // Delete all active 7-day files owned by this customer
+    // Delete all active 30-day files owned by this customer
     let deletedFiles = 0;
     for (const [fid, meta] of vaultFiles.entries()) {
       if (meta.ownerId === id) {
@@ -3424,6 +3434,26 @@ async function startServer() {
     } catch {
       backups = [];
     }
+    const syncStoreSnapshot = loadDbSyncStore(DATA_DIR);
+    const failoverSnapshot = loadFailoverStore(DATA_DIR);
+    const analyticsSnapshot = loadAnalyticsEvents(DATA_DIR);
+    const safeTargetsMeta = syncStoreSnapshot.targets.map((t) => ({
+      id: t.id,
+      label: t.label,
+      engine: t.engine,
+      enabled: Boolean(t.enabled),
+      autoSync: Boolean(t.autoSync),
+      intervalMinutes: t.intervalMinutes ?? null,
+      host: t.host || '',
+      port: Number(t.port) || 0,
+      database: t.database || '',
+      user: t.user || '',
+      ssl: Boolean(t.ssl),
+      localFolder: t.localFolder,
+      formats: Array.isArray(t.formats) ? t.formats : undefined,
+      builtIn: Boolean(t.builtIn),
+      createdAt: Number(t.createdAt) || 0,
+    }));
 
     return {
       rootDir: ROOT_DIR,
@@ -3509,6 +3539,25 @@ async function startServer() {
           sizeBytes: b.sizeBytes,
           createdAt: b.createdAt,
         })),
+        dbSyncSettings: {
+          enabled: Boolean(syncStoreSnapshot.schedule.enabled),
+          defaultIntervalMinutes: syncStoreSnapshot.schedule.defaultIntervalMinutes,
+          dailyTimes: syncStoreSnapshot.schedule.dailyTimes,
+          sourceTargetId: syncStoreSnapshot.schedule.sourceTargetId,
+          targetsMeta: safeTargetsMeta,
+          updatedAt: syncStoreSnapshot.updatedAt || syncStoreSnapshot.lastSyncAt || 0,
+        },
+        failoverSettings: {
+          enabled: Boolean(failoverSnapshot.enabled),
+          primaryTargetId: failoverSnapshot.primaryTargetId,
+          activeTargetId: failoverSnapshot.activeTargetId,
+          standbyOrder: failoverSnapshot.standbyOrder,
+          failureThreshold: failoverSnapshot.failureThreshold,
+          autoFailback: Boolean(failoverSnapshot.autoFailback),
+          checkIntervalSeconds: failoverSnapshot.checkIntervalSeconds,
+          updatedAt: failoverSnapshot.updatedAt || 0,
+        },
+        analyticsEvents: analyticsSnapshot,
       },
     };
   };
@@ -3761,6 +3810,7 @@ async function startServer() {
       store.schedule.sourceTargetId = 'local';
     }
     saveDbSyncStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     logSystemError('info', 'admin', `Deleted ${target.engine} sync DB: ${target.label}`, `/api/admin/db-sync/targets/${targetId}`);
     res.json({ ok: true, status: buildDbSyncStatusPayload(store) });
   });
@@ -3785,6 +3835,7 @@ async function startServer() {
         cand === 'local' || store.targets.some((t) => t.id === cand) ? cand : 'local';
     }
     saveDbSyncStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json({ status: buildDbSyncStatusPayload(store) });
   });
 
@@ -3815,6 +3866,22 @@ async function startServer() {
 
     dbSyncInFlight = true;
     try {
+      // Always create a verified local backup snapshot FIRST before running database sync
+      let safetyBackup: ReturnType<typeof createBackupSnapshot> | null = null;
+      let backupWarning: string | null = null;
+      try {
+        safetyBackup = createBackupSnapshot(
+          DATA_DIR,
+          collectLiveBackupTables(),
+          'manual',
+          `Pre-Sync Automatic Backup (${new Date().toLocaleString()})`
+        );
+      } catch (bkErr: any) {
+        backupWarning = `Pre-sync backup file skipped (${bkErr?.message || 'permission error'}), continuing to database sync.`;
+        console.warn(`[Backup] ${backupWarning}`);
+        logSystemError('warn', 'server', backupWarning, '/api/admin/db-sync/run');
+      }
+
       const out = await runMultiTargetSync({
         store,
         ctx: buildExportContext(),
@@ -3822,9 +3889,16 @@ async function startServer() {
         targetIds,
         trigger: 'manual',
       });
-      logSystemError('info', 'admin', `Ran cross-DB sync: ${store.lastSyncSummary}`, '/api/admin/db-sync/run');
+      logSystemError(
+        'info',
+        'admin',
+        `Created pre-sync backup${safetyBackup ? ` (${safetyBackup.id})` : ' (skipped)'} and ran cross-DB sync: ${store.lastSyncSummary}`,
+        '/api/admin/db-sync/run'
+      );
       res.json({
         ...out,
+        safetyBackup,
+        backupWarning,
         status: buildDbSyncStatusPayload(store),
       });
     } catch (err: any) {
@@ -4448,6 +4522,7 @@ async function startServer() {
     }
     logFailoverEvent(fo, 'info', `Updated auto-failover policy (Enabled: ${fo.enabled ? 'ON' : 'OFF'}, Threshold: ${fo.failureThreshold}).`);
     saveFailoverStore(DATA_DIR, fo);
+    scheduleExternalDbSync();
     res.json(buildFailoverPayload());
   });
 
@@ -4470,6 +4545,7 @@ async function startServer() {
       fo.activeTargetId = targetId;
       logFailoverEvent(fo, 'warn', `Admin manually switched active database from "${oldId}" to "${targetId}".`, oldId, targetId);
       saveFailoverStore(DATA_DIR, fo);
+      scheduleExternalDbSync();
     }
     res.json(buildFailoverPayload());
   });
@@ -4513,7 +4589,7 @@ async function startServer() {
     }
   });
 
-  // --- Ephemeral 7-Day Vault Endpoints ---
+  // --- Ephemeral 30-Day Vault Endpoints ---
   app.post(
     '/api/vault/upload',
     requireAuth,
@@ -4602,7 +4678,7 @@ async function startServer() {
     purgeExpiredFiles();
     const meta = vaultFiles.get(String(req.params.id));
     if (!meta || meta.ownerId !== req.user!.id) {
-      res.status(404).json({ error: 'File not found or already deleted after 7 days.' });
+      res.status(404).json({ error: 'File not found or already deleted after 30 days.' });
       return;
     }
     const filePath = safeVaultPath(meta.id);
@@ -4664,7 +4740,7 @@ async function startServer() {
     const token = String(req.params.shareToken || '');
     const decoded = verifySignedToken<{ fid: string; nonce: string; exp: number }>(token);
     if (!decoded || Date.now() >= decoded.exp) {
-      res.status(410).json({ error: 'This 7-day share link has expired and the file has been deleted.' });
+      res.status(410).json({ error: 'This 30-day share link has expired and the file has been deleted.' });
       return;
     }
     const meta = vaultFiles.get(decoded.fid);
@@ -4695,6 +4771,84 @@ async function startServer() {
     }
     deleteVaultFileFromDisk(meta.id);
     saveVaultIndex();
+    res.json({ ok: true });
+  });
+
+  // --- Visitor & Traffic Click Analytics Endpoints (no raw IP stored) ---
+  app.post('/api/analytics/track', jsonParser, (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`analytics:${ip}`, 90, 60_000)) {
+      res.status(429).json({ ok: false });
+      return;
+    }
+    const rawPath = String(req.body?.path || '/').split('?')[0].slice(0, 200) || '/';
+    // Never pollute visitor analytics with admin or API paths
+    if (rawPath.startsWith('/admin') || rawPath.startsWith('/api/')) {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+    const ua = String(req.headers['user-agent'] || '');
+    if (/bot|crawler|spider|headless|lighthouse|uptime/i.test(ua)) {
+      res.json({ ok: true, skipped: true });
+      return;
+    }
+    try {
+      const event = buildAnalyticsEvent({
+        path: rawPath,
+        eventType: req.body?.eventType === 'click' ? 'click' : 'pageview',
+        referrer: typeof req.body?.referrer === 'string' ? req.body.referrer : String(req.headers.referer || ''),
+        host: String(req.headers['x-forwarded-host'] || req.headers.host || ''),
+        pageSearch: typeof req.body?.pageSearch === 'string' ? req.body.pageSearch.slice(0, 600) : '',
+        headers: req.headers as Record<string, unknown>,
+        ip,
+      });
+      const events = loadAnalyticsEvents(DATA_DIR);
+      events.push(event);
+      saveAnalyticsEvents(DATA_DIR, events);
+      scheduleExternalDbSync();
+      res.status(201).json({ ok: true });
+    } catch {
+      res.status(200).json({ ok: false });
+    }
+  });
+
+  app.get('/api/admin/analytics/summary', requireAdmin, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const days = Math.max(0, Math.min(365, Number(req.query.days) || 0));
+    const trafficType = String(req.query.trafficType || 'all').slice(0, 32);
+    const search = String(req.query.search || '').slice(0, 120);
+    const limit = Math.max(10, Math.min(500, Number(req.query.limit) || 150));
+    const events = loadAnalyticsEvents(DATA_DIR);
+    res.json(buildAnalyticsSummary(events, { days, trafficType, search, limit }));
+  });
+
+  app.get('/api/admin/analytics/export.csv', requireAdmin, (req, res) => {
+    const days = Math.max(0, Math.min(365, Number(req.query.days) || 0));
+    const trafficType = String(req.query.trafficType || 'all').slice(0, 32);
+    const search = String(req.query.search || '').slice(0, 120);
+    const events = loadAnalyticsEvents(DATA_DIR);
+    const filtered = events.filter((ev) => {
+      if (days > 0 && ev.createdAt < Date.now() - days * 86_400_000) return false;
+      if (trafficType !== 'all' && ev.trafficType !== trafficType.toLowerCase()) return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        const hay = `${ev.path} ${ev.referrerDomain} ${ev.searchEngine} ${ev.searchQuery} ${ev.country} ${ev.city} ${ev.trafficType} ${ev.browser} ${ev.utmCampaign}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const csv = analyticsEventsToCsv(filtered);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="traffic-analytics-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(csv);
+  });
+
+  app.delete('/api/admin/analytics/clear', requireAdmin, (_req, res) => {
+    replaceAnalyticsEvents(DATA_DIR, []);
+    scheduleExternalDbSync();
+    logSystemError('info', 'admin', 'Cleared visitor analytics records.', '/api/admin/analytics/clear');
     res.json({ ok: true });
   });
 
@@ -5838,6 +5992,95 @@ async function startServer() {
             console.log(`[DB Restore] Restored store catalog, currencies & orders from ${engine.toUpperCase()} (default: ${eco.rules.currencyCode})`);
           }
         }
+
+        // 1e. DB Sync schedule & non-secret target toggles (preserves local/.env passwords)
+        if (loaded.dbSyncSettings) {
+          const localSync = loadDbSyncStore(DATA_DIR);
+          const dbSync = loaded.dbSyncSettings;
+          const localTs = Number(localSync.updatedAt || localSync.lastSyncAt || 0);
+          const dbTs = Number(dbSync.updatedAt || 0);
+          if (!hadDbSyncAtBoot || dbTs > localTs) {
+            localSync.schedule.enabled = Boolean(dbSync.enabled);
+            localSync.schedule.defaultIntervalMinutes = Math.max(
+              1,
+              Math.min(1440, Math.round(Number(dbSync.defaultIntervalMinutes) || 15))
+            );
+            localSync.schedule.dailyTimes = sanitizeDailyTimes(dbSync.dailyTimes);
+            if (Array.isArray(dbSync.targetsMeta)) {
+              for (const rawMeta of dbSync.targetsMeta) {
+                if (!rawMeta || typeof rawMeta !== 'object' || typeof rawMeta.id !== 'string') continue;
+                const safeMeta = {
+                  id: rawMeta.id,
+                  label: rawMeta.label,
+                  engine: rawMeta.engine,
+                  enabled: Boolean(rawMeta.enabled),
+                  autoSync: Boolean(rawMeta.autoSync),
+                  intervalMinutes: rawMeta.intervalMinutes ?? null,
+                  host: rawMeta.host || '',
+                  port: Number(rawMeta.port) || 0,
+                  database: rawMeta.database || '',
+                  user: rawMeta.user || '',
+                  ssl: Boolean(rawMeta.ssl),
+                  localFolder: rawMeta.localFolder,
+                  formats: Array.isArray(rawMeta.formats) ? rawMeta.formats : undefined,
+                  builtIn: Boolean(rawMeta.builtIn),
+                  createdAt: Number(rawMeta.createdAt) || Date.now(),
+                };
+                const existingIdx = localSync.targets.findIndex((t) => t.id === safeMeta.id);
+                if (existingIdx >= 0) {
+                  // Preserve server-side / .env password — never overwrite from DB metadata
+                  const existing = localSync.targets[existingIdx];
+                  localSync.targets[existingIdx] = normalizeDbSyncTarget(
+                    { ...safeMeta, engine: existing.engine },
+                    existing
+                  );
+                } else if (safeMeta.engine !== 'nodejs' && localSync.targets.length < 25) {
+                  localSync.targets.push(normalizeDbSyncTarget({ ...safeMeta, password: '' }));
+                }
+              }
+            }
+            const candSource = String(dbSync.sourceTargetId || 'local').trim();
+            localSync.schedule.sourceTargetId =
+              candSource === 'local' || localSync.targets.some((t) => t.id === candSource)
+                ? candSource
+                : 'local';
+            localSync.updatedAt = dbTs || Date.now();
+            saveDbSyncStore(DATA_DIR, localSync, { preserveUpdatedAt: true });
+            console.log(`[DB Restore] Restored DB sync & auto-mirror options from ${engine.toUpperCase()} (autoSync: ${localSync.schedule.enabled ? 'ON' : 'OFF'})`);
+          }
+        }
+
+        // 1f. Corruption / Downtime Failover Guard settings
+        if (loaded.failoverSettings) {
+          const localFo = loadFailoverStore(DATA_DIR);
+          const dbFo = loaded.failoverSettings;
+          const localFoTs = Number(localFo.updatedAt || 0);
+          const dbFoTs = Number(dbFo.updatedAt || 0);
+          if (!hadFailoverAtBoot || dbFoTs > localFoTs) {
+            localFo.enabled = Boolean(dbFo.enabled);
+            localFo.primaryTargetId = String(dbFo.primaryTargetId || localFo.primaryTargetId || 'local-nodejs-primary');
+            localFo.activeTargetId = String(dbFo.activeTargetId || localFo.activeTargetId || 'local-nodejs-primary');
+            if (Array.isArray(dbFo.standbyOrder) && dbFo.standbyOrder.length > 0) {
+              localFo.standbyOrder = dbFo.standbyOrder.filter((x) => typeof x === 'string' && x.trim().length > 0);
+            }
+            localFo.failureThreshold = Math.max(1, Math.min(10, Math.round(Number(dbFo.failureThreshold) || 2)));
+            localFo.autoFailback = Boolean(dbFo.autoFailback);
+            localFo.checkIntervalSeconds = Math.max(15, Math.min(3600, Math.round(Number(dbFo.checkIntervalSeconds) || 60)));
+            localFo.updatedAt = dbFoTs || Date.now();
+            saveFailoverStore(DATA_DIR, localFo, { preserveUpdatedAt: true });
+            console.log(`[DB Restore] Restored Failover Guard settings from ${engine.toUpperCase()} (enabled: ${localFo.enabled ? 'ON' : 'OFF'})`);
+          }
+        }
+
+        // 1g. Analytics events (only restore if local store is currently empty)
+        if (
+          Array.isArray(loaded.analyticsEvents) &&
+          loaded.analyticsEvents.length > 0 &&
+          loadAnalyticsEvents(DATA_DIR).length === 0
+        ) {
+          replaceAnalyticsEvents(DATA_DIR, loaded.analyticsEvents as any);
+          console.log(`[DB Restore] Restored ${loaded.analyticsEvents.length} analytics events from ${engine.toUpperCase()}`);
+        }
       } catch (restoreErr: any) {
         console.warn(`[DB Restore] Non-fatal restore warning: ${restoreErr?.message || restoreErr}`);
       }
@@ -5846,7 +6089,7 @@ async function startServer() {
       try {
         const syncStore = loadDbSyncStore(DATA_DIR);
         const match = syncStore.targets.find((t) => t.engine === engine && t.enabled);
-        if (match && (!dbStateHasData || hadSiteConfigAtBoot || hadEcoFileAtBoot)) {
+        if (match && (!dbStateHasData || hadSiteConfigAtBoot || hadEcoFileAtBoot || hadDbSyncAtBoot || hadFailoverAtBoot)) {
           await runMultiTargetSync({
             store: syncStore,
             ctx: buildExportContext(),
@@ -5869,7 +6112,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `Yadvi Galaxy server running on http://localhost:${PORT} (mode: ${serveProduction ? 'production/dist' : 'dev/vite'}, 7-day auto-delete active)`
+      `Yadvi Galaxy server running on http://localhost:${PORT} (mode: ${serveProduction ? 'production/dist' : 'dev/vite'}, 30-day auto-delete active)`
     );
   });
 }

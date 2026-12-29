@@ -152,7 +152,7 @@ export function renderPetalEmailHtml(
              <strong style="color:${textColor};">${brandName}</strong><br/>${footerHtml}
            </td>
            <td align="right" style="font-size:12px;line-height:1.5;color:${mutedColor};vertical-align:top;white-space:nowrap;">
-             Secure 7-Day Vault<br/>&copy; ${new Date().getFullYear()} ${brandName}
+             Secure 30-Day Vault<br/>&copy; ${new Date().getFullYear()} ${brandName}
            </td>
          </tr>
        </table>`

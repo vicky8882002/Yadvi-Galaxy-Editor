@@ -249,7 +249,7 @@ const DEFAULT_PLANS: SubscriptionPlan[] = [
     features: [
       'Up to 3 free downloads per day',
       'Standard / lite quality exports',
-      '7-day expiring cloud vault',
+      '30-day expiring cloud vault',
       'Ad-supported workspace',
     ],
     downloadsPerPeriod: 3,

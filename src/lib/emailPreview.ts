@@ -110,7 +110,7 @@ export function buildClientEmailPreviewHtml(
   const footerHtml = twoCol
     ? `<table role="presentation" width="100%" style="margin-top:16px;"><tr>
          <td style="font-size:11px;color:${muted};line-height:1.5;"><strong style="color:${textColor};">${escBrand}</strong><br/>${fillHtml(template.footerNote, vars)}</td>
-         <td align="right" style="font-size:11px;color:${muted};white-space:nowrap;vertical-align:top;">7-Day Vault<br/>&copy; ${new Date().getFullYear()} ${escBrand}</td>
+         <td align="right" style="font-size:11px;color:${muted};white-space:nowrap;vertical-align:top;">30-Day Vault<br/>&copy; ${new Date().getFullYear()} ${escBrand}</td>
        </tr></table>`
     : `<div style="margin-top:16px;text-align:center;font-size:11px;color:${muted};line-height:1.6;">${fillHtml(template.footerNote, vars)}<br/>&copy; ${new Date().getFullYear()} ${escBrand}</div>`;
 

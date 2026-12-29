@@ -646,7 +646,7 @@ export function LoginDesignPage({
       >
         <span className="flex items-center gap-1.5">
           <ShieldCheck className="h-3.5 w-3.5" style={{ color: design.primaryColor }} />
-          7-day auto-delete vault
+          30-day auto-delete vault
         </span>
         {onBackHome && !compactModal && (
           <button

@@ -563,6 +563,8 @@ export async function apiAdminRunDbSync(
     message: string;
   }>;
   status: DbSyncStatusResponse;
+  safetyBackup?: { id: string; label?: string } | null;
+  backupWarning?: string | null;
 }> {
   return reqJson('/api/admin/db-sync/run', {
     method: 'POST',
@@ -691,6 +693,78 @@ export async function apiAdminUpdateCms(
 
 export async function apiAdminDeleteCms(token: string, id: string): Promise<void> {
   await reqJson(`/api/admin/cms/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export interface AnalyticsClickRecord {
+  id: string;
+  eventType: 'pageview' | 'click';
+  path: string;
+  referrerUrl: string;
+  referrerDomain: string;
+  trafficType: 'organic' | 'referral' | 'social' | 'direct' | 'paid' | 'email';
+  searchEngine: string;
+  searchQuery: string;
+  utmSource: string;
+  utmMedium: string;
+  utmCampaign: string;
+  country: string;
+  city: string;
+  deviceType: string;
+  browser: string;
+  os: string;
+  createdAt: number;
+}
+
+export interface AnalyticsSummaryResponse {
+  totalClicks: number;
+  uniqueVisitors: number;
+  organicClicks: number;
+  organicShare: number;
+  referralClicks: number;
+  directClicks: number;
+  socialClicks: number;
+  paidClicks: number;
+  emailClicks: number;
+  topSearchEngine: string;
+  topCountry: string;
+  timeline: Array<{
+    date: string;
+    total: number;
+    organic: number;
+    referral: number;
+    direct: number;
+    social: number;
+    paid: number;
+  }>;
+  bySource: Array<{ name: string; value: number }>;
+  bySearchEngine: Array<{ name: string; value: number }>;
+  byCountry: Array<{ name: string; value: number }>;
+  byDevice: Array<{ name: string; value: number }>;
+  topWebsites: Array<{ name: string; value: number }>;
+  topCities: Array<{ name: string; value: number }>;
+  topPages: Array<{ name: string; value: number }>;
+  recentClicks: AnalyticsClickRecord[];
+}
+
+export async function apiAdminGetAnalyticsSummary(
+  token: string,
+  opts: { days?: number; trafficType?: string; search?: string; limit?: number }
+): Promise<AnalyticsSummaryResponse> {
+  const qs = new URLSearchParams();
+  if (opts.days && opts.days > 0) qs.set('days', String(opts.days));
+  if (opts.trafficType && opts.trafficType !== 'all') qs.set('trafficType', opts.trafficType);
+  if (opts.search) qs.set('search', opts.search);
+  if (opts.limit) qs.set('limit', String(opts.limit));
+  return reqJson<AnalyticsSummaryResponse>(`/api/admin/analytics/summary?${qs.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+export async function apiAdminClearAnalytics(token: string): Promise<{ ok: boolean }> {
+  return reqJson<{ ok: boolean }>('/api/admin/analytics/clear', {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${token}` },
   });

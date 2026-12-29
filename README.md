@@ -1,6 +1,6 @@
 # Yadvi / FolioMint — Full-Stack Document, Image & CMS Suite
 
-All-in-one Node.js + React/Vite platform featuring a PDF editor, Word studio, 72-format converter, background remover, image resizer, CMS pages & blog posts, drag-and-drop navigation menu builder, 7-day vault, optional PHP/MySQL export bundle, and multi-database sync (MySQL/MariaDB, PostgreSQL, and Node.js local JSON/CSV/SQL backups).
+All-in-one Node.js + React/Vite platform featuring a PDF editor, Word studio, 72-format converter, background remover, image resizer, CMS pages & blog posts, drag-and-drop navigation menu builder, 30-day vault, optional PHP/MySQL export bundle, and multi-database sync (MySQL/MariaDB, PostgreSQL, and Node.js local JSON/CSV/SQL backups).
 
 > **Complete SQL Schema:** See [`database-schema.sql`](./database-schema.sql) for ready-to-run `CREATE TABLE` and example `SELECT` / `UPDATE` queries covering every website option (colors, fonts, header menu, footer links, logo & selected login/popup designs, top bar, popup box, tool SEO overrides, posts & pages SEO, ad slots, AdSense/`ads.txt`, SSL, email templates, auth methods, users, and store data).
 
@@ -122,7 +122,7 @@ Copy `.env.example` to `.env` and fill in only the variables you need. Never com
 | `APP_URL` | Recommended | — | Public origin URL (used for OAuth callbacks and links) |
 | `SESSION_SECRET` | Strongly recommended | random per boot | Min 16 characters. Enables HMAC-signed sessions that survive server restarts and Git redeploys without logging users out |
 | `YADVI_DATA_DIR` | Recommended in Git deploys | `./data` | Persistent directory for users, sessions, site config, CMS, error logs, and `db_sync_config.json` |
-| `YADVI_VAULT_DIR` | Recommended in Git deploys | `./tmp_vault` | Persistent directory for 7-day vault uploads |
+| `YADVI_VAULT_DIR` | Recommended in Git deploys | `./tmp_vault` | Persistent directory for 30-day vault uploads |
 | `ADMIN_EMAIL` | No | — | Optional env-based admin login email |
 | `ADMIN_PASSCODE` | No | — | Optional env-based admin passcode |
 | `GEMINI_API_KEY` | Optional | — | Server-side key for AI features (if enabled) |

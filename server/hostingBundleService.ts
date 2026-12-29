@@ -102,6 +102,7 @@ export interface DbSyncStore {
   lastBackupAt: number | null;
   lastSyncAt: number | null;
   lastSyncSummary: string;
+  updatedAt?: number;
 }
 
 export interface PublicDbTargetInfo {
@@ -578,6 +579,7 @@ export function loadDbSyncStore(dataDir: string): DbSyncStore {
       lastBackupAt: typeof raw?.lastBackupAt === 'number' ? raw.lastBackupAt : null,
       lastSyncAt: typeof raw?.lastSyncAt === 'number' ? raw.lastSyncAt : null,
       lastSyncSummary: String(raw?.lastSyncSummary || 'Ready.'),
+      updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : undefined,
     };
   } catch {
     const def = createDefaultDbSync();
@@ -585,7 +587,14 @@ export function loadDbSyncStore(dataDir: string): DbSyncStore {
   }
 }
 
-export function saveDbSyncStore(dataDir: string, store: DbSyncStore): void {
+export function saveDbSyncStore(
+  dataDir: string,
+  store: DbSyncStore,
+  opts?: { preserveUpdatedAt?: boolean }
+): void {
+  if (!opts?.preserveUpdatedAt) {
+    store.updatedAt = Date.now();
+  }
   const f = dbSyncFile(dataDir);
   const payload = JSON.stringify(store, null, 2);
   const tmp = `${f}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;

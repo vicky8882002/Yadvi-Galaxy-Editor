@@ -34,8 +34,10 @@ import {
   ShoppingBag,
   LayoutTemplate,
   Database,
+  BarChart3,
 } from 'lucide-react';
 import { AdminAuthEmailPanels } from './AdminAuthEmailPanels';
+import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { AdminPhpExportPanel } from './AdminPhpExportPanel';
 import { AdminBackupRestoreFailoverPanel } from './AdminBackupRestoreFailoverPanel';
 import { AdminMenuBuilderPanel } from './AdminMenuBuilderPanel';
@@ -81,6 +83,7 @@ import { DEFAULT_HEADER_MENU } from '../data/defaultHeaderMenu';
 
 type AdminSection =
   | 'overview'
+  | 'analytics'
   | 'branding'
   | 'menu-builder'
   | 'tool-slugs'
@@ -105,6 +108,7 @@ const ADMIN_AUTO_REFRESH_KEY = 'yadvi-galaxy-admin-auto-refresh';
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
   'overview',
+  'analytics',
   'branding',
   'menu-builder',
   'tool-slugs',
@@ -697,6 +701,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
   const navItems: Array<{ id: AdminSection; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
     { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'analytics', label: 'Traffic & Clicks', icon: BarChart3 },
     { id: 'branding', label: 'Home & Branding', icon: Palette },
     { id: 'menu-builder', label: 'Menu Builder', icon: MenuIconLucide },
     { id: 'tool-slugs', label: 'Tool Headers & Slugs', icon: Link2 },
@@ -908,7 +913,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <div className="mt-1 text-[11px] text-slate-500">{stats?.totalAdmins ?? 0} admin account(s)</div>
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Active 7-Day Files</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">Active 30-Day Files</div>
                 <div className="mt-2 text-2xl font-bold font-mono tabular-nums">{stats?.activeFiles ?? 0}</div>
                 <div className="mt-1 text-[11px] text-slate-500">{formatBytes(stats?.totalVaultBytes ?? 0)} on server</div>
               </div>
@@ -2008,6 +2013,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             />
           )}
 
+        {section === 'analytics' && token && (
+          <AdminAnalyticsPanel token={token} onNotify={flash} />
+        )}
+
         {section === 'php-export' && token && (
           <AdminPhpExportPanel
             token={token}
@@ -2177,7 +2186,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             {editingCustomer && (
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-1.5">
                 <div className="font-medium text-slate-700 dark:text-slate-300">
-                  Active 7-Day Files ({files.filter((f) => f.ownerId === editingCustomer.id).length})
+                  Active 30-Day Files ({files.filter((f) => f.ownerId === editingCustomer.id).length})
                 </div>
                 {files.filter((f) => f.ownerId === editingCustomer.id).length === 0 ? (
                   <div className="text-[11px] text-slate-500">No active files stored for this customer.</div>

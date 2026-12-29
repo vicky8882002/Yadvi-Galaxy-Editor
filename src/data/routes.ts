@@ -106,11 +106,11 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
     tab: 'vault',
     defaultSlug: 'vault',
     path: '/vault',
-    label: '7-Day Cloud Vault',
-    shortDesc: 'Share expiring 7-day links & QR codes to 10 free cloud drives.',
-    title: '7-Day Cloud Vault & Free Drive Sharing | Yadvi Galaxy',
+    label: '30-Day Cloud Vault',
+    shortDesc: 'Share expiring 30-day links & QR codes to 10 free cloud drives.',
+    title: '30-Day Cloud Vault & Free Drive Sharing | Yadvi Galaxy',
     description:
-      'Manage your temporarily saved exports, generate expiring 7-day QR share links, and send files to Google Drive, OneDrive, Dropbox, MEGA, and more.',
+      'Manage your temporarily saved exports, generate expiring 30-day QR share links, and send files to Google Drive, OneDrive, Dropbox, MEGA, and more.',
   },
 ];
 
@@ -244,7 +244,7 @@ export function resolveRoute(
       canonicalPath: '/admin',
       title: 'Admin Dashboard | Yadvi Galaxy',
       description:
-        'Site administration, branding, Google Ads placements, customer profiles, 7-day vault files, and error logs.',
+        'Site administration, branding, Google Ads placements, customer profiles, 30-day vault files, and error logs.',
       keywords: 'admin',
       heading: 'Admin Dashboard',
       breadcrumbs: [
@@ -438,7 +438,7 @@ export function resolveRoute(
         canonicalPath: `/${convBase}/${cat.id}`,
         title: `${cat.shortLabel} Converters | Yadvi Galaxy`,
         description: trimToLen(
-          `${cat.summary} Fast online tools with 7-day auto-delete and free cloud drive sharing on Yadvi Galaxy.`,
+          `${cat.summary} Fast online tools with 30-day auto-delete and free cloud drive sharing on Yadvi Galaxy.`,
           160
         ),
         keywords: `${cat.shortLabel.toLowerCase()}, ${cat.label.toLowerCase()}, online converter`,
@@ -471,7 +471,7 @@ export function resolveRoute(
       const description =
         ov?.seoDescription?.trim() ||
         trimToLen(
-          `Convert ${effTitle} (${item.from} to ${item.to}) online. ${effDesc} Files auto-delete after 7 days with free cloud drive sharing.`,
+          `Convert ${effTitle} (${item.from} to ${item.to}) online. ${effDesc} Files auto-delete after 30 days with free cloud drive sharing.`,
           160
         );
       return {

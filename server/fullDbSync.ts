@@ -104,6 +104,44 @@ export interface FullDbSyncDataset {
     sizeBytes?: number;
     createdAt: number;
   }>;
+  dbSyncSettings?: {
+    enabled: boolean;
+    defaultIntervalMinutes: number;
+    dailyTimes: string[];
+    sourceTargetId: string;
+    targetsMeta: Array<Record<string, any>>;
+    updatedAt?: number;
+  };
+  failoverSettings?: {
+    enabled: boolean;
+    primaryTargetId: string;
+    activeTargetId: string;
+    standbyOrder: string[];
+    failureThreshold: number;
+    autoFailback: boolean;
+    checkIntervalSeconds: number;
+    updatedAt?: number;
+  };
+  analyticsEvents?: Array<{
+    id: string;
+    visitorHash: string;
+    eventType: string;
+    path: string;
+    referrerUrl: string;
+    referrerDomain: string;
+    trafficType: string;
+    searchEngine: string;
+    searchQuery: string;
+    utmSource: string;
+    utmMedium: string;
+    utmCampaign: string;
+    country: string;
+    city: string;
+    deviceType: string;
+    browser: string;
+    os: string;
+    createdAt: number;
+  }>;
 }
 
 export interface FullDbSyncResult {
@@ -264,6 +302,7 @@ function summarize(rowCounts: Record<string, number>): FullDbSyncResult {
   if (rowCounts.ecommerce_products) parts.push(`${rowCounts.ecommerce_products} products`);
   if (rowCounts.ecommerce_currencies) parts.push(`${rowCounts.ecommerce_currencies} currencies`);
   if (rowCounts.ecommerce_orders) parts.push(`${rowCounts.ecommerce_orders} orders`);
+  if (rowCounts.analytics_events) parts.push(`${rowCounts.analytics_events} clicks`);
   return {
     tablesSynced,
     rowCounts,
@@ -652,6 +691,49 @@ export async function syncFullSchemaToMysql(
       reason VARCHAR(64) NOT NULL DEFAULT 'manual',
       label VARCHAR(255) NOT NULL DEFAULT '',
       size_bytes BIGINT NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS db_sync_settings (
+      id VARCHAR(32) NOT NULL PRIMARY KEY,
+      schedule_enabled TINYINT(1) NOT NULL DEFAULT 0,
+      default_interval_minutes INT NOT NULL DEFAULT 15,
+      daily_times_json TEXT NULL,
+      source_target_id VARCHAR(128) NOT NULL DEFAULT 'local',
+      targets_meta_json LONGTEXT NULL,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS backup_failover_settings (
+      id VARCHAR(32) NOT NULL PRIMARY KEY,
+      enabled TINYINT(1) NOT NULL DEFAULT 0,
+      primary_target_id VARCHAR(128) NOT NULL DEFAULT 'local-nodejs-primary',
+      active_target_id VARCHAR(128) NOT NULL DEFAULT 'local-nodejs-primary',
+      standby_order_json TEXT NULL,
+      failure_threshold INT NOT NULL DEFAULT 2,
+      auto_failback TINYINT(1) NOT NULL DEFAULT 1,
+      check_interval_seconds INT NOT NULL DEFAULT 60,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS analytics_events (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      visitor_hash VARCHAR(32) NOT NULL DEFAULT '',
+      event_type VARCHAR(24) NOT NULL DEFAULT 'pageview',
+      path VARCHAR(255) NOT NULL DEFAULT '/',
+      referrer_url TEXT NULL,
+      referrer_domain VARCHAR(190) NOT NULL DEFAULT 'direct',
+      traffic_type VARCHAR(32) NOT NULL DEFAULT 'direct',
+      search_engine VARCHAR(64) NOT NULL DEFAULT '',
+      search_query VARCHAR(190) NOT NULL DEFAULT '',
+      utm_source VARCHAR(100) NOT NULL DEFAULT '',
+      utm_medium VARCHAR(100) NOT NULL DEFAULT '',
+      utm_campaign VARCHAR(140) NOT NULL DEFAULT '',
+      country VARCHAR(64) NOT NULL DEFAULT 'Unknown',
+      city VARCHAR(100) NOT NULL DEFAULT 'Unknown',
+      device_type VARCHAR(24) NOT NULL DEFAULT 'Desktop',
+      browser VARCHAR(48) NOT NULL DEFAULT 'Other',
+      os VARCHAR(48) NOT NULL DEFAULT 'Other',
       created_at BIGINT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
   ];
@@ -1366,6 +1448,100 @@ export async function syncFullSchemaToMysql(
   }
   rowCounts.backup_snapshots = (data.backupSnapshots || []).length;
 
+  // 23. db_sync_settings (non-secret schedule & mirror toggles — NO passwords)
+  if (data.dbSyncSettings) {
+    const ds = data.dbSyncSettings;
+    await conn.execute(
+      `INSERT INTO db_sync_settings (
+        id, schedule_enabled, default_interval_minutes, daily_times_json,
+        source_target_id, targets_meta_json, updated_at
+      ) VALUES (?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE
+        schedule_enabled=VALUES(schedule_enabled), default_interval_minutes=VALUES(default_interval_minutes),
+        daily_times_json=VALUES(daily_times_json), source_target_id=VALUES(source_target_id),
+        targets_meta_json=VALUES(targets_meta_json), updated_at=VALUES(updated_at);`,
+      [
+        'primary',
+        ds.enabled ? 1 : 0,
+        Math.round(num(ds.defaultIntervalMinutes, 15)),
+        safeJson(ds.dailyTimes || []),
+        str(ds.sourceTargetId || 'local', 128),
+        safeJson(ds.targetsMeta || []),
+        num(ds.updatedAt, now),
+      ]
+    );
+    rowCounts.db_sync_settings = 1;
+  }
+
+  // 24. backup_failover_settings (Failover Guard toggles & thresholds)
+  if (data.failoverSettings) {
+    const fo = data.failoverSettings;
+    await conn.execute(
+      `INSERT INTO backup_failover_settings (
+        id, enabled, primary_target_id, active_target_id, standby_order_json,
+        failure_threshold, auto_failback, check_interval_seconds, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE
+        enabled=VALUES(enabled), primary_target_id=VALUES(primary_target_id),
+        active_target_id=VALUES(active_target_id), standby_order_json=VALUES(standby_order_json),
+        failure_threshold=VALUES(failure_threshold), auto_failback=VALUES(auto_failback),
+        check_interval_seconds=VALUES(check_interval_seconds), updated_at=VALUES(updated_at);`,
+      [
+        'primary',
+        fo.enabled ? 1 : 0,
+        str(fo.primaryTargetId || 'local-nodejs-primary', 128),
+        str(fo.activeTargetId || 'local-nodejs-primary', 128),
+        safeJson(fo.standbyOrder || []),
+        Math.round(num(fo.failureThreshold, 2)),
+        fo.autoFailback !== false ? 1 : 0,
+        Math.round(num(fo.checkIntervalSeconds, 60)),
+        num(fo.updatedAt, now),
+      ]
+    );
+    rowCounts.backup_failover_settings = 1;
+  }
+
+  // 25. analytics_events (latest 500 click/pageview rows per sync batch for speed)
+  const clickRows = (data.analyticsEvents || []).slice(-500);
+  for (let i = 0; i < clickRows.length; i += 25) {
+    const chunk = clickRows.slice(i, i + 25).filter((ev) => ev?.id);
+    if (!chunk.length) continue;
+    const placeholders = chunk.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').join(', ');
+    const params: any[] = [];
+    for (const ev of chunk) {
+      params.push(
+        str(ev.id, 128),
+        str(ev.visitorHash || '', 32),
+        str(ev.eventType || 'pageview', 24),
+        str(ev.path || '/', 255),
+        str(ev.referrerUrl || '', 600),
+        str(ev.referrerDomain || 'direct', 190),
+        str(ev.trafficType || 'direct', 32),
+        str(ev.searchEngine || '', 64),
+        str(ev.searchQuery || '', 190),
+        str(ev.utmSource || '', 100),
+        str(ev.utmMedium || '', 100),
+        str(ev.utmCampaign || '', 140),
+        str(ev.country || 'Unknown', 64),
+        str(ev.city || 'Unknown', 100),
+        str(ev.deviceType || 'Desktop', 24),
+        str(ev.browser || 'Other', 48),
+        str(ev.os || 'Other', 48),
+        num(ev.createdAt, now)
+      );
+    }
+    await conn.execute(
+      `INSERT INTO analytics_events (
+        id, visitor_hash, event_type, path, referrer_url, referrer_domain, traffic_type,
+        search_engine, search_query, utm_source, utm_medium, utm_campaign,
+        country, city, device_type, browser, os, created_at
+      ) VALUES ${placeholders}
+      ON DUPLICATE KEY UPDATE path=VALUES(path);`,
+      params
+    );
+  }
+  rowCounts.analytics_events = clickRows.length;
+
   return summarize(rowCounts);
 }
 
@@ -1531,6 +1707,29 @@ export async function syncFullSchemaToPostgres(
     `CREATE TABLE IF NOT EXISTS backup_snapshots (
       id TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT 'manual', label TEXT NOT NULL DEFAULT '',
       size_bytes BIGINT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS db_sync_settings (
+      id TEXT PRIMARY KEY, schedule_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      default_interval_minutes INT NOT NULL DEFAULT 15, daily_times_json TEXT,
+      source_target_id TEXT NOT NULL DEFAULT 'local', targets_meta_json TEXT, updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS backup_failover_settings (
+      id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      primary_target_id TEXT NOT NULL DEFAULT 'local-nodejs-primary',
+      active_target_id TEXT NOT NULL DEFAULT 'local-nodejs-primary',
+      standby_order_json TEXT, failure_threshold INT NOT NULL DEFAULT 2,
+      auto_failback BOOLEAN NOT NULL DEFAULT TRUE, check_interval_seconds INT NOT NULL DEFAULT 60,
+      updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS analytics_events (
+      id TEXT PRIMARY KEY, visitor_hash TEXT NOT NULL DEFAULT '', event_type TEXT NOT NULL DEFAULT 'pageview',
+      path TEXT NOT NULL DEFAULT '/', referrer_url TEXT, referrer_domain TEXT NOT NULL DEFAULT 'direct',
+      traffic_type TEXT NOT NULL DEFAULT 'direct', search_engine TEXT NOT NULL DEFAULT '',
+      search_query TEXT NOT NULL DEFAULT '', utm_source TEXT NOT NULL DEFAULT '',
+      utm_medium TEXT NOT NULL DEFAULT '', utm_campaign TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT 'Unknown', city TEXT NOT NULL DEFAULT 'Unknown',
+      device_type TEXT NOT NULL DEFAULT 'Desktop', browser TEXT NOT NULL DEFAULT 'Other',
+      os TEXT NOT NULL DEFAULT 'Other', created_at BIGINT NOT NULL
     );`,
   ];
 
@@ -2038,6 +2237,70 @@ export async function syncFullSchemaToPostgres(
   }
   rowCounts.backup_snapshots = (data.backupSnapshots || []).length;
 
+  if (data.dbSyncSettings) {
+    const ds = data.dbSyncSettings;
+    await client.query(
+      `INSERT INTO db_sync_settings (
+        id, schedule_enabled, default_interval_minutes, daily_times_json,
+        source_target_id, targets_meta_json, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (id) DO UPDATE SET
+        schedule_enabled=EXCLUDED.schedule_enabled, default_interval_minutes=EXCLUDED.default_interval_minutes,
+        daily_times_json=EXCLUDED.daily_times_json, source_target_id=EXCLUDED.source_target_id,
+        targets_meta_json=EXCLUDED.targets_meta_json, updated_at=EXCLUDED.updated_at;`,
+      [
+        'primary', Boolean(ds.enabled), Math.round(num(ds.defaultIntervalMinutes, 15)),
+        safeJson(ds.dailyTimes || []), str(ds.sourceTargetId || 'local', 128),
+        safeJson(ds.targetsMeta || []), num(ds.updatedAt, now),
+      ]
+    );
+    rowCounts.db_sync_settings = 1;
+  }
+
+  if (data.failoverSettings) {
+    const fo = data.failoverSettings;
+    await client.query(
+      `INSERT INTO backup_failover_settings (
+        id, enabled, primary_target_id, active_target_id, standby_order_json,
+        failure_threshold, auto_failback, check_interval_seconds, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      ON CONFLICT (id) DO UPDATE SET
+        enabled=EXCLUDED.enabled, primary_target_id=EXCLUDED.primary_target_id,
+        active_target_id=EXCLUDED.active_target_id, standby_order_json=EXCLUDED.standby_order_json,
+        failure_threshold=EXCLUDED.failure_threshold, auto_failback=EXCLUDED.auto_failback,
+        check_interval_seconds=EXCLUDED.check_interval_seconds, updated_at=EXCLUDED.updated_at;`,
+      [
+        'primary', Boolean(fo.enabled), str(fo.primaryTargetId || 'local-nodejs-primary', 128),
+        str(fo.activeTargetId || 'local-nodejs-primary', 128), safeJson(fo.standbyOrder || []),
+        Math.round(num(fo.failureThreshold, 2)), fo.autoFailback !== false,
+        Math.round(num(fo.checkIntervalSeconds, 60)), num(fo.updatedAt, now),
+      ]
+    );
+    rowCounts.backup_failover_settings = 1;
+  }
+
+  const clickRowsPg = (data.analyticsEvents || []).slice(-500);
+  for (const ev of clickRowsPg) {
+    if (!ev?.id) continue;
+    await client.query(
+      `INSERT INTO analytics_events (
+        id, visitor_hash, event_type, path, referrer_url, referrer_domain, traffic_type,
+        search_engine, search_query, utm_source, utm_medium, utm_campaign,
+        country, city, device_type, browser, os, created_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+      ON CONFLICT (id) DO NOTHING;`,
+      [
+        str(ev.id, 128), str(ev.visitorHash || '', 32), str(ev.eventType || 'pageview', 24),
+        str(ev.path || '/', 255), str(ev.referrerUrl || '', 600), str(ev.referrerDomain || 'direct', 190),
+        str(ev.trafficType || 'direct', 32), str(ev.searchEngine || '', 64), str(ev.searchQuery || '', 190),
+        str(ev.utmSource || '', 100), str(ev.utmMedium || '', 100), str(ev.utmCampaign || '', 140),
+        str(ev.country || 'Unknown', 64), str(ev.city || 'Unknown', 100), str(ev.deviceType || 'Desktop', 24),
+        str(ev.browser || 'Other', 48), str(ev.os || 'Other', 48), num(ev.createdAt, now),
+      ]
+    );
+  }
+  rowCounts.analytics_events = clickRowsPg.length;
+
   return summarize(rowCounts);
 }
 
@@ -2084,6 +2347,25 @@ export interface LoadedFullDbState {
     entitlements?: Record<string, any>;
     maxUpdatedAt: number;
   };
+  dbSyncSettings?: {
+    enabled: boolean;
+    defaultIntervalMinutes: number;
+    dailyTimes: string[];
+    sourceTargetId: string;
+    targetsMeta: Array<Record<string, any>>;
+    updatedAt: number;
+  };
+  failoverSettings?: {
+    enabled: boolean;
+    primaryTargetId: string;
+    activeTargetId: string;
+    standbyOrder: string[];
+    failureThreshold: number;
+    autoFailback: boolean;
+    checkIntervalSeconds: number;
+    updatedAt: number;
+  };
+  analyticsEvents?: Array<Record<string, any>>;
 }
 
 function safeParseJson<T = any>(raw: unknown, fallback: T): T {
@@ -2615,6 +2897,73 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
     out.hasAnyData = true;
   }
 
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM db_sync_settings WHERE id = ? LIMIT 1`, ['primary'])) as any;
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (row) {
+      out.dbSyncSettings = {
+        enabled: parseBool(row.schedule_enabled),
+        defaultIntervalMinutes: Math.round(num(row.default_interval_minutes, 15)),
+        dailyTimes: safeParseJson<string[]>(row.daily_times_json, []),
+        sourceTargetId: String(row.source_target_id || 'local'),
+        targetsMeta: safeParseJson<Array<Record<string, any>>>(row.targets_meta_json, []),
+        updatedAt: num(row.updated_at, 0),
+      };
+      out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM backup_failover_settings WHERE id = ? LIMIT 1`, ['primary'])) as any;
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (row) {
+      out.failoverSettings = {
+        enabled: parseBool(row.enabled),
+        primaryTargetId: String(row.primary_target_id || 'local-nodejs-primary'),
+        activeTargetId: String(row.active_target_id || 'local-nodejs-primary'),
+        standbyOrder: safeParseJson<string[]>(row.standby_order_json, []),
+        failureThreshold: Math.round(num(row.failure_threshold, 2)),
+        autoFailback: parseBool(row.auto_failback),
+        checkIntervalSeconds: Math.round(num(row.check_interval_seconds, 60)),
+        updatedAt: num(row.updated_at, 0),
+      };
+      out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM analytics_events ORDER BY created_at DESC LIMIT 5000`)) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      out.analyticsEvents = rows.reverse().map((r: any) => ({
+        id: String(r.id),
+        visitorHash: String(r.visitor_hash || ''),
+        eventType: r.event_type === 'click' ? 'click' : 'pageview',
+        path: String(r.path || '/'),
+        referrerUrl: String(r.referrer_url || ''),
+        referrerDomain: String(r.referrer_domain || 'direct'),
+        trafficType: String(r.traffic_type || 'direct'),
+        searchEngine: String(r.search_engine || ''),
+        searchQuery: String(r.search_query || ''),
+        utmSource: String(r.utm_source || ''),
+        utmMedium: String(r.utm_medium || ''),
+        utmCampaign: String(r.utm_campaign || ''),
+        country: String(r.country || 'Unknown'),
+        city: String(r.city || 'Unknown'),
+        deviceType: String(r.device_type || 'Desktop'),
+        browser: String(r.browser || 'Other'),
+        os: String(r.os || 'Other'),
+        createdAt: num(r.created_at, 0),
+      }));
+      out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
   return out;
 }
 
@@ -3117,6 +3466,73 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
   if (ecoHasRows) {
     out.ecommerce = eco;
     out.hasAnyData = true;
+  }
+
+  try {
+    const r = await client.query(`SELECT * FROM db_sync_settings WHERE id = $1 LIMIT 1`, ['primary']);
+    const row = r.rows[0];
+    if (row) {
+      out.dbSyncSettings = {
+        enabled: parseBool(row.schedule_enabled),
+        defaultIntervalMinutes: Math.round(num(row.default_interval_minutes, 15)),
+        dailyTimes: safeParseJson<string[]>(row.daily_times_json, []),
+        sourceTargetId: String(row.source_target_id || 'local'),
+        targetsMeta: safeParseJson<Array<Record<string, any>>>(row.targets_meta_json, []),
+        updatedAt: num(row.updated_at, 0),
+      };
+      out.hasAnyData = true;
+    }
+  } catch {
+    // skip
+  }
+
+  try {
+    const r = await client.query(`SELECT * FROM backup_failover_settings WHERE id = $1 LIMIT 1`, ['primary']);
+    const row = r.rows[0];
+    if (row) {
+      out.failoverSettings = {
+        enabled: parseBool(row.enabled),
+        primaryTargetId: String(row.primary_target_id || 'local-nodejs-primary'),
+        activeTargetId: String(row.active_target_id || 'local-nodejs-primary'),
+        standbyOrder: safeParseJson<string[]>(row.standby_order_json, []),
+        failureThreshold: Math.round(num(row.failure_threshold, 2)),
+        autoFailback: parseBool(row.auto_failback),
+        checkIntervalSeconds: Math.round(num(row.check_interval_seconds, 60)),
+        updatedAt: num(row.updated_at, 0),
+      };
+      out.hasAnyData = true;
+    }
+  } catch {
+    // skip
+  }
+
+  try {
+    const r = await client.query(`SELECT * FROM analytics_events ORDER BY created_at DESC LIMIT 5000`);
+    if (r.rows.length > 0) {
+      out.analyticsEvents = r.rows.reverse().map((row: any) => ({
+        id: String(row.id),
+        visitorHash: String(row.visitor_hash || ''),
+        eventType: row.event_type === 'click' ? 'click' : 'pageview',
+        path: String(row.path || '/'),
+        referrerUrl: String(row.referrer_url || ''),
+        referrerDomain: String(row.referrer_domain || 'direct'),
+        trafficType: String(row.traffic_type || 'direct'),
+        searchEngine: String(row.search_engine || ''),
+        searchQuery: String(row.search_query || ''),
+        utmSource: String(row.utm_source || ''),
+        utmMedium: String(row.utm_medium || ''),
+        utmCampaign: String(row.utm_campaign || ''),
+        country: String(row.country || 'Unknown'),
+        city: String(row.city || 'Unknown'),
+        deviceType: String(row.device_type || 'Desktop'),
+        browser: String(row.browser || 'Other'),
+        os: String(row.os || 'Other'),
+        createdAt: num(row.created_at, 0),
+      }));
+      out.hasAnyData = true;
+    }
+  } catch {
+    // skip
   }
 
   return out;

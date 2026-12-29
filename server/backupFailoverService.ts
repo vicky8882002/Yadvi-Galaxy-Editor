@@ -557,9 +557,15 @@ export function loadFailoverStore(dataDir: string): FailoverConfigStore {
   }
 }
 
-export function saveFailoverStore(dataDir: string, fo: FailoverConfigStore): void {
+export function saveFailoverStore(
+  dataDir: string,
+  fo: FailoverConfigStore,
+  opts?: { preserveUpdatedAt?: boolean }
+): void {
   const fp = failoverFile(dataDir);
-  fo.updatedAt = Date.now();
+  if (!opts?.preserveUpdatedAt) {
+    fo.updatedAt = Date.now();
+  }
   const payload = JSON.stringify(fo, null, 2);
   const tmp = `${fp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {

@@ -41,10 +41,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
           <Lock className="w-5 h-5" />
         </div>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
-          Your 7-day cloud vault
+          Your 30-day cloud vault
         </h1>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
-          Sign in to temporarily store edited PDFs, Word documents, and images on the server for up to 7 days. Share directly with free cloud drives, then every file is permanently deleted automatically.
+          Sign in to temporarily store edited PDFs, Word documents, and images on the server for up to 30 days. Share directly with free cloud drives, then every file is permanently deleted automatically.
         </p>
         <button
           type="button"
@@ -92,10 +92,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            7-day file vault
+            30-day file vault
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Signed in as <span className="font-medium text-slate-800 dark:text-slate-200">{user.email}</span> · Server automatically purges every file 7 days after upload.
+            Signed in as <span className="font-medium text-slate-800 dark:text-slate-200">{user.email}</span> · Server automatically purges every file 30 days after upload.
           </p>
         </div>
         <button
@@ -122,7 +122,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
             No active files in your vault
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Edit a PDF, create a Word document, convert a file, or export resized images and choose &ldquo;Share to Free Drives&rdquo; to keep a temporary 7-day copy here.
+            Edit a PDF, create a Word document, convert a file, or export resized images and choose &ldquo;Share to Free Drives&rdquo; to keep a temporary 30-day copy here.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2.5">
             <button

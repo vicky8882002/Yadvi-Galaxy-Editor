@@ -185,7 +185,7 @@ export async function apiUploadToVault(
     body: buffer,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Upload to 7-day vault failed.');
+  if (!res.ok) throw new Error(data.error || 'Upload to 30-day vault failed.');
   return data.file;
 }
 
