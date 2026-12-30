@@ -69,7 +69,9 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'sidebar-left' ||
       fmt.layoutType === 'sidebar-right' ||
       fmt.layoutType === 'double-sidebar' ||
-      fmt.layoutType === 'split-header'
+      fmt.layoutType === 'split-header' ||
+      fmt.layoutType === 'minimal-two-col' ||
+      fmt.layoutType === 'sidebar-card-left'
     );
   }
   if (group === 'bento') return fmt.layoutType === 'bento' || fmt.layoutType === 'cards';
@@ -81,7 +83,8 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'ribbon-banner' ||
       fmt.layoutType === 'polaroid-frame' ||
       fmt.layoutType === 'infographic' ||
-      fmt.layoutType === 'two-band'
+      fmt.layoutType === 'two-band' ||
+      fmt.layoutType === 'color-block-top'
     );
   }
   if (group === 'editorial') {
@@ -89,11 +92,18 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'magazine' ||
       fmt.layoutType === 'monogram' ||
       fmt.layoutType === 'bracket-header' ||
-      fmt.layoutType === 'swiss-grid'
+      fmt.layoutType === 'swiss-grid' ||
+      fmt.layoutType === 'date-left-column' ||
+      fmt.layoutType === 'centered-split-bar' ||
+      fmt.layoutType === 'boxed-grid'
     );
   }
   if (group === 'timeline') {
-    return fmt.layoutType === 'timeline' || fmt.layoutType === 'stepped-blocks';
+    return (
+      fmt.layoutType === 'timeline' ||
+      fmt.layoutType === 'stepped-blocks' ||
+      fmt.layoutType === 'date-left-column'
+    );
   }
   return true;
 }
@@ -193,13 +203,8 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
 
   const previewData = useMemo<ResumeData>(() => {
     if (!useMyData || !userData) return SAMPLE_PREVIEW_DATA;
-    return {
-      ...userData,
-      basics: {
-        ...userData.basics,
-        photoDataUrl: userData.basics.photoDataUrl || samplePortraitUrl,
-      },
-    };
+    // Honest preview: never inject stock headshot when user has not uploaded one.
+    return userData;
   }, [useMyData, userData]);
 
   const filtered = useMemo(() => {
@@ -406,7 +411,12 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
       </div>
 
       <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-        {filtered.length} unique layout{filtered.length === 1 ? '' : 's'} · Tap any card to apply or eye icon to inspect full preview
+        {filtered.length} unique layout{filtered.length === 1 ? '' : 's'} ·{' '}
+        {useMyData
+          ? userData?.basics.photoDataUrl
+            ? 'Showing your uploaded photo'
+            : 'No photo uploaded — photo space hidden cleanly'
+          : 'Sample preview photo shown · Upload yours in Edit or toolbar'}
       </div>
 
       {/* Live Preview Image Grid */}

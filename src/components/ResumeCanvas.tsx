@@ -337,7 +337,12 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     );
   };
 
-  const renderSectionBody = (secId: ResumeSectionId, inSidebar: boolean, timelineMode = false) => {
+  const renderSectionBody = (
+    secId: ResumeSectionId,
+    inSidebar: boolean,
+    timelineMode = false,
+    dateLeft = false
+  ) => {
     const bodyColor = inSidebar ? style.sidebarText : style.textColor;
     const mutedColor =
       inSidebar && isSidebarDark ? 'rgba(241,245,249,0.78)' : style.mutedColor;
@@ -415,6 +420,77 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
         );
       }
 
+      if (dateLeft) {
+        return (
+          <div className="space-y-3">
+            {data.experience.map((exp) => (
+              <div
+                key={exp.id}
+                className="grid gap-3 items-baseline"
+                style={{ gridTemplateColumns: '22% 78%' }}
+              >
+                <div
+                  className="text-[0.82em] font-medium tabular-nums pr-2"
+                  style={{ color: mutedColor }}
+                >
+                  <div>{exp.startDate} –</div>
+                  <div>{exp.current ? 'Present' : exp.endDate}</div>
+                  {exp.location && (
+                    <div className="text-[0.92em] opacity-80 mt-0.5">{exp.location}</div>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="font-bold leading-snug" style={{ color: bodyColor }}>
+                    {exp.role}
+                  </div>
+                  <div className="text-[0.9em] font-medium" style={{ color: accentColor }}>
+                    {exp.company && (() => {
+                      const href = normalizeSafeHref(exp.companyUrl || '', 'url');
+                      return href && !previewOnly ? (
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className={style.underlineLinks !== false ? 'underline decoration-1 underline-offset-2' : 'hover:underline'}
+                          style={{ color: accentColor }}
+                        >
+                          {exp.company}
+                        </a>
+                      ) : (
+                        <span>{exp.company}</span>
+                      );
+                    })()}
+                  </div>
+                  {exp.bullets.filter((b) => b.trim()).length > 0 && (
+                    <ul className="mt-1 space-y-0.5 pl-0 list-none">
+                      {exp.bullets
+                        .filter((b) => b.trim())
+                        .map((b, i) => (
+                          <li
+                            key={i}
+                            className="flex items-start gap-2"
+                            style={{ color: bodyColor, lineHeight: style.lineHeight }}
+                          >
+                            <span
+                              className="shrink-0 font-bold select-none"
+                              style={{ color: accentColor }}
+                              aria-hidden="true"
+                            >
+                              {bulletGlyph}
+                            </span>
+                            <span>{b}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      }
+
       return (
         <div className="space-y-2.5">
           {data.experience.map((exp) => (
@@ -477,6 +553,44 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     }
 
     if (secId === 'education') {
+      if (dateLeft) {
+        return (
+          <div className="space-y-2.5">
+            {data.education.map((edu) => (
+              <div
+                key={edu.id}
+                className="grid gap-3 items-baseline"
+                style={{ gridTemplateColumns: '22% 78%' }}
+              >
+                <div
+                  className="text-[0.82em] font-medium tabular-nums pr-2"
+                  style={{ color: mutedColor }}
+                >
+                  {edu.startDate} – {edu.endDate}
+                  {edu.location && (
+                    <div className="text-[0.92em] opacity-80 mt-0.5">{edu.location}</div>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="font-bold leading-snug" style={{ color: bodyColor }}>
+                    {edu.degree}
+                  </div>
+                  <div className="text-[0.9em]" style={{ color: mutedColor }}>
+                    {edu.school}
+                    {edu.gpa ? ` · GPA: ${edu.gpa}` : ''}
+                  </div>
+                  {edu.details && (
+                    <div className="text-[0.88em] mt-0.5" style={{ color: bodyColor }}>
+                      {edu.details}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      }
+
       return (
         <div className="space-y-2">
           {data.education.map((edu) => (
@@ -847,7 +961,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     index: number,
     zone: ResumeDropZone,
     inSidebar: boolean,
-    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean }
+    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean; dateLeft?: boolean }
   ) => {
     const isBeingDragged = draggingId === secId;
     const showTopLine =
@@ -930,7 +1044,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
         ) : (
           <>
             {renderSectionHeading(getSectionLabel(data, secId), inSidebar, index)}
-            {renderSectionBody(secId, inSidebar, opts?.timeline)}
+            {renderSectionBody(secId, inSidebar, opts?.timeline, opts?.dateLeft)}
           </>
         )}
       </section>
@@ -941,7 +1055,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     items: ResumeSectionId[],
     zone: ResumeDropZone,
     inSidebar: boolean,
-    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean }
+    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean; dateLeft?: boolean }
   ) => {
     const isDropZoneEnd = !previewOnly && dropTarget?.zone === zone && dropTarget.index >= items.length;
     return (
@@ -1273,7 +1387,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
               <polygon points="0,0 300,0 300,150 0,210" fill={style.secondaryColor} opacity="0.5" />
               <polygon points="0,0 300,0 180,145 0,210" fill="#000000" opacity="0.16" />
             </svg>
-            <div className="relative -mt-36 px-5 pb-6 space-y-4">
+            <div className={`relative px-5 pb-6 space-y-4 ${hasPhoto ? '-mt-36' : '-mt-16 pt-2'}`}>
               {hasPhoto && (
                 <div className="flex justify-center">
                   {renderPhotoNode(isSidebarDark, false, 102)}
@@ -1631,18 +1745,11 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
       return (
         <div className="grid items-stretch" style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}>
           <aside className="p-5 flex flex-col gap-5" style={{ backgroundColor: style.accentTint, borderRight: `1px dashed ${style.borderColor}` }}>
-            <div className="flex justify-center pt-1">
-              {hasPhoto ? (
-                renderPhotoNode(false, true, 100)
-              ) : (
-                <div className="bg-white p-2 pb-6 shadow-md w-32 text-center border border-slate-200" style={{ transform: 'rotate(-2deg)' }}>
-                  <div className="h-28 flex items-center justify-center font-bold text-2xl" style={{ backgroundColor: style.primaryColor, color: '#FFFFFF' }}>
-                    {getInitials(data.basics.fullName)}
-                  </div>
-                  <div className="mt-1.5 text-[0.72em] text-slate-600 truncate">{data.basics.fullName}</div>
-                </div>
-              )}
-            </div>
+            {hasPhoto && (
+              <div className="flex justify-center pt-1">
+                {renderPhotoNode(false, true, 100)}
+              </div>
+            )}
             <div className="space-y-1.5 text-[0.82em]">
               {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
             </div>
@@ -1746,7 +1853,297 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
       );
     }
 
-    // 18–20. CLASSIC SINGLE, SIDEBAR-LEFT, SIDEBAR-RIGHT
+    // 18. LEFT-GUTTER DATES (Consulting / Academic / Banking clean executive CV)
+    if (style.layoutType === 'date-left-column') {
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header
+            className="flex items-center justify-between gap-5 pb-4 mb-5"
+            style={{ borderBottom: `2px solid ${style.primaryColor}` }}
+          >
+            <div className="min-w-0">
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.15}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div
+                  className="font-medium mt-0.5"
+                  style={{ fontSize: `${fontSizePx * 1.08}px`, color: style.mutedColor }}
+                >
+                  {data.basics.jobTitle}
+                </div>
+              )}
+              <div
+                className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1"
+                style={{ fontSize: `${fontSizePx * 0.82}px` }}
+              >
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+            </div>
+            {hasPhoto && renderPhotoNode(false, false, 82)}
+          </header>
+          {renderDraggableZone(visibleMain, 'main', false, { dateLeft: true })}
+        </div>
+      );
+    }
+
+    // 19. MINIMAL HAIRLINE TWO-COLUMN (White-on-white corporate & European CV)
+    if (style.layoutType === 'minimal-two-col') {
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header
+            className="flex items-center justify-between gap-5 pb-4 mb-5"
+            style={{ borderBottom: `1px solid ${style.borderColor}` }}
+          >
+            <div className="min-w-0">
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.1}px`, color: style.textColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div
+                  className="font-medium mt-0.5"
+                  style={{ fontSize: `${fontSizePx * 1.05}px`, color: style.primaryColor }}
+                >
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </div>
+            {hasPhoto && renderPhotoNode(false, false, 78)}
+          </header>
+          <div
+            className="grid items-start gap-6"
+            style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%` }}
+          >
+            <aside
+              className="space-y-4 pr-5"
+              style={{ borderRight: `1px solid ${style.borderColor}`, color: style.textColor }}
+            >
+              {contactItems.length > 0 && (
+                <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+                  {renderSectionHeading('Contact', false, 0)}
+                  {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+                </div>
+              )}
+              {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+            </aside>
+            <main className="min-w-0">{renderDraggableZone(visibleMain, 'main', false)}</main>
+          </div>
+        </div>
+      );
+    }
+
+    // 20. FLOATING CARD SIDEBAR (Modern rounded card inside clean white sheet)
+    if (style.layoutType === 'sidebar-card-left') {
+      return (
+        <div
+          className="grid items-stretch gap-5"
+          style={{
+            padding: `${Math.max(18, Math.round(marginPx * 0.65))}px`,
+            gridTemplateColumns: `${sidebarW}% 1fr`,
+            minHeight: `${pageMinHeightPx}px`,
+          }}
+        >
+          <aside
+            className="rounded-xl p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && (
+              <div className="flex justify-center">
+                {renderPhotoNode(isSidebarDark, false, 88)}
+              </div>
+            )}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+          </aside>
+          <main className="py-2 pr-2 min-w-0">
+            <div className="pb-3.5 mb-5" style={{ borderBottom: `2px solid ${style.primaryColor}` }}>
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.18}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div
+                  className="font-medium mt-0.5"
+                  style={{ fontSize: `${fontSizePx * 1.08}px`, color: style.mutedColor }}
+                >
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </div>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+        </div>
+      );
+    }
+
+    // 21. L-SHAPED CORNER BAR (Clean executive accent bar across top + short left edge)
+    if (style.layoutType === 'color-block-top') {
+      return (
+        <div className="relative" style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <div className="h-3.5 w-full" style={{ backgroundColor: style.primaryColor }} />
+          <div
+            aria-hidden="true"
+            className="absolute top-3.5 left-0 w-3 h-44"
+            style={{ backgroundColor: style.primaryColor }}
+          />
+          <div style={{ padding: `${marginPx}px ${marginPx}px ${marginPx}px ${marginPx + 8}px` }}>
+            <header className="flex items-center justify-between gap-5 pb-4 mb-5" style={{ borderBottom: `1px solid ${style.borderColor}` }}>
+              <div className="min-w-0">
+                <h1
+                  className="font-bold tracking-tight leading-tight"
+                  style={{ fontSize: `${fontSizePx * 2.25}px`, color: style.textColor }}
+                >
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                {data.basics.jobTitle && (
+                  <div
+                    className="font-semibold mt-0.5"
+                    style={{ fontSize: `${fontSizePx * 1.08}px`, color: style.primaryColor }}
+                  >
+                    {data.basics.jobTitle}
+                  </div>
+                )}
+                <div
+                  className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1"
+                  style={{ fontSize: `${fontSizePx * 0.82}px` }}
+                >
+                  {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+                </div>
+              </div>
+              {hasPhoto && renderPhotoNode(false, false, 84)}
+            </header>
+            <div
+              className="grid items-start gap-6"
+              style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%` }}
+            >
+              <main className="min-w-0">{renderDraggableZone(visibleMain, 'main', false)}</main>
+              <aside
+                className="min-w-0 pl-4"
+                style={{ borderLeft: `1px solid ${style.borderColor}` }}
+              >
+                {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+              </aside>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 22. CENTERED NAMEPLATE + TINTED CONTACT RIBBON (Formal corporate / healthcare / finance)
+    if (style.layoutType === 'centered-split-bar') {
+      return (
+        <div style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <header
+            className="text-center flex flex-col items-center gap-2"
+            style={{ padding: `${Math.max(24, Math.round(marginPx * 0.85))}px ${marginPx}px 18px` }}
+          >
+            {hasPhoto && renderPhotoNode(false, false, 82)}
+            <h1
+              className="font-bold tracking-wide uppercase leading-tight"
+              style={{ fontSize: `${fontSizePx * 2.1}px`, color: style.primaryColor }}
+            >
+              {data.basics.fullName || 'Your Name'}
+            </h1>
+            {data.basics.jobTitle && (
+              <div
+                className="font-medium tracking-wide"
+                style={{ fontSize: `${fontSizePx * 1.05}px`, color: style.mutedColor }}
+              >
+                {data.basics.jobTitle}
+              </div>
+            )}
+          </header>
+          <div
+            className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 px-6 py-2.5 mb-6"
+            style={{
+              backgroundColor: style.accentTint,
+              borderTop: `1px solid ${style.borderColor}`,
+              borderBottom: `1px solid ${style.borderColor}`,
+              fontSize: `${fontSizePx * 0.82}px`,
+            }}
+          >
+            {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+          </div>
+          <main style={{ padding: `0 ${marginPx}px ${marginPx}px` }}>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+        </div>
+      );
+    }
+
+    // 23. BOXED HAIRLINE DOSSIER GRID (Structured technical / engineering / finance)
+    if (style.layoutType === 'boxed-grid') {
+      const summaryInMain = visibleMain.includes('summary');
+      const mainWithoutSummary = summaryInMain
+        ? visibleMain.filter((id) => id !== 'summary')
+        : visibleMain;
+      return (
+        <div style={{ padding: `${Math.max(20, Math.round(marginPx * 0.72))}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <div style={{ border: `1px solid ${style.borderColor}` }}>
+            <header
+              className="p-5 flex items-center justify-between gap-5"
+              style={{
+                backgroundColor: style.accentTint,
+                borderBottom: `1px solid ${style.borderColor}`,
+              }}
+            >
+              <div className="min-w-0">
+                <h1
+                  className="font-bold tracking-tight leading-tight"
+                  style={{ fontSize: `${fontSizePx * 2.15}px`, color: style.primaryColor }}
+                >
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                {data.basics.jobTitle && (
+                  <div
+                    className="font-medium mt-0.5"
+                    style={{ fontSize: `${fontSizePx * 1.06}px`, color: style.textColor }}
+                  >
+                    {data.basics.jobTitle}
+                  </div>
+                )}
+              </div>
+              {hasPhoto && renderPhotoNode(false, false, 78)}
+            </header>
+
+            <div
+              className="px-5 py-2.5 flex flex-wrap gap-x-4 gap-y-1"
+              style={{
+                borderBottom: `1px solid ${style.borderColor}`,
+                fontSize: `${fontSizePx * 0.8}px`,
+              }}
+            >
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+
+            {summaryInMain && (
+              <div
+                className="p-5"
+                style={{ borderBottom: `1px solid ${style.borderColor}` }}
+              >
+                {renderSectionBlock('summary', 0, 'main', false)}
+              </div>
+            )}
+
+            <div className="p-5">
+              {renderDraggableZone(mainWithoutSummary, 'main', false)}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 24–26. CLASSIC SINGLE, SIDEBAR-LEFT, SIDEBAR-RIGHT
     if (isBanner) {
       return (
         <>

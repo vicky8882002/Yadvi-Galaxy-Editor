@@ -185,7 +185,13 @@ export type ResumeLayoutType =
   | 'polaroid-frame'
   | 'double-sidebar'
   | 'bracket-header'
-  | 'stepped-blocks';
+  | 'stepped-blocks'
+  | 'date-left-column'
+  | 'minimal-two-col'
+  | 'sidebar-card-left'
+  | 'color-block-top'
+  | 'centered-split-bar'
+  | 'boxed-grid';
 
 export type ResumeHeaderStyle =
   | 'left'

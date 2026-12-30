@@ -267,7 +267,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
     setFormatId(fmt.id);
     let nextStyle = buildStyleFromFormat(fmt, {
       paperSize: style.paperSize,
-      showPhoto: data.basics.photoDataUrl ? true : style.showPhoto || Boolean(fmt.defaultShowPhoto),
+      showPhoto: Boolean(data.basics.photoDataUrl),
       photoSizePx: style.photoSizePx,
       photoFocusY: style.photoFocusY,
       showIcons: style.showIcons,
@@ -347,7 +347,9 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
       pushHistory();
       setData((d) => ({ ...d, basics: { ...d.basics, photoDataUrl: dataUrl } }));
       setStyle((s) => ({ ...s, showPhoto: true }));
-      showToast('Portrait photo added. Choose any frame shape below.');
+      setOpenAccordion('photo');
+      if (studioTab !== 'content') setStudioTab('content');
+      showToast('Profile photo added — included in your resume & exports.');
     } catch (err: any) {
       showToast(err?.message || 'Could not load that image.');
     }
@@ -531,7 +533,62 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
   const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
 
   const renderContentTab = () => (
-    <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
+    <div className="space-y-3">
+      {/* Always-Visible Optional Profile Photo Card */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex items-center gap-3">
+        <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+          {data.basics.photoDataUrl ? (
+            <img
+              src={data.basics.photoDataUrl}
+              alt={data.basics.fullName || 'Profile photo'}
+              className="w-full h-full object-cover"
+              style={{ objectPosition: `50% ${style.photoFocusY ?? 25}%` }}
+            />
+          ) : (
+            <Camera className="w-5 h-5 text-slate-400" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+            {data.basics.photoDataUrl ? 'Profile photo added' : 'Optional profile photo'}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+            {data.basics.photoDataUrl
+              ? style.showPhoto
+                ? 'Included in resume & PDF/Word exports.'
+                : 'Hidden right now — toggle on to export.'
+              : 'Not added — photo slot stays cleanly hidden.'}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => photoInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-[11px] font-semibold whitespace-nowrap cursor-pointer min-h-[38px]"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>{data.basics.photoDataUrl ? 'Change' : 'Upload'}</span>
+          </button>
+          {data.basics.photoDataUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                pushHistory();
+                updateBasics({ photoDataUrl: '' });
+                setStyle((s) => ({ ...s, showPhoto: false }));
+                showToast('Photo removed — resume reflowed cleanly.');
+              }}
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer min-h-[38px]"
+              aria-label="Remove profile photo"
+              title="Remove photo"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900 overflow-hidden">
       {/* Basics & Clickable Links */}
       <div>
         {accordionHeader('basics', 'Header, Contact & Clickable Links')}
@@ -654,7 +711,6 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 Show photo in resume
               </label>
               <div className="flex items-center gap-1.5">
-                <input ref={photoInputRef} type="file" accept="image/*" onChange={handleUploadPhoto} className="hidden" />
                 <button
                   type="button"
                   onClick={() => photoInputRef.current?.click()}
@@ -1165,6 +1221,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
           <Plus className="w-3.5 h-3.5" /> Add Custom Section
         </button>
       </div>
+      </div>
     </div>
   );
 
@@ -1523,6 +1580,14 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
 
   return (
     <div className="min-h-[calc(100dvh-56px)] lg:h-[calc(100dvh-64px)] flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Shared hidden profile photo input accessible from toolbar and Edit panel */}
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleUploadPhoto}
+        className="hidden"
+      />
       {/* Compact Workspace Toolbar */}
       <div className="print:hidden sticky top-14 md:top-16 z-30 h-12 sm:h-14 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -1534,6 +1599,19 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => photoInputRef.current?.click()}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+              data.basics.photoDataUrl
+                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            title={data.basics.photoDataUrl ? 'Change profile photo' : 'Upload optional profile photo'}
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{data.basics.photoDataUrl ? 'Change Photo' : 'Add Photo'}</span>
+          </button>
           <button
             type="button"
             onClick={handleUndo}
