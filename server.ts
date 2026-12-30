@@ -318,66 +318,138 @@ const isProduction = process.env.NODE_ENV === 'production';
 const ROOT_DIR = process.cwd();
 let storagePermissionWarning = '';
 let dataDirWritable = true;
+let vaultDirWritable = true;
 
-function isDirWritable(dir: string): boolean {
+function tryChmodWritable(dir: string): void {
   try {
-    fs.mkdirSync(dir, { recursive: true });
-    const probe = path.join(dir, `.yg-write-probe-${process.pid}-${Date.now()}`);
-    fs.writeFileSync(probe, 'ok', 'utf8');
-    fs.unlinkSync(probe);
-    return true;
+    if (fs.existsSync(dir)) {
+      fs.chmodSync(dir, 0o775);
+    }
   } catch {
-    return false;
+    // Not owner or read-only filesystem; ignore
   }
 }
 
-const resolveStorageDir = (envVar: string | undefined, fallbackName: string): { dir: string; fallbackUsed: boolean; primary: string } => {
+function isDirWritable(dir: string, requiredSubdirs: string[] = []): boolean {
+  const dirsToCheck = [dir, ...requiredSubdirs.map((sub) => path.resolve(dir, sub))];
+  for (const target of dirsToCheck) {
+    try {
+      fs.mkdirSync(target, { recursive: true, mode: 0o775 });
+    } catch {
+      tryChmodWritable(path.dirname(target));
+      try {
+        fs.mkdirSync(target, { recursive: true, mode: 0o775 });
+      } catch {
+        return false;
+      }
+    }
+    const probe = path.join(target, `.yg-write-probe-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    try {
+      fs.writeFileSync(probe, 'ok', 'utf8');
+      fs.unlinkSync(probe);
+    } catch {
+      tryChmodWritable(target);
+      try {
+        fs.writeFileSync(probe, 'ok', 'utf8');
+        fs.unlinkSync(probe);
+      } catch {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function copyJsonTreeSafe(srcDir: string, dstDir: string, depth = 0): void {
+  if (depth > 3) return;
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(srcDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const src = path.join(srcDir, entry.name);
+    const dst = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      try {
+        fs.mkdirSync(dst, { recursive: true });
+        copyJsonTreeSafe(src, dst, depth + 1);
+      } catch {
+        // skip unreadable subdir
+      }
+      continue;
+    }
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    if (fs.existsSync(dst)) continue;
+    try {
+      fs.copyFileSync(src, dst);
+    } catch {
+      // skip unreadable file
+    }
+  }
+}
+
+const resolveStorageDir = (
+  envVar: string | undefined,
+  fallbackName: string,
+  requiredSubdirs: string[] = []
+): { dir: string; fallbackUsed: boolean; primary: string } => {
   const trimmed = typeof envVar === 'string' ? envVar.trim() : '';
   const primary = trimmed ? path.resolve(trimmed) : path.resolve(ROOT_DIR, fallbackName);
-  if (isDirWritable(primary)) {
+  if (isDirWritable(primary, requiredSubdirs)) {
     return { dir: primary, fallbackUsed: false, primary };
   }
   const fallback = path.resolve(os.tmpdir(), `yadvi-galaxy-${fallbackName}`);
   try {
     fs.mkdirSync(fallback, { recursive: true });
-    // Copy existing readable JSON files from the read-only/root-owned primary dir so no saved data is lost
-    try {
-      for (const entry of fs.readdirSync(primary)) {
-        if (!entry.endsWith('.json')) continue;
-        const src = path.join(primary, entry);
-        const dst = path.join(fallback, entry);
-        if (fs.existsSync(dst)) continue;
-        try {
-          if (fs.statSync(src).isFile()) {
-            fs.copyFileSync(src, dst);
-          }
-        } catch {
-          // skip unreadable file
-        }
-      }
-    } catch {
-      // primary dir not readable either; start clean in fallback
+    for (const sub of requiredSubdirs) {
+      fs.mkdirSync(path.resolve(fallback, sub), { recursive: true });
     }
+    // Preserve readable JSON files (including backups/archive) from the read-only primary dir
+    copyJsonTreeSafe(primary, fallback);
   } catch {
     // ignore
   }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : uid;
   console.warn(
     `[storage] Permission denied writing to "${primary}". Falling back to writable "${fallback}" so saving and database sync keep working. ` +
-      `To persist local files in "${primary}", run on host: chown -R ${typeof process.getuid === 'function' ? `${process.getuid()}:${typeof process.getgid === 'function' ? process.getgid() : process.getuid()}` : '1000:1000'} "${primary}"`
+      `To persist local files in "${primary}", run on host: chown -R ${uid}:${gid} "${primary}"`
   );
   return { dir: fallback, fallbackUsed: true, primary };
 };
 
-const vaultResolved = resolveStorageDir(process.env.YADVI_VAULT_DIR, 'tmp_vault');
-const dataResolved = resolveStorageDir(process.env.YADVI_DATA_DIR, 'data');
-const VAULT_DIR = vaultResolved.dir;
-const DATA_DIR = dataResolved.dir;
-if (dataResolved.fallbackUsed) {
-  dataDirWritable = false;
+const rebuildStoragePermissionWarning = () => {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
   const gid = typeof process.getgid === 'function' ? process.getgid() : uid;
-  storagePermissionWarning = `Container cannot write to "${dataResolved.primary}" (EACCES). Using temporary writable folder "${DATA_DIR}" so MySQL/PostgreSQL sync and settings keep working safely. On your host server run: mkdir -p ./data/backups/archive ./tmp_vault && chown -R ${uid}:${gid} ./data ./tmp_vault (or inside the container mount: chown -R ${uid}:${gid} "${dataResolved.primary}").`;
-}
+  const issues: string[] = [];
+  if (!dataDirWritable) {
+    issues.push(
+      `Cannot write to "${dataResolved.primary}" (EACCES). Using temporary writable folder "${DATA_DIR}" so MySQL/PostgreSQL sync and settings keep working safely.`
+    );
+  }
+  if (!vaultDirWritable) {
+    issues.push(
+      `Cannot write to "${vaultResolved.primary}" (EACCES). Using temporary writable folder "${VAULT_DIR}" for Wallet uploads.`
+    );
+  }
+  if (issues.length === 0) {
+    storagePermissionWarning = '';
+    return;
+  }
+  storagePermissionWarning =
+    `${issues.join(' ')} On your host server run: mkdir -p ./data/backups/archive ./tmp_vault && chown -R ${uid}:${gid} ./data ./tmp_vault ` +
+    `(or rebuild with the updated Docker image which auto-repairs folder ownership on startup).`;
+};
+
+const vaultResolved = resolveStorageDir(process.env.YADVI_VAULT_DIR, 'tmp_vault');
+const dataResolved = resolveStorageDir(process.env.YADVI_DATA_DIR, 'data', ['backups', 'backups/archive']);
+const VAULT_DIR = vaultResolved.dir;
+const DATA_DIR = dataResolved.dir;
+vaultDirWritable = !vaultResolved.fallbackUsed;
+dataDirWritable = !dataResolved.fallbackUsed;
+rebuildStoragePermissionWarning();
 const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
 const SITE_CONFIG_FILE = path.resolve(DATA_DIR, 'site_config.json');
 const CMS_CONTENT_FILE = path.resolve(DATA_DIR, 'cms_content.json');
@@ -1553,12 +1625,24 @@ function safeVaultPath(id: string): string | null {
 }
 
 function saveVaultIndex() {
+  const payload = JSON.stringify(Array.from(vaultFiles.values()));
+  const tmpPath = path.resolve(DATA_DIR, '_index.json.tmp');
   try {
-    const tmpPath = path.resolve(VAULT_DIR, '_index.json.tmp');
-    fs.writeFileSync(tmpPath, JSON.stringify(Array.from(vaultFiles.values())), 'utf8');
-    fs.renameSync(tmpPath, VAULT_INDEX_FILE);
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(tmpPath, payload, 'utf8');
+    try {
+      fs.renameSync(tmpPath, VAULT_INDEX_FILE);
+    } catch {
+      fs.writeFileSync(VAULT_INDEX_FILE, payload, 'utf8');
+    }
   } catch (err) {
     console.error('Failed to save vault index:', err);
+  } finally {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -4179,8 +4263,9 @@ async function startServer() {
       externalVaultDir: Boolean(process.env.YADVI_VAULT_DIR),
       dataDirLabel: dataResolved.fallbackUsed ? DATA_DIR : (process.env.YADVI_DATA_DIR ? process.env.YADVI_DATA_DIR : './data'),
       dataDirWritable,
+      vaultDirWritable,
       storageWarning: storagePermissionWarning || null,
-      vaultDirLabel: process.env.YADVI_VAULT_DIR ? process.env.YADVI_VAULT_DIR : './tmp_vault',
+      vaultDirLabel: vaultResolved.fallbackUsed ? VAULT_DIR : (process.env.YADVI_VAULT_DIR ? process.env.YADVI_VAULT_DIR : './tmp_vault'),
       vaultFileCount: vaultFootprint.fileCount,
       failoverEnabled: Boolean(fo.enabled),
       enabledExternalTargets: syncStore.targets.filter((t) => t.enabled && !t.builtIn).length,
@@ -4210,6 +4295,59 @@ async function startServer() {
   app.get('/api/admin/db-hub/overview', requireAdmin, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(buildDbHubOverview());
+  });
+
+  app.post('/api/admin/storage/repair', requireAdmin, (_req, res) => {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+    const gid = typeof process.getgid === 'function' ? process.getgid() : uid;
+
+    // Attempt safe permission repair on owned dirs/subdirs
+    for (const target of [
+      dataResolved.primary,
+      path.resolve(dataResolved.primary, 'backups'),
+      path.resolve(dataResolved.primary, 'backups', 'archive'),
+      vaultResolved.primary,
+      DATA_DIR,
+      path.resolve(DATA_DIR, 'backups'),
+      path.resolve(DATA_DIR, 'backups', 'archive'),
+      VAULT_DIR,
+    ]) {
+      tryChmodWritable(target);
+    }
+
+    const primaryDataOk = isDirWritable(dataResolved.primary, ['backups', 'backups/archive']);
+    const primaryVaultOk = isDirWritable(vaultResolved.primary);
+    const activeDataOk = isDirWritable(DATA_DIR, ['backups', 'backups/archive']);
+    const activeVaultOk = isDirWritable(VAULT_DIR);
+
+    // If the primary host folder became writable again after a host chown, clear fallback warning
+    // once files are also synced back (never overwrite newer existing files in primary).
+    if (primaryDataOk && dataResolved.fallbackUsed) {
+      copyJsonTreeSafe(DATA_DIR, dataResolved.primary);
+      dataResolved.fallbackUsed = false;
+    }
+    if (primaryVaultOk && vaultResolved.fallbackUsed) {
+      vaultResolved.fallbackUsed = false;
+    }
+
+    dataDirWritable = primaryDataOk;
+    vaultDirWritable = primaryVaultOk;
+    rebuildStoragePermissionWarning();
+
+    const fixed = primaryDataOk && primaryVaultOk;
+    res.json({
+      ok: fixed,
+      primaryDataOk,
+      primaryVaultOk,
+      activeDataOk,
+      activeVaultOk,
+      uid,
+      gid,
+      message: fixed
+        ? 'All data and upload folders are writable. Restart the server once to switch active handles directly to the primary mount.'
+        : `Host folder still read-only for UID ${uid}:${gid}. Rebuild/restart the container with the updated image or run chown -R ${uid}:${gid} on the host mount.`,
+      overview: buildDbHubOverview(),
+    });
   });
 
   app.post('/api/admin/db-hub/safe-upgrade-sync', requireAdmin, async (_req, res) => {

@@ -109,6 +109,7 @@ interface DbHubOverview {
   externalVaultDir: boolean;
   dataDirLabel: string;
   dataDirWritable?: boolean;
+  vaultDirWritable?: boolean;
   storageWarning?: string | null;
   vaultDirLabel: string;
   vaultFileCount: number;
@@ -418,6 +419,8 @@ export function AdminPhpExportPanel({
   const [crossEngineMirror, setCrossEngineMirror] = useState(true);
   const [failoverGuard, setFailoverGuard] = useState(true);
 
+  const [storageRepairBusy, setStorageRepairBusy] = useState(false);
+
   // Inline MySQL target card state
   const [mysqlTargetId, setMysqlTargetId] = useState<string | null>(null);
   const [mysqlAutoMirror, setMysqlAutoMirror] = useState(true);
@@ -613,6 +616,29 @@ export function AdminPhpExportPanel({
       onNotifyRef.current(err instanceof Error ? err.message : 'Safe upgrade sync failed.', 'err');
     } finally {
       setUpgradeSyncBusy(false);
+    }
+  };
+
+  const handleRepairStoragePermissions = async () => {
+    setStorageRepairBusy(true);
+    try {
+      const res = await authFetch('/api/admin/storage/repair', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'Could not re-check folder permissions.');
+      if (data?.overview) {
+        setHub(data.overview as DbHubOverview);
+      }
+      onNotifyRef.current(
+        data?.message || (data?.ok ? 'Storage permissions verified.' : 'Host folder still needs chown.'),
+        data?.ok ? 'ok' : 'err'
+      );
+    } catch (err) {
+      onNotifyRef.current(
+        err instanceof Error ? err.message : 'Could not re-check folder permissions.',
+        'err'
+      );
+    } finally {
+      setStorageRepairBusy(false);
     }
   };
 
@@ -1105,12 +1131,23 @@ export function AdminPhpExportPanel({
         </div>
 
         {hub?.storageWarning && (
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[11.5px] text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100 flex items-start gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-            <div>
-              <div className="font-semibold">Local folder permission fallback active</div>
-              <div className="mt-0.5 text-[11px] opacity-90">{hub.storageWarning}</div>
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[11.5px] text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100 flex flex-wrap items-start justify-between gap-2.5">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <div className="min-w-0">
+                <div className="font-semibold">Local folder permission fallback active</div>
+                <div className="mt-0.5 text-[11px] opacity-90">{hub.storageWarning}</div>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => void handleRepairStoragePermissions()}
+              disabled={storageRepairBusy}
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-100 dark:hover:bg-amber-900/80 cursor-pointer"
+            >
+              <RefreshCw className={`h-3 w-3 ${storageRepairBusy ? 'animate-spin' : ''}`} />
+              {storageRepairBusy ? 'Checking...' : 'Re-check & Repair'}
+            </button>
           </div>
         )}
 

@@ -665,8 +665,20 @@ export function canAddDbTarget(store: DbSyncStore): boolean {
 
 export function resolveSafeNodejsBackupDir(dataDir: string, target: DbSyncTarget): string {
   const backupsRoot = path.resolve(dataDir, 'backups');
+  const ensureDir = (dir: string) => {
+    try {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o775 });
+    } catch {
+      try {
+        if (fs.existsSync(path.dirname(dir))) fs.chmodSync(path.dirname(dir), 0o775);
+      } catch {
+        // ignore
+      }
+      fs.mkdirSync(dir, { recursive: true, mode: 0o775 });
+    }
+  };
   if (target.builtIn || target.localFolder === 'primary') {
-    fs.mkdirSync(backupsRoot, { recursive: true });
+    ensureDir(backupsRoot);
     return backupsRoot;
   }
   const safeFolder = sanitizeLocalFolder(target.localFolder, 'custom');
@@ -674,7 +686,7 @@ export function resolveSafeNodejsBackupDir(dataDir: string, target: DbSyncTarget
   if (!resolved.startsWith(backupsRoot + path.sep)) {
     throw new Error('Invalid local backup folder path.');
   }
-  fs.mkdirSync(resolved, { recursive: true });
+  ensureDir(resolved);
   return resolved;
 }
 

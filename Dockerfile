@@ -26,12 +26,18 @@ COPY --from=builder /app/src/types.ts ./src/types.ts
 COPY --from=builder /app/php-website ./php-website
 COPY --from=builder /app/.github ./.github
 
-RUN mkdir -p /app/data/backups/archive /app/tmp_vault && chown -R node:node /app
-USER node
+RUN apk add --no-cache su-exec \
+  && mkdir -p /app/data/backups/archive /app/tmp_vault \
+  && chown -R node:node /app
+
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+  && chmod +x /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["node", "server.ts"]
