@@ -1,0 +1,265 @@
+export type ResumeCoreSectionId =
+  | 'summary'
+  | 'experience'
+  | 'education'
+  | 'skills'
+  | 'projects'
+  | 'certifications'
+  | 'languages'
+  | 'awards';
+
+export type ResumeSectionId = ResumeCoreSectionId | `custom_${string}`;
+
+export interface ResumeBasics {
+  fullName: string;
+  jobTitle: string;
+  email: string;
+  phone: string;
+  location: string;
+  website: string;
+  linkedin: string;
+  github: string;
+  summary: string;
+  photoDataUrl: string;
+}
+
+export interface ResumeExperienceItem {
+  id: string;
+  role: string;
+  company: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  current: boolean;
+  bullets: string[];
+}
+
+export interface ResumeEducationItem {
+  id: string;
+  degree: string;
+  school: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  gpa: string;
+  details: string;
+}
+
+export interface ResumeSkillGroup {
+  id: string;
+  category: string;
+  items: string[];
+  level: number; // 1-5 (used by bar/dot displays)
+}
+
+export interface ResumeProjectItem {
+  id: string;
+  name: string;
+  role: string;
+  link: string;
+  dates: string;
+  description: string;
+  bullets: string[];
+}
+
+export interface ResumeCertificationItem {
+  id: string;
+  name: string;
+  issuer: string;
+  date: string;
+  credentialId: string;
+}
+
+export interface ResumeLanguageItem {
+  id: string;
+  name: string;
+  proficiency: string;
+  level: number; // 1-5
+}
+
+export interface ResumeAwardItem {
+  id: string;
+  title: string;
+  issuer: string;
+  date: string;
+  description: string;
+}
+
+export interface ResumeCustomItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  date: string;
+  details: string;
+}
+
+export interface ResumeCustomSection {
+  id: `custom_${string}`;
+  title: string;
+  items: ResumeCustomItem[];
+}
+
+export interface ResumeData {
+  basics: ResumeBasics;
+  sectionTitles: Record<ResumeCoreSectionId, string>;
+  experience: ResumeExperienceItem[];
+  education: ResumeEducationItem[];
+  skills: ResumeSkillGroup[];
+  projects: ResumeProjectItem[];
+  certifications: ResumeCertificationItem[];
+  languages: ResumeLanguageItem[];
+  awards: ResumeAwardItem[];
+  customSections: ResumeCustomSection[];
+}
+
+export interface ResumeLayoutState {
+  mainOrder: ResumeSectionId[];
+  sidebarOrder: ResumeSectionId[];
+  hiddenSections: ResumeSectionId[];
+}
+
+export type ResumeFormatCategory =
+  | 'Classic'
+  | 'Modern'
+  | 'Executive'
+  | 'Technical'
+  | 'Left Sidebar'
+  | 'Right Sidebar'
+  | 'Minimal'
+  | 'Creative'
+  | 'Academic'
+  | 'Compact';
+
+export type ResumeLayoutType =
+  | 'single'
+  | 'sidebar-left'
+  | 'sidebar-right';
+
+export type ResumeHeaderStyle =
+  | 'left'
+  | 'center'
+  | 'split'
+  | 'banner'
+  | 'dark-header'
+  | 'minimal-rule'
+  | 'framed'
+  | 'accent-top';
+
+export type ResumeSectionTitleStyle =
+  | 'underline'
+  | 'caps-rule'
+  | 'filled-bar'
+  | 'clean-space'
+  | 'double-rule'
+  | 'accent-title'
+  | 'boxed-label';
+
+export type ResumeBulletStyle = 'disc' | 'dash' | 'square' | 'chevron';
+
+export type ResumeSkillStyle = 'comma' | 'plain' | 'columns' | 'tags' | 'bars' | 'dots';
+
+export type ResumeFontKey =
+  | 'plus-jakarta'
+  | 'dm-sans'
+  | 'manrope'
+  | 'georgia'
+  | 'lora'
+  | 'source-serif'
+  | 'playfair'
+  | 'merriweather'
+  | 'ibm-mono'
+  | 'helvetica';
+
+export interface ResumeFormatSpec {
+  id: string;
+  index: number;
+  name: string;
+  category: ResumeFormatCategory;
+  description: string;
+  layoutType: ResumeLayoutType;
+  sidebarWidthPct: number; // e.g. 31, 33, 35
+  headerStyle: ResumeHeaderStyle;
+  sectionStyle: ResumeSectionTitleStyle;
+  bulletStyle: ResumeBulletStyle;
+  skillStyle: ResumeSkillStyle;
+  fontKey: ResumeFontKey;
+  density: 'compact' | 'normal' | 'airy';
+  primaryColor: string;
+  secondaryColor: string;
+  headerBg: string;
+  headerText: string;
+  sidebarBg: string;
+  sidebarText: string;
+  pageBg: string;
+  textColor: string;
+  mutedColor: string;
+  borderColor: string;
+  accentTint: string;
+  atsScore: number;
+}
+
+export interface ResumeColorPalette {
+  id: string;
+  name: string;
+  primaryColor: string;
+  secondaryColor: string;
+  headerBg: string;
+  headerText: string;
+  sidebarBg: string;
+  sidebarText: string;
+  textColor: string;
+  mutedColor: string;
+  borderColor: string;
+  accentTint: string;
+}
+
+export interface ResumeStyleOptions {
+  primaryColor: string;
+  secondaryColor: string;
+  headerBg: string;
+  headerText: string;
+  sidebarBg: string;
+  sidebarText: string;
+  textColor: string;
+  mutedColor: string;
+  borderColor: string;
+  accentTint: string;
+  fontKey: ResumeFontKey;
+  paperSize: 'a4' | 'letter';
+  fontSizePt: number; // 8.5 - 11.5
+  lineHeight: number; // 1.2 - 1.65
+  marginMm: number; // 8 - 22
+  sectionGapPx: number; // 10 - 28
+  headerStyle: ResumeHeaderStyle;
+  sectionStyle: ResumeSectionTitleStyle;
+  bulletStyle: ResumeBulletStyle;
+  skillStyle: ResumeSkillStyle;
+  layoutType: ResumeLayoutType;
+  sidebarWidthPct: number;
+  showPhoto: boolean;
+  showIcons: boolean;
+  showDividers: boolean;
+}
+
+export interface ResumeDocumentSnapshot {
+  data: ResumeData;
+  layout: ResumeLayoutState;
+  formatId: string;
+  style: ResumeStyleOptions;
+}
+
+export interface AtsCheckItem {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+  weight: number;
+}
+
+export interface AtsReport {
+  score: number;
+  checks: AtsCheckItem[];
+  wordCount: number;
+  actionVerbCount: number;
+  quantifiedBulletCount: number;
+}
