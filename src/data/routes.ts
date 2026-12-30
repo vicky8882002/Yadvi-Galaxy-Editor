@@ -125,9 +125,9 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
   },
 ];
 
-const HOME_TITLE = 'Yadvi Galaxy — Free PDF Editor, Word Studio & 72 File Converters';
+const HOME_TITLE = 'Yadvi Galaxy — Free ATS Resume Creator, Resume Editor, PDF Studio & 72 Converters';
 const HOME_DESCRIPTION =
-  'Edit PDFs with 1,000+ auto-matched fonts, edit Word files, remove backgrounds, resize images in px/cm/inch, convert 72 formats, and share to free cloud drives.';
+  'Create free ATS-ready resumes with 300+ formats, import and edit existing resumes, edit PDFs & Word docs with 1,000+ fonts, remove backgrounds, resize images, and convert 72 file formats.';
 
 // Quick lookup maps
 const categoryById = new Map<ConverterCategoryId, ConverterCategory>();
@@ -241,7 +241,7 @@ export function resolveRoute(
       title: HOME_TITLE,
       description: HOME_DESCRIPTION,
       keywords:
-        'pdf editor, word editor, file converter, transparent background remover, resize image cm inch px, free cloud drive share',
+        'free ats resume creator, resume editor, resume maker, resume importer, 300 resume formats, pdf editor, word editor, file converter, transparent background remover, resize image cm inch px',
       heading: 'Yadvi Galaxy Studio',
       breadcrumbs: [{ name: 'Home', path: '/' }],
     };

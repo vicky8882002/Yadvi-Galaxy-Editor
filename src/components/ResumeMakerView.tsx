@@ -145,8 +145,26 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
   const [history, setHistory] = useState<ResumeDocumentSnapshot[]>([]);
   const [future, setFuture] = useState<ResumeDocumentSnapshot[]>([]);
 
-  const [studioTab, setStudioTab] = useState<StudioTab>('content');
-  const [mobileMode, setMobileMode] = useState<MobileMode>('edit');
+  const [studioTab, setStudioTab] = useState<StudioTab>(() => {
+    if (typeof window === 'undefined') return 'content';
+    const params = new URLSearchParams(window.location.search);
+    const m = (params.get('mode') || params.get('tab') || '').toLowerCase();
+    if (m === 'import') return 'import';
+    if (m === 'formats') return 'formats';
+    if (m === 'design') return 'design';
+    if (m === 'ats') return 'ats';
+    return 'content';
+  });
+  const [mobileMode, setMobileMode] = useState<MobileMode>(() => {
+    if (typeof window === 'undefined') return 'edit';
+    const params = new URLSearchParams(window.location.search);
+    const m = (params.get('mode') || params.get('tab') || '').toLowerCase();
+    if (m === 'import') return 'import';
+    if (m === 'formats') return 'formats';
+    if (m === 'design') return 'design';
+    if (m === 'preview') return 'preview';
+    return 'edit';
+  });
   const [exportSheetOpen, setExportSheetOpen] = useState(false);
 
   const [selectedSection, setSelectedSection] = useState<ResumeSectionId | null>('basics' as any);

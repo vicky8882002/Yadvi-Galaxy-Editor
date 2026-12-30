@@ -25,6 +25,7 @@ interface HomeHubViewProps {
   siteConfig: SiteConfig;
   onChangeTheme: (mode: ThemeMode) => void;
   onNavigate: (tab: AppTab, category?: ConverterCategoryId, toolId?: string | null) => void;
+  onOpenResume?: (mode: 'create' | 'import') => void;
 }
 
 function handleNavLink(e: React.MouseEvent<HTMLAnchorElement>, fn: () => void) {
@@ -94,6 +95,7 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
   siteConfig,
   onChangeTheme,
   onNavigate,
+  onOpenResume,
 }) => {
   const heroImg =
     siteConfig.heroImageUrl && !siteConfig.heroImageUrl.startsWith('/src/assets/')
@@ -101,8 +103,63 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
       : HERO_IMAGE;
   return (
     <div className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Top 1x2 Resume Quick-Start Bar */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+          <a
+            href="/resume-maker"
+            onClick={(e) =>
+              handleNavLink(e, () =>
+                onOpenResume ? onOpenResume('create') : onNavigate('resume-maker')
+              )
+            }
+            className="group rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-gradient-to-br from-rose-600 to-rose-700 p-4 sm:p-5 text-white shadow-sm hover:from-rose-700 hover:to-rose-800 active:scale-[0.99] transition-all flex items-center justify-between gap-4 cursor-pointer"
+          >
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-rose-100">
+                300+ ATS Formats · Free PDF &amp; Word Export
+              </div>
+              <h2 className="mt-1 text-lg sm:text-xl font-bold tracking-tight">
+                Create Free ATS Resume
+              </h2>
+              <p className="mt-0.5 text-xs text-rose-100/95">
+                Start fresh with clickable links, framed portrait photos, and live ATS preview.
+              </p>
+            </div>
+            <div className="shrink-0 w-10 h-10 rounded-xl bg-white/15 group-hover:bg-white/25 flex items-center justify-center transition-colors">
+              <UserCheck className="w-5 h-5 text-white" />
+            </div>
+          </a>
+
+          <a
+            href="/resume-maker?mode=import"
+            onClick={(e) =>
+              handleNavLink(e, () =>
+                onOpenResume ? onOpenResume('import') : onNavigate('resume-maker')
+              )
+            }
+            className="group rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 sm:p-5 text-slate-900 dark:text-slate-100 shadow-sm hover:border-rose-400 dark:hover:border-rose-500 active:scale-[0.99] transition-all flex items-center justify-between gap-4 cursor-pointer"
+          >
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                Import PDF · DOCX · HTML · JSON · Website URL
+              </div>
+              <h2 className="mt-1 text-lg sm:text-xl font-bold tracking-tight">
+                Resume Editor
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                Upload or import an existing resume to edit sections, switch layouts, and re-export.
+              </p>
+            </div>
+            <div className="shrink-0 w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 group-hover:bg-rose-50 dark:group-hover:bg-rose-500/15 flex items-center justify-center text-slate-700 dark:text-slate-200 group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors">
+              <FileEdit className="w-5 h-5" />
+            </div>
+          </a>
+        </div>
+      </section>
+
       {/* Balanced 2-Column Editorial Hero */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-12 pb-8 sm:pb-12">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-8 sm:pb-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-between py-2">
             <div>
@@ -253,8 +310,8 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
       </section>
 
       {/* Admin-managed mid-page Google AdSense slot */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6">
-        <AdUnitSlot siteConfig={siteConfig} placement="home_mid" />
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 overflow-hidden">
+        <AdUnitSlot siteConfig={siteConfig} placement="home_mid" className="my-2" />
       </div>
 
       {/* All 10 Converter Categories Directory */}

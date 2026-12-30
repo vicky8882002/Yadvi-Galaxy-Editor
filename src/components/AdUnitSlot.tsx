@@ -41,6 +41,28 @@ interface AdUnitSlotProps {
   className?: string;
 }
 
+function getSlotBounds(format: string, placement: AdPlacementId): {
+  wrapperClass: string;
+  maxHeightPx: number;
+} {
+  if (format === 'rectangle' || placement === 'sidebar_slot') {
+    return {
+      wrapperClass: 'w-full max-w-[300px] mx-auto h-[250px]',
+      maxHeightPx: 250,
+    };
+  }
+  if (format === 'horizontal' || placement === 'header_below' || placement === 'converter_top' || placement === 'footer_above') {
+    return {
+      wrapperClass: 'w-full max-w-5xl mx-auto h-[60px] sm:h-[90px]',
+      maxHeightPx: 90,
+    };
+  }
+  return {
+    wrapperClass: 'w-full max-w-5xl mx-auto min-h-[90px] max-h-[250px]',
+    maxHeightPx: 250,
+  };
+}
+
 export const AdUnitSlot: React.FC<AdUnitSlotProps> = ({
   siteConfig,
   placement,
@@ -74,15 +96,18 @@ export const AdUnitSlot: React.FC<AdUnitSlotProps> = ({
     if (slot.houseTitle && isSafeHttpUrl(slot.houseUrl)) {
       const resolvedHouseUrl = resolveSslUrl(slot.houseUrl, siteConfig);
       return (
-        <div className={`w-full ${className}`}>
+        <div
+          className={`w-full max-w-full min-w-0 shrink-0 clear-both overflow-hidden ${className}`}
+          style={{ contain: 'layout style' }}
+        >
           <a
             href={resolvedHouseUrl}
             target={resolvedHouseUrl.startsWith('http') ? '_blank' : undefined}
             rel={resolvedHouseUrl.startsWith('http') ? 'noopener noreferrer sponsored' : undefined}
-            className="block rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900 px-4 py-2.5 text-center text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-rose-400 transition-colors"
+            className="flex min-h-[42px] items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900 px-4 py-2 text-center text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-rose-400 transition-colors truncate"
           >
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 mr-2">Sponsored</span>
-            {slot.houseTitle}
+            <span className="text-[10px] uppercase tracking-wider text-slate-400 mr-2 shrink-0">Sponsored</span>
+            <span className="truncate">{slot.houseTitle}</span>
           </a>
         </div>
       );
@@ -90,24 +115,35 @@ export const AdUnitSlot: React.FC<AdUnitSlotProps> = ({
     return null;
   }
 
+  const bounds = getSlotBounds(slot.format, placement);
+
   return (
     <div
-      className={`w-full overflow-hidden text-center ${className}`}
+      className={`w-full max-w-full min-w-0 shrink-0 clear-both overflow-hidden text-center rounded-xl border border-slate-200/70 dark:border-slate-800/70 bg-slate-50/70 dark:bg-slate-900/40 px-2 py-1.5 ${className}`}
+      style={{ contain: 'layout style' }}
       data-ad-placement={placement}
       aria-label="Advertisement"
     >
-      <div className="text-[10px] uppercase tracking-wider text-slate-400 mb-1">
+      <div className="text-[9px] uppercase tracking-wider text-slate-400 mb-1 leading-none">
         Advertisement
       </div>
-      <ins
-        ref={insRef}
-        className="adsbygoogle"
-        style={{ display: 'block' }}
-        data-ad-client={siteConfig.adsenseClientId}
-        data-ad-slot={slot.slotId}
-        data-ad-format={slot.format}
-        data-full-width-responsive={slot.fullWidthResponsive ? 'true' : 'false'}
-      />
+      <div className={`${bounds.wrapperClass} overflow-hidden flex items-center justify-center`}>
+        <ins
+          ref={insRef}
+          className="adsbygoogle"
+          style={{
+            display: 'block',
+            width: '100%',
+            maxWidth: '100%',
+            maxHeight: `${bounds.maxHeightPx}px`,
+            overflow: 'hidden',
+          }}
+          data-ad-client={siteConfig.adsenseClientId}
+          data-ad-slot={slot.slotId}
+          data-ad-format={slot.format}
+          data-full-width-responsive="false"
+        />
+      </div>
     </div>
   );
 };

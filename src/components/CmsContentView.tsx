@@ -112,7 +112,11 @@ export const CmsRichBody: React.FC<CmsRichBodyProps> = ({
         if (name === 'yadvi_ad') {
           const slotId = attrs.slot as AdPlacementId;
           if (!VALID_AD_SLOTS.has(slotId)) return null;
-          return <AdUnitSlot key={idx} siteConfig={siteConfig} placement={slotId} className="my-6" />;
+          return (
+            <div key={idx} className="my-6 clear-both w-full max-w-full overflow-hidden">
+              <AdUnitSlot siteConfig={siteConfig} placement={slotId} />
+            </div>
+          );
         }
         if (name === 'yadvi_video') {
           return <VideoPlayer key={idx} url={attrs.url || ''} title={attrs.title || 'Video'} siteConfig={siteConfig} />;

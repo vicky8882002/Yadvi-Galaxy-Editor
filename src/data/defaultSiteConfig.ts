@@ -20,14 +20,15 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   footerCopyright: '© 2026 Yadvi Galaxy. All rights reserved.',
   contactEmail: '',
   footerLinks: [
+    { label: 'Resume Maker', url: '/resume-maker' },
     { label: 'PDF Editor', url: '/pdf-editor' },
     { label: 'Word Studio', url: '/word-studio' },
     { label: 'All Converters', url: '/converters' },
     { label: 'Wallet', url: '/vault' },
   ],
-  seoDefaultTitle: 'Yadvi Galaxy — Free PDF Editor, Word Studio & 72 File Converters',
+  seoDefaultTitle: 'Yadvi Galaxy — Free ATS Resume Creator, Resume Editor, PDF Studio & 72 Converters',
   seoDefaultDescription:
-    'Edit PDFs with 1,000+ auto-matched fonts, edit Word files, remove backgrounds, resize images in px/cm/inch, convert 72 formats, and share to free cloud drives.',
+    'Create free ATS-ready resumes with 300+ formats, import and edit existing resumes, edit PDFs & Word docs with 1,000+ fonts, remove backgrounds, resize images, and convert 72 file formats.',
   adsenseEnabled: false,
   adsenseClientId: '',
   adsTxtContent: '',

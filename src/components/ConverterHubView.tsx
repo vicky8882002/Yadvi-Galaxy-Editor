@@ -384,7 +384,11 @@ export const ConverterHubView: React.FC<ConverterHubViewProps> = ({
             <Server className="w-3.5 h-3.5" />
             Self-hosted engine stack
           </button>
-          {siteConfig && <AdUnitSlot siteConfig={siteConfig} placement="sidebar_slot" />}
+          {siteConfig && (
+            <div className="w-full overflow-hidden shrink-0">
+              <AdUnitSlot siteConfig={siteConfig} placement="sidebar_slot" />
+            </div>
+          )}
         </div>
       </aside>
 
@@ -447,7 +451,11 @@ export const ConverterHubView: React.FC<ConverterHubViewProps> = ({
           })()}
         </nav>
 
-        {siteConfig && <AdUnitSlot siteConfig={siteConfig} placement="converter_top" />}
+        {siteConfig && (
+          <div className="w-full max-w-full overflow-hidden shrink-0">
+            <AdUnitSlot siteConfig={siteConfig} placement="converter_top" />
+          </div>
+        )}
 
         {/* Active Converter Workspace */}
         {selectedTool && (() => {

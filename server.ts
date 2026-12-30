@@ -1456,7 +1456,7 @@ const cmsItems = new Map<string, CmsContentItem>();
 const CMS_RESERVED_SLUGS = new Set([
   'admin', 'api', 'auth', 'blog', 'page', 'login', 'signup',
   'forgot-password', 'reset-password', 'convert', 'converters',
-  'pdf-editor', 'word-studio', 'background-remover', 'image-resizer', 'vault',
+  'pdf-editor', 'word-studio', 'resume-maker', 'background-remover', 'image-resizer', 'vault',
   'sitemap.xml', 'robots.txt', 'ads.txt', 'pricing', 'store',
 ]);
 

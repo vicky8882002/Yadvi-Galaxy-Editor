@@ -92,6 +92,36 @@ function interceptNavClick(e: React.MouseEvent<HTMLAnchorElement>, fn: () => voi
   fn();
 }
 
+function ensureResumeMenuInList(
+  rawMenu: typeof DEFAULT_HEADER_MENU
+): typeof DEFAULT_HEADER_MENU {
+  const hasResume = rawMenu.some(
+    (it) =>
+      it.id === 'nav-resume-maker' ||
+      String(it.url || '').replace(/\/+$/, '') === '/resume-maker' ||
+      (it.children || []).some(
+        (c) =>
+          c.id === 'nav-resume-maker' ||
+          String(c.url || '').replace(/\/+$/, '') === '/resume-maker'
+      )
+  );
+  if (hasResume) return rawMenu;
+  const resumeEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-resume-maker');
+  if (!resumeEntry) return rawMenu;
+  const next = [...rawMenu];
+  const wordIdx = next.findIndex(
+    (it) =>
+      it.id === 'nav-word-studio' ||
+      String(it.url || '').replace(/\/+$/, '') === '/word-studio'
+  );
+  if (wordIdx >= 0) {
+    next.splice(wordIdx + 1, 0, resumeEntry);
+  } else {
+    next.unshift(resumeEntry);
+  }
+  return next;
+}
+
 export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
@@ -759,10 +789,11 @@ export default function App() {
             aria-label="Primary navigation"
           >
             {(() => {
-              const menuList =
+              const baseMenuList =
                 Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
                   ? siteConfig.headerMenu
                   : DEFAULT_HEADER_MENU;
+              const menuList = ensureResumeMenuInList(baseMenuList);
               const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
               const isUrlActive = (url: string) => {
                 if (!url || /^https?:\/\//i.test(url)) return false;
@@ -996,9 +1027,10 @@ export default function App() {
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
           <div className="md:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-4 space-y-1 shadow-xl rounded-b-3xl max-h-[75dvh] overflow-y-auto">
-            {(Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
-              ? siteConfig.headerMenu
-              : DEFAULT_HEADER_MENU
+            {ensureResumeMenuInList(
+              Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
+                ? siteConfig.headerMenu
+                : DEFAULT_HEADER_MENU
             )
               .filter(
                 (it) =>
@@ -1098,21 +1130,34 @@ export default function App() {
         </div>
       )}
 
-      {/* Optional Header-Below Google AdSense Slot */}
-      {tab !== 'admin' && (
-        <div className="max-w-7xl mx-auto px-5 w-full">
-          <AdUnitSlot siteConfig={siteConfig} placement="header_below" className="my-2" />
-        </div>
-      )}
+      {/* Optional Header-Below Google AdSense Slot (skipped on full-height studio editors so toolbars stay locked in place) */}
+      {tab !== 'admin' &&
+        tab !== 'auth' &&
+        tab !== 'pdf-editor' &&
+        tab !== 'word-studio' &&
+        tab !== 'resume-maker' && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 w-full overflow-hidden shrink-0">
+            <AdUnitSlot siteConfig={siteConfig} placement="header_below" className="my-2" />
+          </div>
+        )}
 
       {/* Main Content View */}
-      <div className="flex-1">
+      <div className="flex-1 min-w-0">
         {tab === 'home' && (
           <HomeHubView
             themeMode={themeMode}
             siteConfig={siteConfig}
             onChangeTheme={setThemeMode}
             onNavigate={handleNavigate}
+            onOpenResume={(mode) => {
+              const path = mode === 'import' ? '/resume-maker?mode=import' : '/resume-maker';
+              window.history.pushState({}, '', path);
+              setTab('resume-maker');
+              setMobileMenuOpen(false);
+              setOpenDropdownId(null);
+              setAccountMenuOpen(false);
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
           />
         )}
         {tab === 'pdf-editor' && (
@@ -1281,7 +1326,7 @@ export default function App() {
 
       {/* Optional Below-Editor Google AdSense Slot */}
       {tab !== 'home' && tab !== 'admin' && tab !== 'auth' && (
-        <div className="max-w-7xl mx-auto px-5 w-full">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 w-full overflow-hidden shrink-0">
           <AdUnitSlot siteConfig={siteConfig} placement="editor_below" className="my-4" />
         </div>
       )}
@@ -1299,7 +1344,7 @@ export default function App() {
 
       {/* Optional Above-Footer Google AdSense Slot */}
       {tab !== 'admin' && tab !== 'auth' && (
-        <div className="max-w-7xl mx-auto px-5 w-full">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 w-full overflow-hidden shrink-0">
           <AdUnitSlot siteConfig={siteConfig} placement="footer_above" className="my-3" />
         </div>
       )}
