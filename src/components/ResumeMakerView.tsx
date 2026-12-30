@@ -37,11 +37,15 @@ import {
   RESUME_COLOR_PALETTES,
   RESUME_FONT_OPTIONS,
   RESUME_FORMATS,
+  RESUME_LAYOUT_LABELS,
   RESUME_PHOTO_POSITIONS,
   RESUME_PHOTO_SHAPES,
+  applyCustomAccentToStyle,
+  applyPaletteToStyle,
   buildDefaultLayoutForType,
   buildStyleFromFormat,
   getResumeFormatById,
+  isSingleColumnLayout,
 } from '../data/resumeFormats';
 import { ResumeCanvas, type ResumeDropZone } from './ResumeCanvas';
 import { ResumeFormatGallery } from './ResumeFormatGallery';
@@ -66,6 +70,7 @@ import {
 } from '../lib/resumeImporter';
 import type {
   ResumeBulletStyle,
+  ResumeColorPalette,
   ResumeCoreSectionId,
   ResumeData,
   ResumeDocumentSnapshot,
@@ -253,10 +258,14 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
   const atsReport = useMemo(() => calculateAtsReport(data, layout, style), [data, layout, style]);
   const activeFormat = useMemo(() => getResumeFormatById(formatId), [formatId]);
 
-  const handleSelectFormat = (fmt: ResumeFormatSpec) => {
+  const handleSelectFormat = (
+    fmt: ResumeFormatSpec,
+    overridePalette?: ResumeColorPalette | null,
+    overrideCustomHex?: string | null
+  ) => {
     pushHistory();
     setFormatId(fmt.id);
-    const nextStyle = buildStyleFromFormat(fmt, {
+    let nextStyle = buildStyleFromFormat(fmt, {
       paperSize: style.paperSize,
       showPhoto: data.basics.photoDataUrl ? true : style.showPhoto || Boolean(fmt.defaultShowPhoto),
       photoSizePx: style.photoSizePx,
@@ -265,20 +274,42 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
       showDividers: style.showDividers,
       underlineLinks: style.underlineLinks,
     });
+    if (overridePalette) {
+      nextStyle = applyPaletteToStyle(nextStyle, overridePalette);
+    } else if (overrideCustomHex) {
+      nextStyle = applyCustomAccentToStyle(nextStyle, overrideCustomHex);
+    }
     setStyle(nextStyle);
     const customIds = data.customSections.map((s) => s.id);
-    if (fmt.layoutType === 'single' && style.layoutType !== 'single') {
+    const nextSingle = isSingleColumnLayout(fmt.layoutType);
+    const prevSingle = isSingleColumnLayout(style.layoutType);
+    if (nextSingle && !prevSingle) {
       const merged = [...layout.mainOrder, ...layout.sidebarOrder].filter(
         (id, idx, arr) => arr.indexOf(id) === idx
       );
       setLayout({ mainOrder: merged, sidebarOrder: [], hiddenSections: layout.hiddenSections });
-    } else if (fmt.layoutType !== 'single' && style.layoutType === 'single') {
+    } else if (!nextSingle && prevSingle) {
       setLayout(buildDefaultLayoutForType(fmt.layoutType, customIds));
     }
-    showToast(`Applied format #${fmt.index}: ${fmt.name}`);
+    showToast(`Applied "${fmt.name}"`);
     if (window.innerWidth < 1024) {
       setMobileMode('preview');
     }
+  };
+
+  const handleQuickColorChange = (
+    palette: ResumeColorPalette | null,
+    customHex?: string | null
+  ) => {
+    setStyle((s) => {
+      if (palette) return applyPaletteToStyle(s, palette);
+      if (customHex) return applyCustomAccentToStyle(s, customHex);
+      return applyPaletteToStyle(
+        s,
+        RESUME_COLOR_PALETTES.find((p) => p.primaryColor === activeFormat.primaryColor) ||
+          RESUME_COLOR_PALETTES[0]
+      );
+    });
   };
 
   const handleMoveSection = (
@@ -1291,19 +1322,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               <button
                 key={pal.id}
                 type="button"
-                onClick={() =>
-                  setStyle((s) => ({
-                    ...s,
-                    primaryColor: pal.primaryColor,
-                    secondaryColor: pal.secondaryColor,
-                    headerBg: s.headerStyle === 'banner' || s.headerStyle === 'dark-header' ? pal.primaryColor : '#FFFFFF',
-                    headerText: s.headerStyle === 'banner' || s.headerStyle === 'dark-header' ? '#FFFFFF' : pal.textColor,
-                    sidebarBg: pal.sidebarBg,
-                    sidebarText: pal.sidebarText,
-                    borderColor: pal.borderColor,
-                    accentTint: pal.accentTint,
-                  }))
-                }
+                onClick={() => setStyle((s) => applyPaletteToStyle(s, pal))}
                 className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left cursor-pointer ${
                   active ? 'border-rose-600 bg-rose-50/50 dark:bg-rose-950/30' : 'border-slate-200 dark:border-slate-700'
                 }`}
@@ -1316,8 +1335,8 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         </div>
         <div className="grid grid-cols-2 gap-2 pt-1">
           <label className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between gap-2 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
-            Accent
-            <input type="color" value={style.primaryColor} onChange={(e) => setStyle((s) => ({ ...s, primaryColor: e.target.value }))} className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer" />
+            Theme Color
+            <input type="color" value={style.primaryColor} onChange={(e) => setStyle((s) => applyCustomAccentToStyle(s, e.target.value))} className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer" />
           </label>
           <label className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center justify-between gap-2 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
             Sidebar
@@ -1344,21 +1363,21 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             </select>
           </div>
           <div>
-            <label className={labelCls}>Layout Columns</label>
+            <label className={labelCls}>Layout Architecture</label>
             <select className={inputCls} value={style.layoutType} onChange={(e) => {
               const nextType = e.target.value as ResumeLayoutType;
               setStyle((s) => ({ ...s, layoutType: nextType }));
               const customIds = data.customSections.map((s) => s.id);
-              if (nextType === 'single') {
+              if (isSingleColumnLayout(nextType)) {
                 const merged = [...layout.mainOrder, ...layout.sidebarOrder].filter((id, idx, arr) => arr.indexOf(id) === idx);
                 setLayout({ mainOrder: merged, sidebarOrder: [], hiddenSections: layout.hiddenSections });
               } else if (layout.sidebarOrder.length === 0) {
                 setLayout(buildDefaultLayoutForType(nextType, customIds));
               }
             }}>
-              <option value="single">Single Column</option>
-              <option value="sidebar-left">Left Sidebar</option>
-              <option value="sidebar-right">Right Sidebar</option>
+              {(Object.keys(RESUME_LAYOUT_LABELS) as ResumeLayoutType[]).map((lt) => (
+                <option key={lt} value={lt}>{RESUME_LAYOUT_LABELS[lt]}</option>
+              ))}
             </select>
           </div>
           <div>
@@ -1372,7 +1391,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
           <div>
             <label className={labelCls}>Section Style</label>
             <select className={inputCls} value={style.sectionStyle} onChange={(e) => setStyle((s) => ({ ...s, sectionStyle: e.target.value as ResumeSectionTitleStyle }))}>
-              {(['underline', 'caps-rule', 'filled-bar', 'clean-space', 'double-rule', 'accent-title', 'boxed-label'] as ResumeSectionTitleStyle[]).map((ss) => (
+              {(['underline', 'caps-rule', 'filled-bar', 'clean-space', 'double-rule', 'accent-title', 'boxed-label', 'corner-brackets', 'timeline-dot', 'pill-badge', 'ribbon', 'numbered'] as ResumeSectionTitleStyle[]).map((ss) => (
                 <option key={ss} value={ss}>{ss}</option>
               ))}
             </select>
@@ -1510,7 +1529,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
           <h1 className="text-sm font-bold truncate">Resume Maker</h1>
           <span className="hidden sm:inline text-xs text-slate-400">·</span>
           <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
-            #{activeFormat.index} {activeFormat.name} · {RESUME_FORMATS.length} formats · {activeLinksCount} links
+            {activeFormat.name} · {RESUME_FORMATS.length} unique layouts · {activeLinksCount} links
           </span>
         </div>
 
@@ -1576,7 +1595,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               [
                 { id: 'content', label: 'Edit', icon: Edit3 },
                 { id: 'import', label: 'Import', icon: Import },
-                { id: 'formats', label: '300+', icon: LayoutTemplate },
+                { id: 'formats', label: 'Layouts', icon: LayoutTemplate },
                 { id: 'design', label: 'Design', icon: Palette },
                 { id: 'ats', label: `ATS`, icon: ShieldCheck },
               ] as const
@@ -1608,7 +1627,12 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               {studioTab === 'content' && renderContentTab()}
               {studioTab === 'import' && renderImportTab()}
               {studioTab === 'formats' && (
-                <ResumeFormatGallery activeFormatId={formatId} onSelectFormat={handleSelectFormat} />
+                <ResumeFormatGallery
+                  activeFormatId={formatId}
+                  userData={data}
+                  onSelectFormat={handleSelectFormat}
+                  onQuickColorChange={handleQuickColorChange}
+                />
               )}
               {studioTab === 'design' && renderDesignTab()}
               {studioTab === 'ats' && renderAtsTab()}
@@ -1617,7 +1641,12 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               {mobileMode === 'edit' && renderContentTab()}
               {mobileMode === 'import' && renderImportTab()}
               {mobileMode === 'formats' && (
-                <ResumeFormatGallery activeFormatId={formatId} onSelectFormat={handleSelectFormat} />
+                <ResumeFormatGallery
+                  activeFormatId={formatId}
+                  userData={data}
+                  onSelectFormat={handleSelectFormat}
+                  onQuickColorChange={handleQuickColorChange}
+                />
               )}
               {mobileMode === 'design' && renderDesignTab()}
             </div>
@@ -1695,7 +1724,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             [
               { id: 'edit', label: 'Edit', icon: Edit3 },
               { id: 'import', label: 'Import', icon: Import },
-              { id: 'formats', label: '300+', icon: LayoutTemplate },
+              { id: 'formats', label: 'Layouts', icon: LayoutTemplate },
               { id: 'design', label: 'Design', icon: Palette },
               { id: 'preview', label: 'Preview', icon: Eye },
             ] as const

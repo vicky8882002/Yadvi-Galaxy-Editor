@@ -168,7 +168,24 @@ export type ResumePhotoPosition =
 export type ResumeLayoutType =
   | 'single'
   | 'sidebar-left'
-  | 'sidebar-right';
+  | 'sidebar-right'
+  | 'split-header'
+  | 'timeline'
+  | 'bento'
+  | 'diagonal-left'
+  | 'diagonal-header'
+  | 'magazine'
+  | 'cards'
+  | 'monogram'
+  | 'vertical-name'
+  | 'ribbon-banner'
+  | 'swiss-grid'
+  | 'infographic'
+  | 'two-band'
+  | 'polaroid-frame'
+  | 'double-sidebar'
+  | 'bracket-header'
+  | 'stepped-blocks';
 
 export type ResumeHeaderStyle =
   | 'left'
@@ -187,7 +204,12 @@ export type ResumeSectionTitleStyle =
   | 'clean-space'
   | 'double-rule'
   | 'accent-title'
-  | 'boxed-label';
+  | 'boxed-label'
+  | 'corner-brackets'
+  | 'timeline-dot'
+  | 'pill-badge'
+  | 'ribbon'
+  | 'numbered';
 
 export type ResumeBulletStyle = 'disc' | 'dash' | 'square' | 'chevron';
 
@@ -209,6 +231,7 @@ export interface ResumeFormatSpec {
   id: string;
   index: number;
   name: string;
+  archetypeTag?: string;
   category: ResumeFormatCategory;
   description: string;
   layoutType: ResumeLayoutType;

@@ -28,7 +28,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   ],
   seoDefaultTitle: 'Yadvi Galaxy — Free ATS Resume Creator, Resume Editor, PDF Studio & 72 Converters',
   seoDefaultDescription:
-    'Create free ATS-ready resumes with 300+ formats, import and edit existing resumes, edit PDFs & Word docs with 1,000+ fonts, remove backgrounds, resize images, and convert 72 file formats.',
+    'Create free ATS-ready resumes across unique layouts with live previews and custom colors, import existing resumes, edit PDFs & Word docs, remove backgrounds, resize images, and convert 72 formats.',
   adsenseEnabled: false,
   adsenseClientId: '',
   adsTxtContent: '',

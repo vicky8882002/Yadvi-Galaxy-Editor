@@ -57,8 +57,8 @@ const PRIMARY_TOOLS = [
     tab: 'resume-maker' as AppTab,
     icon: UserCheck,
     title: 'Resume Maker',
-    kicker: '300 formats · Importer · Links',
-    description: 'Import from PDF, Word, JSON, or websites, add clickable links and portrait photo shapes, switch across 300+ layouts, and export PDF or DOCX.',
+    kicker: 'Unique layouts · Previews · Colors',
+    description: 'Import from PDF, Word, JSON, or websites, browse live previews of unique layouts, customize any color, add clickable links and portrait photos, and export PDF or DOCX.',
   },
   {
     tab: 'bg-remover' as AppTab,
@@ -117,7 +117,7 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
           >
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-rose-100">
-                300+ ATS Formats · Free PDF &amp; Word Export
+                Unique ATS Layouts · Live Previews · Custom Colors
               </div>
               <h2 className="mt-1 text-lg sm:text-xl font-bold tracking-tight">
                 Create Free ATS Resume

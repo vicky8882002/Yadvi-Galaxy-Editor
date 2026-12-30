@@ -10,7 +10,7 @@ import {
   Link2,
   Pencil,
 } from 'lucide-react';
-import { RESUME_FONT_OPTIONS } from '../data/resumeFormats';
+import { RESUME_FONT_OPTIONS, isSingleColumnLayout } from '../data/resumeFormats';
 import { getBulletGlyph } from '../lib/resumeExport';
 import {
   formatLinkLabel,
@@ -33,13 +33,15 @@ interface ResumeCanvasProps {
   layout: ResumeLayoutState;
   style: ResumeStyleOptions;
   zoom: number;
-  selectedSection: ResumeSectionId | null;
-  onSelectSection: (sectionId: ResumeSectionId) => void;
-  onMoveSection: (
+  selectedSection?: ResumeSectionId | null;
+  onSelectSection?: (sectionId: ResumeSectionId) => void;
+  onMoveSection?: (
     sectionId: ResumeSectionId,
     targetZone: ResumeDropZone,
     targetIndex: number
   ) => void;
+  /** When true, renders a lightweight read-only preview sheet (used for gallery preview images & lightbox). */
+  previewOnly?: boolean;
 }
 
 function getLuminance(hex: string): number {
@@ -59,14 +61,22 @@ function getSectionLabel(data: ResumeData, id: ResumeSectionId): string {
   return data.sectionTitles[id as ResumeCoreSectionId] || id;
 }
 
+function getInitials(name: string): string {
+  const parts = (name || 'YN').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'YN';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
   data,
   layout,
   style,
   zoom,
-  selectedSection,
+  selectedSection = null,
   onSelectSection,
   onMoveSection,
+  previewOnly = false,
 }) => {
   const [draggingId, setDraggingId] = useState<ResumeSectionId | null>(null);
   const [dropTarget, setDropTarget] = useState<{
@@ -80,28 +90,27 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
   const isHeaderDark = getLuminance(style.headerBg) < 145;
   const isSidebarDark = getLuminance(style.sidebarBg) < 145;
   const isBanner = style.headerStyle === 'banner' || style.headerStyle === 'dark-header';
-  const isTwoCol = style.layoutType !== 'single';
+  const isSingle = isSingleColumnLayout(style.layoutType);
+  const isTwoCol = !isSingle;
   const bulletGlyph = getBulletGlyph(style.bulletStyle);
 
-  // Page size in px at 96dpi (A4: 794x1123, Letter: 816x1056)
   const pageWidthPx = style.paperSize === 'letter' ? 816 : 794;
   const pageMinHeightPx = style.paperSize === 'letter' ? 1056 : 1123;
-  const marginPx = Math.round(style.marginMm * 3.1);
+  const marginPx = Math.round(style.marginMm * 3.0);
   const fontSizePx = style.fontSizePt * 1.32;
 
   const isHidden = (id: ResumeSectionId) => layout.hiddenSections.includes(id);
 
-  const visibleMain = (
-    isTwoCol
-      ? layout.mainOrder
-      : [...layout.mainOrder, ...layout.sidebarOrder].filter(
-          (id, idx, arr) => arr.indexOf(id) === idx
-        )
-  ).filter((id) => !isHidden(id));
+  const allOrderedVisible = [
+    ...layout.mainOrder,
+    ...layout.sidebarOrder,
+  ].filter((id, idx, arr) => arr.indexOf(id) === idx && !isHidden(id));
 
+  const visibleMain = (isTwoCol ? layout.mainOrder : allOrderedVisible).filter((id) => !isHidden(id));
   const visibleSidebar = isTwoCol ? layout.sidebarOrder.filter((id) => !isHidden(id)) : [];
 
   const handleDragStart = (e: React.DragEvent, id: ResumeSectionId) => {
+    if (previewOnly) return;
     setDraggingId(id);
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('text/plain', id);
@@ -112,24 +121,17 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     setDropTarget(null);
   };
 
-  const handleDragOverItem = (
-    e: React.DragEvent,
-    zone: ResumeDropZone,
-    index: number
-  ) => {
+  const handleDragOverItem = (e: React.DragEvent, zone: ResumeDropZone, index: number) => {
+    if (previewOnly) return;
     e.preventDefault();
     e.stopPropagation();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const midY = rect.top + rect.height / 2;
-    const insertIdx = e.clientY > midY ? index + 1 : index;
-    setDropTarget({ zone, index: insertIdx });
+    setDropTarget({ zone, index: e.clientY > midY ? index + 1 : index });
   };
 
-  const handleDropOnZone = (
-    e: React.DragEvent,
-    zone: ResumeDropZone,
-    fallbackIndex: number
-  ) => {
+  const handleDropOnZone = (e: React.DragEvent, zone: ResumeDropZone, fallbackIndex: number) => {
+    if (previewOnly || !onMoveSection) return;
     e.preventDefault();
     e.stopPropagation();
     const rawId = (e.dataTransfer.getData('text/plain') || draggingId) as ResumeSectionId | null;
@@ -140,24 +142,122 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     setDropTarget(null);
   };
 
-  const renderSectionHeading = (label: string, inSidebar: boolean) => {
+  const renderSectionHeading = (label: string, inSidebar: boolean, orderIdx = 0) => {
     const color = inSidebar && isSidebarDark ? '#FFFFFF' : style.primaryColor;
-    const ruleColor =
-      inSidebar && isSidebarDark ? 'rgba(255,255,255,0.28)' : style.borderColor;
-    const size = Math.max(11, fontSizePx * 1.03);
+    const ruleColor = inSidebar && isSidebarDark ? 'rgba(255,255,255,0.28)' : style.borderColor;
+    const size = Math.max(10.5, fontSizePx * 1.02);
 
     if (style.sectionStyle === 'filled-bar') {
       return (
         <div
-          className="px-2 py-1 mb-2 font-bold uppercase tracking-wider rounded-[2px]"
+          className="px-2.5 py-1 mb-2 font-bold uppercase tracking-wider rounded-[3px]"
           style={{
             fontSize: `${size}px`,
             color,
-            backgroundColor:
-              inSidebar && isSidebarDark ? 'rgba(255,255,255,0.12)' : style.accentTint,
+            backgroundColor: inSidebar && isSidebarDark ? 'rgba(255,255,255,0.14)' : style.accentTint,
           }}
         >
           {label}
+        </div>
+      );
+    }
+
+    if (style.sectionStyle === 'pill-badge') {
+      return (
+        <div className="mb-2 flex items-center gap-2">
+          <span
+            className="inline-block px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider"
+            style={{
+              fontSize: `${size * 0.88}px`,
+              color: inSidebar && isSidebarDark ? style.primaryColor : '#FFFFFF',
+              backgroundColor: inSidebar && isSidebarDark ? '#FFFFFF' : style.primaryColor,
+            }}
+          >
+            {label}
+          </span>
+          <span className="flex-1 h-[1px]" style={{ backgroundColor: ruleColor }} />
+        </div>
+      );
+    }
+
+    if (style.sectionStyle === 'ribbon') {
+      return (
+        <div className="mb-2.5 flex items-center">
+          <div
+            className="relative px-3.5 py-1 font-bold uppercase tracking-wider"
+            style={{
+              fontSize: `${size * 0.9}px`,
+              color: '#FFFFFF',
+              backgroundColor: style.primaryColor,
+              clipPath: 'polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 6px 50%)',
+            }}
+          >
+            {label}
+          </div>
+          <span className="flex-1 h-[1px] ml-2" style={{ backgroundColor: ruleColor }} />
+        </div>
+      );
+    }
+
+    if (style.sectionStyle === 'corner-brackets') {
+      return (
+        <div className="mb-2.5 flex justify-center">
+          <span
+            className="relative inline-block px-4 py-0.5 font-bold uppercase tracking-[0.14em]"
+            style={{ fontSize: `${size * 0.94}px`, color }}
+          >
+            <span
+              aria-hidden="true"
+              className="absolute left-0 top-0 bottom-0 w-2"
+              style={{ borderLeft: `1.5px solid ${color}`, borderTop: `1.5px solid ${color}`, borderBottom: `1.5px solid ${color}` }}
+            />
+            {label}
+            <span
+              aria-hidden="true"
+              className="absolute right-0 top-0 bottom-0 w-2"
+              style={{ borderRight: `1.5px solid ${color}`, borderTop: `1.5px solid ${color}`, borderBottom: `1.5px solid ${color}` }}
+            />
+          </span>
+        </div>
+      );
+    }
+
+    if (style.sectionStyle === 'numbered') {
+      return (
+        <div
+          className="flex items-baseline gap-2 pb-1 mb-2"
+          style={{ borderBottom: `1.5px solid ${ruleColor}` }}
+        >
+          <span
+            className="font-mono tabular-nums font-bold"
+            style={{ fontSize: `${size * 1.05}px`, color }}
+          >
+            {String(orderIdx + 1).padStart(2, '0')}
+          </span>
+          <h2
+            className="font-bold uppercase tracking-wider"
+            style={{ fontSize: `${size}px`, color: inSidebar && isSidebarDark ? '#FFFFFF' : style.textColor }}
+          >
+            {label}
+          </h2>
+        </div>
+      );
+    }
+
+    if (style.sectionStyle === 'timeline-dot') {
+      return (
+        <div className="flex items-center gap-2 mb-2">
+          <span
+            className="w-2.5 h-2.5 rounded-full shrink-0"
+            style={{ backgroundColor: color, boxShadow: `0 0 0 3px ${style.accentTint}` }}
+          />
+          <h2
+            className="font-bold uppercase tracking-wider"
+            style={{ fontSize: `${size}px`, color }}
+          >
+            {label}
+          </h2>
+          <span className="flex-1 h-[1px]" style={{ backgroundColor: ruleColor }} />
         </div>
       );
     }
@@ -237,7 +337,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     );
   };
 
-  const renderSectionBody = (secId: ResumeSectionId, inSidebar: boolean) => {
+  const renderSectionBody = (secId: ResumeSectionId, inSidebar: boolean, timelineMode = false) => {
     const bodyColor = inSidebar ? style.sidebarText : style.textColor;
     const mutedColor =
       inSidebar && isSidebarDark ? 'rgba(241,245,249,0.78)' : style.mutedColor;
@@ -248,14 +348,73 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
       inSidebar && isSidebarDark ? 'rgba(255,255,255,0.28)' : style.borderColor;
 
     if (secId === 'summary') {
+      const isPullQuote = style.layoutType === 'magazine';
       return (
-        <p style={{ color: bodyColor, lineHeight: style.lineHeight }}>
+        <p
+          className={isPullQuote ? 'italic px-3.5 py-2.5 rounded-sm' : ''}
+          style={{
+            color: bodyColor,
+            lineHeight: style.lineHeight,
+            backgroundColor: isPullQuote ? style.accentTint : undefined,
+          }}
+        >
           {data.basics.summary || 'Add your professional summary in the editor panel.'}
         </p>
       );
     }
 
     if (secId === 'experience') {
+      if (timelineMode) {
+        return (
+          <div className="space-y-3 relative pl-5">
+            <div
+              aria-hidden="true"
+              className="absolute left-[5px] top-1.5 bottom-1.5 w-[2px]"
+              style={{ backgroundColor: style.borderColor }}
+            />
+            {data.experience.map((exp) => (
+              <div key={exp.id} className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute -left-[20px] top-[5px] w-3 h-3 rounded-full bg-white"
+                  style={{ border: `2.5px solid ${style.primaryColor}` }}
+                />
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <span className="font-bold" style={{ color: bodyColor }}>
+                    {exp.role}
+                  </span>
+                  <span
+                    className="text-[0.82em] font-semibold px-2 py-0.5 rounded-sm tabular-nums"
+                    style={{ color: style.primaryColor, backgroundColor: style.accentTint }}
+                  >
+                    {exp.startDate} – {exp.current ? 'Present' : exp.endDate}
+                  </span>
+                </div>
+                <div className="text-[0.9em] font-medium" style={{ color: mutedColor }}>
+                  {exp.company}
+                  {exp.company && exp.location ? ' · ' : ''}
+                  {exp.location || ''}
+                </div>
+                {exp.bullets.filter((b) => b.trim()).length > 0 && (
+                  <ul className="mt-1 space-y-0.5 list-none pl-0">
+                    {exp.bullets
+                      .filter((b) => b.trim())
+                      .map((b, i) => (
+                        <li key={i} className="flex items-start gap-1.5" style={{ color: bodyColor }}>
+                          <span className="shrink-0 font-bold" style={{ color: accentColor }}>
+                            {bulletGlyph}
+                          </span>
+                          <span>{b}</span>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        );
+      }
+
       return (
         <div className="space-y-2.5">
           {data.experience.map((exp) => (
@@ -264,17 +423,14 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                 <span className="font-bold" style={{ color: bodyColor }}>
                   {exp.role}
                 </span>
-                <span
-                  className="text-[0.88em] tabular-nums"
-                  style={{ color: mutedColor }}
-                >
+                <span className="text-[0.86em] tabular-nums" style={{ color: mutedColor }}>
                   {exp.startDate} – {exp.current ? 'Present' : exp.endDate}
                 </span>
               </div>
               <div className="text-[0.92em] font-medium" style={{ color: mutedColor }}>
                 {exp.company && (() => {
                   const href = normalizeSafeHref(exp.companyUrl || '', 'url');
-                  return href ? (
+                  return href && !previewOnly ? (
                     <a
                       href={href}
                       target="_blank"
@@ -359,11 +515,11 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                     {g.category}
                   </div>
                 )}
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1">
                   {g.items.filter(Boolean).map((item, idx) => (
                     <span
                       key={idx}
-                      className="px-2 py-0.5 rounded text-[0.86em] font-medium"
+                      className="px-2 py-0.5 rounded text-[0.84em] font-medium"
                       style={{
                         color: bodyColor,
                         backgroundColor: chipBg,
@@ -385,19 +541,19 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           <div className="space-y-2">
             {data.skills.map((g) => (
               <div key={g.id}>
-                <div className="flex items-center justify-between gap-2 text-[0.9em]">
+                <div className="flex items-center justify-between gap-2 text-[0.88em]">
                   <span className="font-semibold" style={{ color: bodyColor }}>
                     {g.category || g.items.slice(0, 2).join(', ')}
                   </span>
-                  <span className="text-[0.82em] tabular-nums" style={{ color: mutedColor }}>
-                    {g.level}/5
+                  <span className="text-[0.8em] tabular-nums" style={{ color: mutedColor }}>
+                    {g.level * 20}%
                   </span>
                 </div>
                 <div
                   className="h-1.5 rounded-full overflow-hidden mt-1"
                   style={{
                     backgroundColor:
-                      inSidebar && isSidebarDark ? 'rgba(255,255,255,0.18)' : style.borderColor,
+                      inSidebar && isSidebarDark ? 'rgba(255,255,255,0.2)' : style.borderColor,
                   }}
                 >
                   <div
@@ -409,7 +565,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                   />
                 </div>
                 {g.items.length > 0 && (
-                  <div className="text-[0.84em] mt-0.5" style={{ color: mutedColor }}>
+                  <div className="text-[0.82em] mt-0.5" style={{ color: mutedColor }}>
                     {g.items.join(', ')}
                   </div>
                 )}
@@ -425,7 +581,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
             {data.skills.map((g) => (
               <div key={g.id}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[0.92em]" style={{ color: bodyColor }}>
+                  <span className="font-semibold text-[0.9em]" style={{ color: bodyColor }}>
                     {g.category}
                   </span>
                   <span className="flex items-center gap-1 shrink-0" aria-hidden="true">
@@ -438,14 +594,14 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                             n <= g.level
                               ? accentColor
                               : inSidebar && isSidebarDark
-                                ? 'rgba(255,255,255,0.22)'
+                                ? 'rgba(255,255,255,0.24)'
                                 : style.borderColor,
                         }}
                       />
                     ))}
                   </span>
                 </div>
-                <div className="text-[0.84em]" style={{ color: mutedColor }}>
+                <div className="text-[0.82em]" style={{ color: mutedColor }}>
                   {g.items.join(', ')}
                 </div>
               </div>
@@ -497,8 +653,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                   {p.name}
                   {p.role ? (
                     <span className="font-normal" style={{ color: mutedColor }}>
-                      {' '}
-                      · {p.role}
+                      {' '}· {p.role}
                     </span>
                   ) : null}
                 </span>
@@ -509,8 +664,8 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
               {p.link && (() => {
                 const href = normalizeSafeHref(p.link, 'url');
                 return (
-                  <div className="text-[0.86em]" style={{ color: accentColor }}>
-                    {href ? (
+                  <div className="text-[0.84em]" style={{ color: accentColor }}>
+                    {href && !previewOnly ? (
                       <a
                         href={href}
                         target="_blank"
@@ -522,7 +677,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                         {formatLinkLabel(p.link)}
                       </a>
                     ) : (
-                      p.link
+                      formatLinkLabel(p.link)
                     )}
                   </div>
                 );
@@ -560,7 +715,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
             return (
               <div key={c.id}>
                 <div className="font-semibold" style={{ color: bodyColor }}>
-                  {credHref ? (
+                  {credHref && !previewOnly ? (
                     <a
                       href={credHref}
                       target="_blank"
@@ -575,7 +730,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                     c.name
                   )}
                 </div>
-                <div className="text-[0.86em]" style={{ color: mutedColor }}>
+                <div className="text-[0.84em]" style={{ color: mutedColor }}>
                   {[c.issuer, c.date, c.credentialId ? `ID: ${c.credentialId}` : '']
                     .filter(Boolean)
                     .join(' · ')}
@@ -588,16 +743,36 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     }
 
     if (secId === 'languages') {
+      const showDots = style.layoutType === 'infographic' || style.skillStyle === 'dots';
       return (
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           {data.languages.map((l) => (
-            <div key={l.id} className="flex items-center justify-between gap-2 text-[0.92em]">
+            <div key={l.id} className="flex items-center justify-between gap-2 text-[0.9em]">
               <span className="font-semibold" style={{ color: bodyColor }}>
                 {l.name}
               </span>
-              <span className="text-[0.86em]" style={{ color: mutedColor }}>
-                {l.proficiency}
-              </span>
+              {showDots ? (
+                <span className="flex items-center gap-1" aria-hidden="true">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <span
+                      key={n}
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{
+                        backgroundColor:
+                          n <= (l.level || 4)
+                            ? accentColor
+                            : inSidebar && isSidebarDark
+                              ? 'rgba(255,255,255,0.22)'
+                              : style.borderColor,
+                      }}
+                    />
+                  ))}
+                </span>
+              ) : (
+                <span className="text-[0.84em]" style={{ color: mutedColor }}>
+                  {l.proficiency}
+                </span>
+              )}
             </div>
           ))}
         </div>
@@ -618,12 +793,12 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                 </span>
               </div>
               {a.issuer && (
-                <div className="text-[0.86em]" style={{ color: mutedColor }}>
+                <div className="text-[0.84em]" style={{ color: mutedColor }}>
                   {a.issuer}
                 </div>
               )}
               {a.description && (
-                <div className="text-[0.88em]" style={{ color: bodyColor }}>
+                <div className="text-[0.86em]" style={{ color: bodyColor }}>
                   {a.description}
                 </div>
               )}
@@ -649,12 +824,12 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                 </span>
               </div>
               {it.subtitle && (
-                <div className="text-[0.86em]" style={{ color: mutedColor }}>
+                <div className="text-[0.84em]" style={{ color: mutedColor }}>
                   {it.subtitle}
                 </div>
               )}
               {it.details && (
-                <div className="text-[0.88em]" style={{ color: bodyColor }}>
+                <div className="text-[0.86em]" style={{ color: bodyColor }}>
                   {it.details}
                 </div>
               )}
@@ -667,26 +842,120 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     return null;
   };
 
+  const renderSectionBlock = (
+    secId: ResumeSectionId,
+    index: number,
+    zone: ResumeDropZone,
+    inSidebar: boolean,
+    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean }
+  ) => {
+    const isBeingDragged = draggingId === secId;
+    const showTopLine =
+      !previewOnly && dropTarget?.zone === zone && dropTarget.index === index && draggingId !== secId;
+    const isSelected = !previewOnly && selectedSection === secId;
+
+    const cardStyle = opts?.card
+      ? {
+          backgroundColor: '#FFFFFF',
+          border: `1px solid ${style.borderColor}`,
+          borderRadius: style.layoutType === 'bento' ? '14px' : '10px',
+          padding: '13px 15px',
+          boxShadow: '0 1px 3px rgba(15,23,42,0.06)',
+        }
+      : undefined;
+
+    return (
+      <section
+        key={secId}
+        draggable={!previewOnly}
+        onDragStart={(e) => handleDragStart(e, secId)}
+        onDragEnd={handleDragEnd}
+        onDragOver={(e) => handleDragOverItem(e, zone, index)}
+        onDrop={(e) => handleDropOnZone(e, zone, index)}
+        onClick={previewOnly || !onSelectSection ? undefined : () => onSelectSection(secId)}
+        style={cardStyle}
+        className={`group relative rounded-md transition-opacity ${
+          previewOnly ? '' : 'cursor-pointer'
+        } ${isBeingDragged ? 'opacity-40' : 'opacity-100'} ${
+          isSelected
+            ? 'ring-2 ring-rose-500/40 print:ring-0'
+            : !previewOnly
+              ? 'hover:ring-1 hover:ring-slate-400/40 print:hover:ring-0'
+              : ''
+        }`}
+        title={previewOnly ? undefined : `Drag to reorder "${getSectionLabel(data, secId)}" or click to edit`}
+      >
+        {showTopLine && (
+          <div
+            className="print:hidden absolute -top-2 left-0 right-0 h-[3px] rounded-full z-20"
+            style={{ backgroundColor: '#E11D48' }}
+          />
+        )}
+
+        {!previewOnly && (
+          <div className="print:hidden opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-2.5 right-1 flex items-center gap-0.5 rounded-md border border-slate-300 bg-white text-slate-700 shadow-sm px-1 py-0.5 z-10">
+            <span className="cursor-grab active:cursor-grabbing p-0.5" title="Drag section">
+              <GripVertical className="w-3 h-3" />
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectSection?.(secId);
+              }}
+              className="p-0.5 hover:text-rose-600 cursor-pointer"
+              title="Edit section"
+            >
+              <Pencil className="w-2.5 h-2.5" />
+            </button>
+          </div>
+        )}
+
+        {opts?.swiss ? (
+          <div
+            className="grid gap-4 pt-2.5"
+            style={{
+              gridTemplateColumns: '23% 77%',
+              borderTop: `1px solid ${style.borderColor}`,
+            }}
+          >
+            <div
+              className="font-bold uppercase tracking-[0.08em]"
+              style={{ fontSize: `${Math.max(9.5, fontSizePx * 0.86)}px`, color: style.primaryColor }}
+            >
+              {getSectionLabel(data, secId)}
+            </div>
+            <div>{renderSectionBody(secId, false)}</div>
+          </div>
+        ) : (
+          <>
+            {renderSectionHeading(getSectionLabel(data, secId), inSidebar, index)}
+            {renderSectionBody(secId, inSidebar, opts?.timeline)}
+          </>
+        )}
+      </section>
+    );
+  };
+
   const renderDraggableZone = (
     items: ResumeSectionId[],
     zone: ResumeDropZone,
-    inSidebar: boolean
+    inSidebar: boolean,
+    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean }
   ) => {
-    const isDropZoneEnd =
-      dropTarget?.zone === zone && dropTarget.index >= items.length;
+    const isDropZoneEnd = !previewOnly && dropTarget?.zone === zone && dropTarget.index >= items.length;
     return (
       <div
         onDragOver={(e) => {
+          if (previewOnly) return;
           e.preventDefault();
-          if (items.length === 0) {
-            setDropTarget({ zone, index: 0 });
-          }
+          if (items.length === 0) setDropTarget({ zone, index: 0 });
         }}
         onDrop={(e) => handleDropOnZone(e, zone, items.length)}
-        className="flex flex-col min-h-[140px]"
+        className={`flex flex-col ${previewOnly ? '' : 'min-h-[80px]'}`}
         style={{ gap: `${style.sectionGapPx}px` }}
       >
-        {items.length === 0 && (
+        {!previewOnly && items.length === 0 && (
           <div
             className="print:hidden rounded-lg border-2 border-dashed p-4 text-center text-xs"
             style={{
@@ -703,60 +972,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           </div>
         )}
 
-        {items.map((secId, index) => {
-          const isBeingDragged = draggingId === secId;
-          const showTopLine =
-            dropTarget?.zone === zone && dropTarget.index === index && draggingId !== secId;
-          const isSelected = selectedSection === secId;
-
-          return (
-            <section
-              key={secId}
-              draggable
-              onDragStart={(e) => handleDragStart(e, secId)}
-              onDragEnd={handleDragEnd}
-              onDragOver={(e) => handleDragOverItem(e, zone, index)}
-              onDrop={(e) => handleDropOnZone(e, zone, index)}
-              onClick={() => onSelectSection(secId)}
-              className={`group relative rounded-md transition-opacity cursor-pointer ${
-                isBeingDragged ? 'opacity-40' : 'opacity-100'
-              } ${
-                isSelected
-                  ? 'ring-2 ring-rose-500/40 print:ring-0'
-                  : 'hover:ring-1 hover:ring-slate-400/40 print:hover:ring-0'
-              }`}
-              title={`Drag to reorder "${getSectionLabel(data, secId)}" or click to edit`}
-            >
-              {showTopLine && (
-                <div
-                  className="print:hidden absolute -top-2 left-0 right-0 h-[3px] rounded-full z-20"
-                  style={{ backgroundColor: '#E11D48' }}
-                />
-              )}
-
-              {/* Subtle Hover Drag Handle + Edit button (never printed) */}
-              <div className="print:hidden opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity absolute -top-2.5 right-1 flex items-center gap-0.5 rounded-md border border-slate-300 bg-white text-slate-700 shadow-sm px-1 py-0.5 z-10">
-                <span className="cursor-grab active:cursor-grabbing p-0.5" title="Drag section">
-                  <GripVertical className="w-3 h-3" />
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectSection(secId);
-                  }}
-                  className="p-0.5 hover:text-rose-600 cursor-pointer"
-                  title="Edit section"
-                >
-                  <Pencil className="w-2.5 h-2.5" />
-                </button>
-              </div>
-
-              {renderSectionHeading(getSectionLabel(data, secId), inSidebar)}
-              {renderSectionBody(secId, inSidebar)}
-            </section>
-          );
-        })}
+        {items.map((secId, index) => renderSectionBlock(secId, index, zone, inSidebar, opts))}
 
         {isDropZoneEnd && items.length > 0 && (
           <div
@@ -769,7 +985,11 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
   };
 
   const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
-  const contactItems: Array<{ icon: React.ComponentType<{ className?: string }>; label: string; href: string | null }> = [
+  const contactItems: Array<{
+    icon: React.ComponentType<{ className?: string }>;
+    label: string;
+    href: string | null;
+  }> = [
     { icon: Mail, label: data.basics.email, href: normalizeSafeHref(data.basics.email, 'email') },
     { icon: Phone, label: data.basics.phone, href: normalizeSafeHref(data.basics.phone, 'phone') },
     { icon: MapPin, label: data.basics.location, href: null },
@@ -796,18 +1016,44 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
   const hasPhoto = Boolean(style.showPhoto && data.basics.photoDataUrl);
   const photoDims = getPhotoDimensions(photoShape, style.photoSizePx || 78);
   const photoClip = getPhotoClipStyle(photoShape);
-  const photoFocusY = Math.max(0, Math.min(100, style.photoFocusY ?? 25));
+  const photoFocusY = Math.max(0, Math.min(100, style.photoFocusY ?? 22));
 
-  const renderPhotoNode = (onDark: boolean) => {
+  const renderPhotoNode = (onDark: boolean, polaroid = false, overrideSize?: number) => {
     if (!hasPhoto) return null;
-    const borderCol = onDark ? 'rgba(255,255,255,0.55)' : style.borderColor;
+    const dims = overrideSize ? getPhotoDimensions(photoShape, overrideSize) : photoDims;
+    const borderCol = onDark ? 'rgba(255,255,255,0.65)' : style.borderColor;
+    if (polaroid) {
+      return (
+        <div
+          className="shrink-0 bg-white p-2 pb-6 shadow-md"
+          style={{
+            width: `${dims.width + 24}px`,
+            transform: 'rotate(-2deg)',
+            border: `1px solid ${style.borderColor}`,
+          }}
+        >
+          <img
+            src={data.basics.photoDataUrl}
+            alt={data.basics.fullName}
+            className="w-full object-cover"
+            style={{
+              height: `${Math.round(dims.height * 1.1)}px`,
+              objectPosition: `50% ${photoFocusY}%`,
+            }}
+          />
+          <div className="mt-1.5 text-center text-[0.72em] font-medium text-slate-600 truncate">
+            {data.basics.fullName}
+          </div>
+        </div>
+      );
+    }
     if (photoClip.isFramed) {
       return (
         <div
           className="shrink-0 bg-white p-1.5 shadow-sm"
           style={{
-            width: `${photoDims.width + 12}px`,
-            height: `${photoDims.height + 12}px`,
+            width: `${dims.width + 12}px`,
+            height: `${dims.height + 12}px`,
             border: `1.5px solid ${borderCol}`,
             borderRadius: '4px',
           }}
@@ -827,12 +1073,12 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
         alt={data.basics.fullName}
         className="shrink-0 object-cover"
         style={{
-          width: `${photoDims.width}px`,
-          height: `${photoDims.height}px`,
+          width: `${dims.width}px`,
+          height: `${dims.height}px`,
           borderRadius: photoClip.borderRadius,
           clipPath: photoClip.clipPath,
           objectPosition: `50% ${photoFocusY}%`,
-          border: photoShape === 'hexagon' ? undefined : `2px solid ${borderCol}`,
+          border: photoShape === 'hexagon' ? undefined : `2.5px solid ${borderCol}`,
         }}
       />
     );
@@ -841,12 +1087,13 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
   const renderContactItem = (
     c: { icon: React.ComponentType<{ className?: string }>; label: string; href: string | null },
     idx: number,
-    alignRight = false
+    opts?: { onDark?: boolean; alignRight?: boolean }
   ) => {
     const Icon = c.icon;
-    const linkClass = style.underlineLinks !== false
-      ? 'underline decoration-1 underline-offset-2'
-      : 'hover:underline';
+    const onDark = opts?.onDark ?? isHeaderDark;
+    const alignRight = opts?.alignRight ?? false;
+    const linkClass =
+      style.underlineLinks !== false ? 'underline decoration-1 underline-offset-2' : 'hover:underline';
     const content = (
       <>
         {alignRight && <span className="truncate">{c.label}</span>}
@@ -854,7 +1101,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
         {!alignRight && <span className="truncate">{c.label}</span>}
       </>
     );
-    if (c.href) {
+    if (c.href && !previewOnly) {
       return (
         <a
           key={idx}
@@ -863,14 +1110,18 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           rel={c.href.startsWith('http') ? 'noopener noreferrer' : undefined}
           onClick={(e) => e.stopPropagation()}
           className={`inline-flex items-center gap-1 whitespace-nowrap max-w-full ${linkClass}`}
-          style={{ color: isHeaderDark ? '#FFFFFF' : style.primaryColor }}
+          style={{ color: onDark ? '#FFFFFF' : style.primaryColor }}
         >
           {content}
         </a>
       );
     }
     return (
-      <span key={idx} className="inline-flex items-center gap-1 whitespace-nowrap max-w-full">
+      <span
+        key={idx}
+        className="inline-flex items-center gap-1 whitespace-nowrap max-w-full"
+        style={{ color: onDark ? 'rgba(255,255,255,0.92)' : style.mutedColor }}
+      >
         {content}
       </span>
     );
@@ -880,17 +1131,16 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
   const headerPhotoInRight = hasPhoto && effectivePhotoPos === 'header-right';
   const headerPhotoInCenter = hasPhoto && effectivePhotoPos === 'center';
 
-  const headerNode = (
+  const standardHeaderNode = (
     <header
       className={style.headerStyle === 'framed' ? 'p-4' : ''}
       style={{
         backgroundColor: isBanner ? style.headerBg : 'transparent',
         color: isBanner ? style.headerText : style.textColor,
-        padding: isBanner ? `${Math.max(22, marginPx * 0.72)}px ${marginPx}px` : undefined,
+        padding: isBanner ? `${Math.max(22, marginPx * 0.68)}px ${marginPx}px` : undefined,
         borderTop:
           style.headerStyle === 'accent-top' ? `6px solid ${style.primaryColor}` : undefined,
-        border:
-          style.headerStyle === 'framed' ? `1.5px solid ${style.primaryColor}` : undefined,
+        border: style.headerStyle === 'framed' ? `1.5px solid ${style.primaryColor}` : undefined,
         borderBottom:
           !isBanner && style.headerStyle !== 'framed' && style.showDividers
             ? `${style.headerStyle === 'minimal-rule' ? '1px' : '2px'} solid ${
@@ -930,7 +1180,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
               <div
                 className="font-medium mt-0.5"
                 style={{
-                  fontSize: `${fontSizePx * 1.15}px`,
+                  fontSize: `${fontSizePx * 1.12}px`,
                   color: isHeaderDark ? 'rgba(241,245,249,0.9)' : style.mutedColor,
                 }}
               >
@@ -940,18 +1190,15 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           </div>
         </div>
 
-        {headerPhotoInRight && !style.headerStyle.includes('split') && renderPhotoNode(isHeaderDark)}
+        {headerPhotoInRight && style.headerStyle !== 'split' && renderPhotoNode(isHeaderDark)}
 
         {style.headerStyle === 'split' && (
           <div className="flex items-center gap-3 shrink-0">
             <div
               className="text-right space-y-0.5 shrink-0 flex flex-col items-end"
-              style={{
-                fontSize: `${fontSizePx * 0.84}px`,
-                color: isHeaderDark ? 'rgba(241,245,249,0.88)' : style.mutedColor,
-              }}
+              style={{ fontSize: `${fontSizePx * 0.82}px` }}
             >
-              {contactItems.map((c, idx) => renderContactItem(c, idx, true))}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { alignRight: true }))}
             </div>
             {headerPhotoInRight && renderPhotoNode(isHeaderDark)}
           </div>
@@ -963,30 +1210,656 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           className={`mt-2.5 flex flex-wrap gap-x-4 gap-y-1 ${
             style.headerStyle === 'center' || headerPhotoInCenter ? 'justify-center' : 'justify-start'
           }`}
-          style={{
-            fontSize: `${fontSizePx * 0.85}px`,
-            color: isHeaderDark ? 'rgba(241,245,249,0.88)' : style.mutedColor,
-          }}
+          style={{ fontSize: `${fontSizePx * 0.84}px` }}
         >
-          {contactItems.map((c, idx) => renderContactItem(c, idx, false))}
+          {contactItems.map((c, idx) => renderContactItem(c, idx))}
         </div>
       )}
     </header>
   );
 
-  const sidebarW = Math.max(26, Math.min(40, style.sidebarWidthPct));
+  const sidebarW = Math.max(24, Math.min(40, style.sidebarWidthPct));
+
+  const renderPageContent = () => {
+    // 1. BENTO MODULAR GRID
+    if (style.layoutType === 'bento') {
+      const darkHero = getLuminance(style.headerBg) < 145 || style.headerStyle === 'dark-header';
+      return (
+        <div className="p-5 space-y-3" style={{ backgroundColor: style.accentTint, minHeight: `${pageMinHeightPx}px` }}>
+          <div className="grid grid-cols-12 gap-3">
+            <div
+              className="col-span-8 rounded-2xl p-5 flex items-center justify-between gap-4"
+              style={{
+                backgroundColor: darkHero ? style.primaryColor : '#FFFFFF',
+                color: darkHero ? '#FFFFFF' : style.textColor,
+                border: `1px solid ${darkHero ? style.primaryColor : style.borderColor}`,
+              }}
+            >
+              <div className="min-w-0">
+                <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.15}px` }}>
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                <div className="font-medium mt-1 opacity-90" style={{ fontSize: `${fontSizePx * 1.12}px` }}>
+                  {data.basics.jobTitle}
+                </div>
+              </div>
+              {hasPhoto && renderPhotoNode(darkHero, false, 84)}
+            </div>
+            <div
+              className="col-span-4 rounded-2xl p-4 flex flex-col justify-center space-y-1.5"
+              style={{
+                backgroundColor: '#FFFFFF',
+                border: `1px solid ${style.borderColor}`,
+                fontSize: `${fontSizePx * 0.82}px`,
+              }}
+            >
+              {contactItems.slice(0, 6).map((c, i) => renderContactItem(c, i, { onDark: false }))}
+            </div>
+          </div>
+          <div className="grid gap-3 items-start" style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%` }}>
+            {renderDraggableZone(visibleMain, 'main', false, { card: true })}
+            {renderDraggableZone(visibleSidebar, 'sidebar', false, { card: true })}
+          </div>
+        </div>
+      );
+    }
+
+    // 2. DIAGONAL LEFT WEDGE
+    if (style.layoutType === 'diagonal-left') {
+      return (
+        <div className="relative grid items-stretch" style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}>
+          <aside className="relative overflow-hidden" style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}>
+            <svg viewBox="0 0 300 220" preserveAspectRatio="none" className="w-full h-44 block">
+              <polygon points="0,0 300,0 300,150 0,210" fill={style.secondaryColor} opacity="0.5" />
+              <polygon points="0,0 300,0 180,145 0,210" fill="#000000" opacity="0.16" />
+            </svg>
+            <div className="relative -mt-36 px-5 pb-6 space-y-4">
+              {hasPhoto && (
+                <div className="flex justify-center">
+                  {renderPhotoNode(isSidebarDark, false, 102)}
+                </div>
+              )}
+              <div className="space-y-1.5 text-[0.82em]">
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+              </div>
+              {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+            </div>
+          </aside>
+          <main className="relative" style={{ padding: `${marginPx}px` }}>
+            <div className="pb-4 mb-5" style={{ borderBottom: `3px solid ${style.primaryColor}` }}>
+              <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.25}px`, color: style.primaryColor }}>
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              <div className="font-semibold mt-0.5" style={{ fontSize: `${fontSizePx * 1.15}px`, color: style.mutedColor }}>
+                {data.basics.jobTitle}
+              </div>
+            </div>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+        </div>
+      );
+    }
+
+    // 3. DIAGONAL FULL HEADER BANNER
+    if (style.layoutType === 'diagonal-header') {
+      return (
+        <div className="relative" style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <header className="relative overflow-hidden" style={{ backgroundColor: style.primaryColor, color: '#FFFFFF', paddingBottom: '48px' }}>
+            <div
+              className="relative z-10 flex items-center justify-between gap-4"
+              style={{ padding: `${Math.max(24, marginPx * 0.8)}px ${marginPx}px 18px` }}
+            >
+              <div className="min-w-0">
+                <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.35}px` }}>
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                <div className="font-medium mt-1 opacity-90" style={{ fontSize: `${fontSizePx * 1.18}px` }}>
+                  {data.basics.jobTitle}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1" style={{ fontSize: `${fontSizePx * 0.82}px` }}>
+                  {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: true }))}
+                </div>
+              </div>
+              {hasPhoto && renderPhotoNode(true, false, 96)}
+            </div>
+            <svg viewBox="0 0 800 56" preserveAspectRatio="none" className="absolute bottom-0 left-0 right-0 w-full h-14 block">
+              <polygon points="0,56 800,8 800,56" fill="#FFFFFF" />
+            </svg>
+          </header>
+          <div className="grid items-stretch" style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%`, padding: `10px ${marginPx}px ${marginPx}px`, gap: '22px' }}>
+            <main>{renderDraggableZone(visibleMain, 'main', false)}</main>
+            <aside className="p-4 rounded-xl" style={{ backgroundColor: style.accentTint, color: style.textColor }}>
+              {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+            </aside>
+          </div>
+        </div>
+      );
+    }
+
+    // 4. SPLIT TWO-BLOCK HEADER
+    if (style.layoutType === 'split-header') {
+      return (
+        <div style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <header className="grid grid-cols-12">
+            <div className="col-span-7 p-6 flex items-center gap-4" style={{ backgroundColor: style.primaryColor, color: '#FFFFFF' }}>
+              {hasPhoto && renderPhotoNode(true, false, 82)}
+              <div className="min-w-0">
+                <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.1}px` }}>
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                <div className="mt-1 opacity-90 font-medium" style={{ fontSize: `${fontSizePx * 1.1}px` }}>
+                  {data.basics.jobTitle}
+                </div>
+              </div>
+            </div>
+            <div
+              className="col-span-5 p-5 flex flex-col justify-center gap-1"
+              style={{
+                backgroundColor: style.accentTint,
+                borderBottom: `3px solid ${style.primaryColor}`,
+                fontSize: `${fontSizePx * 0.82}px`,
+              }}
+            >
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+          </header>
+          <div className="grid items-stretch" style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%` }}>
+            <aside style={{ backgroundColor: style.sidebarBg, color: style.sidebarText, padding: `20px ${Math.round(marginPx * 0.65)}px` }}>
+              {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+            </aside>
+            <main style={{ padding: `20px ${marginPx}px` }}>
+              {renderDraggableZone(visibleMain, 'main', false)}
+            </main>
+          </div>
+        </div>
+      );
+    }
+
+    // 5. TIMELINE MILESTONE RAIL
+    if (style.layoutType === 'timeline') {
+      return (
+        <div style={{ minHeight: `${pageMinHeightPx}px` }}>
+          {isBanner ? standardHeaderNode : <div style={{ padding: `${marginPx}px ${marginPx}px 0` }}>{standardHeaderNode}</div>}
+          <main style={{ padding: `${isBanner ? 22 : 18}px ${marginPx}px ${marginPx}px` }}>
+            {renderDraggableZone(visibleMain, 'main', false, { timeline: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 6. SWISS TYPOGRAPHIC GRID (left 23% section labels, right 77% content)
+    if (style.layoutType === 'swiss-grid') {
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <div className="flex items-start justify-between gap-4 pb-5">
+            <div>
+              <h1 className="font-bold tracking-tight leading-none" style={{ fontSize: `${fontSizePx * 2.55}px`, color: style.textColor }}>
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              <div className="mt-1.5 font-medium" style={{ fontSize: `${fontSizePx * 1.15}px`, color: style.primaryColor }}>
+                {data.basics.jobTitle}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1" style={{ fontSize: `${fontSizePx * 0.82}px` }}>
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+            </div>
+            {hasPhoto && renderPhotoNode(false, false, 84)}
+          </div>
+          {renderDraggableZone(visibleMain, 'main', false, { swiss: true })}
+        </div>
+      );
+    }
+
+    // 7. EDITORIAL MAGAZINE
+    if (style.layoutType === 'magazine') {
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header className="text-center pb-4 mb-5" style={{ borderTop: `3px solid ${style.primaryColor}`, borderBottom: `1px solid ${style.primaryColor}`, paddingTop: '14px' }}>
+            <div className="flex items-center justify-center gap-4">
+              {hasPhoto && renderPhotoNode(false, false, 72)}
+              <div className={hasPhoto ? 'text-left' : 'text-center'}>
+                <h1 className="font-bold tracking-tight leading-none" style={{ fontSize: `${fontSizePx * 2.6}px`, color: style.primaryColor }}>
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                <div className="mt-1 uppercase tracking-[0.18em] font-medium" style={{ fontSize: `${fontSizePx * 0.88}px`, color: style.mutedColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1" style={{ fontSize: `${fontSizePx * 0.82}px` }}>
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+          </header>
+          <div className="grid gap-6" style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%` }}>
+            <main>{renderDraggableZone(visibleMain, 'main', false)}</main>
+            <aside className="pl-5" style={{ borderLeft: `1px solid ${style.borderColor}` }}>
+              {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+            </aside>
+          </div>
+        </div>
+      );
+    }
+
+    // 8. FLOATING CARDS CANVAS
+    if (style.layoutType === 'cards') {
+      return (
+        <div style={{ backgroundColor: style.accentTint, minHeight: `${pageMinHeightPx}px` }}>
+          {isBanner ? standardHeaderNode : <div className="px-5 pt-5">{standardHeaderNode}</div>}
+          <div className="p-5 grid gap-4 items-start" style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%` }}>
+            {renderDraggableZone(visibleMain, 'main', false, { card: true })}
+            {renderDraggableZone(visibleSidebar, 'sidebar', false, { card: true })}
+          </div>
+        </div>
+      );
+    }
+
+    // 9. ARCHITECTURAL MONOGRAM
+    if (style.layoutType === 'monogram') {
+      const initials = getInitials(data.basics.fullName);
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header className="flex items-center justify-between gap-4 pb-5 mb-5" style={{ borderBottom: `2px solid ${style.primaryColor}` }}>
+            <div className="flex items-center gap-4">
+              <div
+                className="w-16 h-16 shrink-0 flex items-center justify-center font-bold tracking-tight"
+                style={{
+                  border: `2.5px solid ${style.primaryColor}`,
+                  color: style.primaryColor,
+                  fontSize: `${fontSizePx * 1.8}px`,
+                }}
+              >
+                {initials}
+              </div>
+              <div>
+                <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.15}px`, color: style.textColor }}>
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                <div className="font-medium mt-0.5" style={{ fontSize: `${fontSizePx * 1.1}px`, color: style.primaryColor }}>
+                  {data.basics.jobTitle}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+                  {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+                </div>
+              </div>
+            </div>
+            {hasPhoto && renderPhotoNode(false, false, 80)}
+          </header>
+          <div className="grid gap-6" style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%` }}>
+            <main>{renderDraggableZone(visibleMain, 'main', false)}</main>
+            <aside className="p-4 rounded-sm" style={{ backgroundColor: style.accentTint }}>
+              {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+            </aside>
+          </div>
+        </div>
+      );
+    }
+
+    // 10. VERTICAL NAME MARGIN
+    if (style.layoutType === 'vertical-name') {
+      return (
+        <div className="grid items-stretch" style={{ gridTemplateColumns: '15% 85%', minHeight: `${pageMinHeightPx}px` }}>
+          <div
+            className="flex flex-col items-center justify-between py-6 px-2"
+            style={{ backgroundColor: style.primaryColor, color: '#FFFFFF' }}
+          >
+            <div
+              className="font-bold tracking-[0.22em] uppercase whitespace-nowrap"
+              style={{
+                writingMode: 'vertical-rl',
+                transform: 'rotate(180deg)',
+                fontSize: `${fontSizePx * 1.95}px`,
+              }}
+            >
+              {data.basics.fullName || 'Your Name'}
+            </div>
+            <div
+              className="opacity-80 uppercase tracking-[0.18em] whitespace-nowrap"
+              style={{
+                writingMode: 'vertical-rl',
+                transform: 'rotate(180deg)',
+                fontSize: `${fontSizePx * 0.8}px`,
+              }}
+            >
+              {data.basics.jobTitle}
+            </div>
+          </div>
+          <div style={{ padding: `${marginPx}px` }}>
+            <div className="flex items-center justify-between gap-4 pb-4 mb-5" style={{ borderBottom: `1.5px solid ${style.borderColor}` }}>
+              <div className="space-y-1 flex flex-wrap gap-x-4 gap-y-1" style={{ fontSize: `${fontSizePx * 0.84}px` }}>
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+              {hasPhoto && renderPhotoNode(false, false, 78)}
+            </div>
+            <div className="grid gap-5" style={{ gridTemplateColumns: '64% 36%' }}>
+              <main>{renderDraggableZone(visibleMain, 'main', false)}</main>
+              <aside className="p-3.5 rounded-lg" style={{ backgroundColor: style.accentTint }}>
+                {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+              </aside>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 11. RIBBON BANNER
+    if (style.layoutType === 'ribbon-banner') {
+      return (
+        <div style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <header style={{ backgroundColor: style.primaryColor, color: '#FFFFFF', padding: `24px ${marginPx}px` }}>
+            <div className="flex items-center gap-4">
+              {hasPhoto && renderPhotoNode(true, false, 84)}
+              <div className="flex-1 min-w-0">
+                <h1 className="font-bold tracking-tight" style={{ fontSize: `${fontSizePx * 2.25}px` }}>
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                <div className="opacity-90 font-medium mt-0.5" style={{ fontSize: `${fontSizePx * 1.15}px` }}>
+                  {data.basics.jobTitle}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1" style={{ fontSize: `${fontSizePx * 0.82}px` }}>
+                  {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: true }))}
+                </div>
+              </div>
+            </div>
+          </header>
+          <div className="h-2.5" style={{ backgroundColor: style.secondaryColor }} />
+          <div className="grid gap-5" style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, padding: `20px ${marginPx}px` }}>
+            <aside style={{ backgroundColor: style.accentTint, padding: '14px', borderRadius: '8px' }}>
+              {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+            </aside>
+            <main>{renderDraggableZone(visibleMain, 'main', false)}</main>
+          </div>
+        </div>
+      );
+    }
+
+    // 12. INFOGRAPHIC METRICS & BARS
+    if (style.layoutType === 'infographic') {
+      const skillCount = data.skills.reduce((s, g) => s + g.items.filter(Boolean).length, 0);
+      const metrics = [
+        { label: 'Roles', value: String(data.experience.length) },
+        { label: 'Core Skills', value: String(skillCount) },
+        { label: 'Projects', value: String(data.projects.length) },
+        { label: 'Languages', value: String(data.languages.length) },
+      ];
+      return (
+        <div style={{ minHeight: `${pageMinHeightPx}px` }}>
+          {standardHeaderNode}
+          <div className="grid grid-cols-4 gap-2 px-6 py-3" style={{ backgroundColor: style.accentTint, borderBottom: `1px solid ${style.borderColor}` }}>
+            {metrics.map((m) => (
+              <div key={m.label} className="text-center">
+                <div className="font-mono font-bold tabular-nums" style={{ fontSize: `${fontSizePx * 1.45}px`, color: style.primaryColor }}>
+                  {m.value}
+                </div>
+                <div className="uppercase tracking-wider font-medium" style={{ fontSize: `${fontSizePx * 0.7}px`, color: style.mutedColor }}>
+                  {m.label}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="grid items-stretch" style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, padding: `18px ${marginPx}px`, gap: '20px' }}>
+            <aside>{renderDraggableZone(visibleSidebar, 'sidebar', false)}</aside>
+            <main>{renderDraggableZone(visibleMain, 'main', false)}</main>
+          </div>
+        </div>
+      );
+    }
+
+    // 13. TOP & BOTTOM TWO-BAND FRAME
+    if (style.layoutType === 'two-band') {
+      return (
+        <div className="flex flex-col" style={{ minHeight: `${pageMinHeightPx}px` }}>
+          {standardHeaderNode}
+          <main className="flex-1" style={{ padding: `20px ${marginPx}px` }}>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+          <footer
+            className="grid grid-cols-2 gap-5"
+            style={{
+              backgroundColor: style.accentTint,
+              borderTop: `3px solid ${style.primaryColor}`,
+              padding: `18px ${marginPx}px`,
+            }}
+          >
+            {visibleSidebar.map((secId, idx) => renderSectionBlock(secId, idx, 'sidebar', false))}
+          </footer>
+        </div>
+      );
+    }
+
+    // 14. POLAROID STUDIO CARD
+    if (style.layoutType === 'polaroid-frame') {
+      return (
+        <div className="grid items-stretch" style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}>
+          <aside className="p-5 flex flex-col gap-5" style={{ backgroundColor: style.accentTint, borderRight: `1px dashed ${style.borderColor}` }}>
+            <div className="flex justify-center pt-1">
+              {hasPhoto ? (
+                renderPhotoNode(false, true, 100)
+              ) : (
+                <div className="bg-white p-2 pb-6 shadow-md w-32 text-center border border-slate-200" style={{ transform: 'rotate(-2deg)' }}>
+                  <div className="h-28 flex items-center justify-center font-bold text-2xl" style={{ backgroundColor: style.primaryColor, color: '#FFFFFF' }}>
+                    {getInitials(data.basics.fullName)}
+                  </div>
+                  <div className="mt-1.5 text-[0.72em] text-slate-600 truncate">{data.basics.fullName}</div>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5 text-[0.82em]">
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <div className="mb-5 pb-3" style={{ borderBottom: `1.5px solid ${style.borderColor}` }}>
+              <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.2}px`, color: style.primaryColor }}>
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              <div className="font-medium mt-0.5" style={{ fontSize: `${fontSizePx * 1.12}px`, color: style.mutedColor }}>
+                {data.basics.jobTitle}
+              </div>
+            </div>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+        </div>
+      );
+    }
+
+    // 15. TRIPLE-COLUMN EXECUTIVE (left contact/skills, center exp, right education/certs)
+    if (style.layoutType === 'double-sidebar') {
+      const leftSecs = visibleSidebar.slice(0, 1);
+      const rightSecs = visibleSidebar.slice(1);
+      return (
+        <div className="grid items-stretch" style={{ gridTemplateColumns: '23% 53% 24%', minHeight: `${pageMinHeightPx}px` }}>
+          <aside style={{ backgroundColor: style.sidebarBg, color: style.sidebarText, padding: '20px 14px' }}>
+            {hasPhoto && (
+              <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark, false, 78)}</div>
+            )}
+            <div className="space-y-1.5 mb-5" style={{ fontSize: `${fontSizePx * 0.78}px` }}>
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(leftSecs, 'sidebar', true)}
+          </aside>
+          <main style={{ padding: `20px 18px` }}>
+            <div className="pb-3 mb-4" style={{ borderBottom: `2px solid ${style.primaryColor}` }}>
+              <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 1.95}px`, color: style.primaryColor }}>
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              <div className="font-medium" style={{ fontSize: `${fontSizePx * 1.05}px`, color: style.mutedColor }}>
+                {data.basics.jobTitle}
+              </div>
+            </div>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+          <aside style={{ backgroundColor: style.accentTint, color: style.textColor, padding: '20px 14px', borderLeft: `1px solid ${style.borderColor}` }}>
+            {rightSecs.map((secId, idx) => renderSectionBlock(secId, idx + 1, 'sidebar', false))}
+          </aside>
+        </div>
+      );
+    }
+
+    // 16. CORNER BRACKET ARCHITECTURAL
+    if (style.layoutType === 'bracket-header') {
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header className="relative text-center py-5 px-8 mb-6">
+            <span aria-hidden="true" className="absolute top-0 left-0 w-7 h-7" style={{ borderTop: `2.5px solid ${style.primaryColor}`, borderLeft: `2.5px solid ${style.primaryColor}` }} />
+            <span aria-hidden="true" className="absolute top-0 right-0 w-7 h-7" style={{ borderTop: `2.5px solid ${style.primaryColor}`, borderRight: `2.5px solid ${style.primaryColor}` }} />
+            <span aria-hidden="true" className="absolute bottom-0 left-0 w-7 h-7" style={{ borderBottom: `2.5px solid ${style.primaryColor}`, borderLeft: `2.5px solid ${style.primaryColor}` }} />
+            <span aria-hidden="true" className="absolute bottom-0 right-0 w-7 h-7" style={{ borderBottom: `2.5px solid ${style.primaryColor}`, borderRight: `2.5px solid ${style.primaryColor}` }} />
+            <h1 className="font-bold uppercase tracking-[0.12em] leading-tight" style={{ fontSize: `${fontSizePx * 2.15}px`, color: style.primaryColor }}>
+              {data.basics.fullName || 'Your Name'}
+            </h1>
+            <div className="mt-1 tracking-wide font-medium" style={{ fontSize: `${fontSizePx * 1.05}px`, color: style.mutedColor }}>
+              {data.basics.jobTitle}
+            </div>
+            <div className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1" style={{ fontSize: `${fontSizePx * 0.82}px` }}>
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+          </header>
+          {renderDraggableZone(visibleMain, 'main', false)}
+        </div>
+      );
+    }
+
+    // 17. STEPPED 01·02·03 MODERN
+    if (style.layoutType === 'stepped-blocks') {
+      return (
+        <div style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <div className="h-3 w-full" style={{ backgroundColor: style.primaryColor }} />
+          <div style={{ padding: `${marginPx}px` }}>
+            <div className="flex items-center justify-between gap-4 pb-5 mb-5" style={{ borderBottom: `2px solid ${style.borderColor}` }}>
+              <div>
+                <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.25}px`, color: style.textColor }}>
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                <div className="font-semibold mt-0.5" style={{ fontSize: `${fontSizePx * 1.08}px`, color: style.primaryColor }}>
+                  {data.basics.jobTitle}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1" style={{ fontSize: `${fontSizePx * 0.82}px` }}>
+                  {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+                </div>
+              </div>
+              {hasPhoto && renderPhotoNode(false, false, 84)}
+            </div>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </div>
+        </div>
+      );
+    }
+
+    // 18–20. CLASSIC SINGLE, SIDEBAR-LEFT, SIDEBAR-RIGHT
+    if (isBanner) {
+      return (
+        <>
+          {standardHeaderNode}
+          {isTwoCol ? (
+            <div
+              className="grid items-stretch"
+              style={{
+                gridTemplateColumns:
+                  style.layoutType === 'sidebar-left'
+                    ? `${sidebarW}% ${100 - sidebarW}%`
+                    : `${100 - sidebarW}% ${sidebarW}%`,
+                minHeight: `${pageMinHeightPx - 140}px`,
+              }}
+            >
+              {style.layoutType === 'sidebar-left' ? (
+                <>
+                  <aside style={{ backgroundColor: style.sidebarBg, color: style.sidebarText, padding: `22px ${Math.round(marginPx * 0.65)}px` }}>
+                    {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                      <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                    )}
+                    {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+                  </aside>
+                  <main style={{ padding: `22px ${marginPx}px` }}>
+                    {renderDraggableZone(visibleMain, 'main', false)}
+                  </main>
+                </>
+              ) : (
+                <>
+                  <main style={{ padding: `22px ${marginPx}px` }}>
+                    {renderDraggableZone(visibleMain, 'main', false)}
+                  </main>
+                  <aside style={{ backgroundColor: style.sidebarBg, color: style.sidebarText, padding: `22px ${Math.round(marginPx * 0.65)}px` }}>
+                    {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                      <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                    )}
+                    {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+                  </aside>
+                </>
+              )}
+            </div>
+          ) : (
+            <main style={{ padding: `22px ${marginPx}px` }}>
+              {renderDraggableZone(visibleMain, 'main', false)}
+            </main>
+          )}
+        </>
+      );
+    }
+
+    return (
+      <div style={{ padding: isTwoCol ? 0 : `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+        {isTwoCol ? (
+          <div
+            className="grid items-stretch"
+            style={{
+              gridTemplateColumns:
+                style.layoutType === 'sidebar-left'
+                  ? `${sidebarW}% ${100 - sidebarW}%`
+                  : `${100 - sidebarW}% ${sidebarW}%`,
+              minHeight: `${pageMinHeightPx}px`,
+            }}
+          >
+            {style.layoutType === 'sidebar-left' ? (
+              <>
+                <aside style={{ backgroundColor: style.sidebarBg, color: style.sidebarText, padding: `${marginPx}px ${Math.round(marginPx * 0.65)}px` }}>
+                  {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                    <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                  )}
+                  {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+                </aside>
+                <main style={{ padding: `${marginPx}px` }}>
+                  <div className="mb-5">{standardHeaderNode}</div>
+                  {renderDraggableZone(visibleMain, 'main', false)}
+                </main>
+              </>
+            ) : (
+              <>
+                <main style={{ padding: `${marginPx}px` }}>
+                  <div className="mb-5">{standardHeaderNode}</div>
+                  {renderDraggableZone(visibleMain, 'main', false)}
+                </main>
+                <aside style={{ backgroundColor: style.sidebarBg, color: style.sidebarText, padding: `${marginPx}px ${Math.round(marginPx * 0.65)}px` }}>
+                  {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                    <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                  )}
+                  {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+                </aside>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="mb-5">{standardHeaderNode}</div>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
-      className="flex justify-center print:block"
+      className={previewOnly ? 'origin-top-left' : 'flex justify-center print:block'}
       style={{
         transform: `scale(${zoom})`,
-        transformOrigin: 'top center',
+        transformOrigin: previewOnly ? 'top left' : 'top center',
+        width: previewOnly ? `${pageWidthPx}px` : undefined,
       }}
     >
       <article
-        id="resume-print-sheet"
-        className="doc-page-shadow print:shadow-none bg-white overflow-hidden"
+        id={previewOnly ? undefined : 'resume-print-sheet'}
+        className={`${previewOnly ? '' : 'doc-page-shadow print:shadow-none'} bg-white overflow-hidden`}
         style={{
           width: `${pageWidthPx}px`,
           minHeight: `${pageMinHeightPx}px`,
@@ -994,148 +1867,11 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           fontSize: `${fontSizePx}px`,
           color: style.textColor,
           lineHeight: style.lineHeight,
+          pointerEvents: previewOnly ? 'none' : undefined,
+          userSelect: previewOnly ? 'none' : undefined,
         }}
       >
-        {isBanner ? (
-          <>
-            {headerNode}
-            {isTwoCol ? (
-              <div
-                className="grid items-stretch"
-                style={{
-                  gridTemplateColumns:
-                    style.layoutType === 'sidebar-left'
-                      ? `${sidebarW}% ${100 - sidebarW}%`
-                      : `${100 - sidebarW}% ${sidebarW}%`,
-                  minHeight: `${pageMinHeightPx - 140}px`,
-                }}
-              >
-                {style.layoutType === 'sidebar-left' ? (
-                  <>
-                    <aside
-                      style={{
-                        backgroundColor: style.sidebarBg,
-                        color: style.sidebarText,
-                        padding: `22px ${Math.round(marginPx * 0.65)}px`,
-                      }}
-                    >
-                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
-                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
-                      )}
-                      {renderDraggableZone(visibleSidebar, 'sidebar', true)}
-                    </aside>
-                    <main
-                      style={{
-                        padding: `22px ${marginPx}px`,
-                      }}
-                    >
-                      {renderDraggableZone(visibleMain, 'main', false)}
-                    </main>
-                  </>
-                ) : (
-                  <>
-                    <main
-                      style={{
-                        padding: `22px ${marginPx}px`,
-                      }}
-                    >
-                      {renderDraggableZone(visibleMain, 'main', false)}
-                    </main>
-                    <aside
-                      style={{
-                        backgroundColor: style.sidebarBg,
-                        color: style.sidebarText,
-                        padding: `22px ${Math.round(marginPx * 0.65)}px`,
-                      }}
-                    >
-                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
-                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
-                      )}
-                      {renderDraggableZone(visibleSidebar, 'sidebar', true)}
-                    </aside>
-                  </>
-                )}
-              </div>
-            ) : (
-              <main style={{ padding: `22px ${marginPx}px` }}>
-                {renderDraggableZone(visibleMain, 'main', false)}
-              </main>
-            )}
-          </>
-        ) : (
-          <div
-            style={{
-              padding: isTwoCol ? 0 : `${marginPx}px`,
-              minHeight: `${pageMinHeightPx}px`,
-            }}
-          >
-            {isTwoCol ? (
-              <div
-                className="grid items-stretch"
-                style={{
-                  gridTemplateColumns:
-                    style.layoutType === 'sidebar-left'
-                      ? `${sidebarW}% ${100 - sidebarW}%`
-                      : `${100 - sidebarW}% ${sidebarW}%`,
-                  minHeight: `${pageMinHeightPx}px`,
-                }}
-              >
-                {style.layoutType === 'sidebar-left' ? (
-                  <>
-                    <aside
-                      style={{
-                        backgroundColor: style.sidebarBg,
-                        color: style.sidebarText,
-                        padding: `${marginPx}px ${Math.round(marginPx * 0.65)}px`,
-                      }}
-                    >
-                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
-                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
-                      )}
-                      {renderDraggableZone(visibleSidebar, 'sidebar', true)}
-                    </aside>
-                    <main
-                      style={{
-                        padding: `${marginPx}px`,
-                      }}
-                    >
-                      <div className="mb-5">{headerNode}</div>
-                      {renderDraggableZone(visibleMain, 'main', false)}
-                    </main>
-                  </>
-                ) : (
-                  <>
-                    <main
-                      style={{
-                        padding: `${marginPx}px`,
-                      }}
-                    >
-                      <div className="mb-5">{headerNode}</div>
-                      {renderDraggableZone(visibleMain, 'main', false)}
-                    </main>
-                    <aside
-                      style={{
-                        backgroundColor: style.sidebarBg,
-                        color: style.sidebarText,
-                        padding: `${marginPx}px ${Math.round(marginPx * 0.65)}px`,
-                      }}
-                    >
-                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
-                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
-                      )}
-                      {renderDraggableZone(visibleSidebar, 'sidebar', true)}
-                    </aside>
-                  </>
-                )}
-              </div>
-            ) : (
-              <>
-                <div className="mb-5">{headerNode}</div>
-                {renderDraggableZone(visibleMain, 'main', false)}
-              </>
-            )}
-          </div>
-        )}
+        {renderPageContent()}
       </article>
     </div>
   );

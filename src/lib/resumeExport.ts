@@ -24,7 +24,7 @@ import {
   type PDFFont,
   type PDFPage,
 } from 'pdf-lib';
-import { RESUME_FONT_OPTIONS } from '../data/resumeFormats';
+import { RESUME_FONT_OPTIONS, getExportColumnMode } from '../data/resumeFormats';
 import {
   formatLinkLabel,
   getPhotoDimensions,
@@ -118,13 +118,14 @@ function getOrderedVisibleSections(data: ResumeData, layout: ResumeLayoutState, 
   sidebar: ResumeSectionId[];
   linear: ResumeSectionId[];
 } {
+  const colMode = getExportColumnMode(style.layoutType);
   const main = layout.mainOrder.filter((id) => isSectionVisibleAndNonEmpty(data, layout, id));
   const sidebar =
-    style.layoutType === 'single'
+    colMode === 'single'
       ? []
       : layout.sidebarOrder.filter((id) => isSectionVisibleAndNonEmpty(data, layout, id));
   const linear =
-    style.layoutType === 'single'
+    colMode === 'single'
       ? [...layout.mainOrder, ...layout.sidebarOrder].filter(
           (id, idx, arr) => arr.indexOf(id) === idx && isSectionVisibleAndNonEmpty(data, layout, id)
         )
@@ -383,12 +384,13 @@ export async function exportResumeToPdf(
     return (r * 299 + g * 587 + b * 114) / 1000 < 140;
   })();
 
+  const colMode = getExportColumnMode(style.layoutType);
   const pages: PDFPage[] = [];
   const createPage = (paintSidebar: boolean): PDFPage => {
     const p = pdf.addPage([pageW, pageH]);
-    if (paintSidebar && style.layoutType !== 'single') {
+    if (paintSidebar && colMode !== 'single') {
       const sbW = (pageW * Math.max(26, Math.min(40, style.sidebarWidthPct))) / 100;
-      const sbX = style.layoutType === 'sidebar-left' ? 0 : pageW - sbW;
+      const sbX = colMode === 'sidebar-left' ? 0 : pageW - sbW;
       p.drawRectangle({
         x: sbX,
         y: 0,
@@ -401,8 +403,8 @@ export async function exportResumeToPdf(
     return p;
   };
 
-  const firstPage = createPage(style.layoutType !== 'single');
-  const isTwoCol = style.layoutType !== 'single';
+  const firstPage = createPage(colMode !== 'single');
+  const isTwoCol = colMode !== 'single';
   const sidebarW = isTwoCol ? (pageW * Math.max(26, Math.min(40, style.sidebarWidthPct))) / 100 : 0;
 
   // Optional shaped portrait photo pre-rendered to transparent PNG
@@ -623,7 +625,7 @@ export async function exportResumeToPdf(
       });
     }
 
-    const headerStartX = isTwoCol && style.layoutType === 'sidebar-left' ? sidebarW + 22 : marginPt;
+    const headerStartX = isTwoCol && colMode === 'sidebar-left' ? sidebarW + 22 : marginPt;
     const headerMaxW = isTwoCol ? pageW - sidebarW - 22 - marginPt : innerW;
     const effTextOffsetLeft = photoInLeft ? photoPtW + 12 : 0;
     const effTextAvailW = headerMaxW - effTextOffsetLeft - (photoInRight ? photoPtW + 12 : 0);
@@ -1015,16 +1017,16 @@ export async function exportResumeToPdf(
 
   const { main, sidebar } = getOrderedVisibleSections(data, layout, style);
 
-  if (style.layoutType === 'single') {
+  if (colMode === 'single') {
     const linear = [...layout.mainOrder, ...layout.sidebarOrder].filter(
       (id, idx, arr) => arr.indexOf(id) === idx && isSectionVisibleAndNonEmpty(data, layout, id)
     );
     renderSectionColumn(linear, marginPt, pageW - marginPt * 2, 0, headerBottomY, false);
   } else {
     const padCol = 20;
-    const sbX = style.layoutType === 'sidebar-left' ? padCol : pageW - sidebarW + padCol;
+    const sbX = colMode === 'sidebar-left' ? padCol : pageW - sidebarW + padCol;
     const sbW = sidebarW - padCol * 2;
-    const mainX = style.layoutType === 'sidebar-left' ? sidebarW + 22 : marginPt;
+    const mainX = colMode === 'sidebar-left' ? sidebarW + 22 : marginPt;
     const mainW = pageW - sidebarW - 22 - marginPt;
     let sidebarStartY = drawBanner ? headerBottomY : pageH - marginPt;
     if (embeddedPhoto && effectivePhotoPos === 'sidebar-top') {
@@ -1389,8 +1391,9 @@ export async function exportResumeToDocx(
     }),
   ];
 
+  const docxColMode = getExportColumnMode(style.layoutType);
   const bodyNodes =
-    style.layoutType === 'single' || sidebar.length === 0
+    docxColMode === 'single' || sidebar.length === 0
       ? buildSectionParagraphs(
           [...layout.mainOrder, ...layout.sidebarOrder].filter(
             (id, idx, arr) => arr.indexOf(id) === idx && isSectionVisibleAndNonEmpty(data, layout, id)
@@ -1402,7 +1405,7 @@ export async function exportResumeToDocx(
             rows: [
               new TableRow({
                 children:
-                  style.layoutType === 'sidebar-left'
+                  docxColMode === 'sidebar-left'
                     ? [
                         new TableCell({
                           width: { size: style.sidebarWidthPct, type: WidthType.PERCENTAGE },

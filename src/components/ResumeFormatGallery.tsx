@@ -1,209 +1,216 @@
-import React, { useMemo, useState } from 'react';
-import { Search, Check, Camera } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Search,
+  Check,
+  Eye,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Palette,
+  RotateCcw,
+} from 'lucide-react';
+import samplePortraitUrl from '../assets/images/resume_sample_portrait_1798653082183.jpg';
+import {
+  DEFAULT_RESUME_DATA,
+  RESUME_COLOR_PALETTES,
   RESUME_FORMATS,
   RESUME_FORMAT_CATEGORIES,
+  applyCustomAccentToStyle,
+  applyPaletteToStyle,
+  buildDefaultLayoutForType,
+  buildStyleFromFormat,
+  isSingleColumnLayout,
 } from '../data/resumeFormats';
-import type { ResumeFormatCategory, ResumeFormatSpec } from '../types/resume';
+import { ResumeCanvas } from './ResumeCanvas';
+import type {
+  ResumeColorPalette,
+  ResumeData,
+  ResumeFormatCategory,
+  ResumeFormatSpec,
+  ResumeStyleOptions,
+} from '../types/resume';
 
 interface ResumeFormatGalleryProps {
   activeFormatId: string;
-  onSelectFormat: (format: ResumeFormatSpec) => void;
+  userData?: ResumeData;
+  activeColor?: string;
+  onSelectFormat: (
+    format: ResumeFormatSpec,
+    overridePalette?: ResumeColorPalette | null,
+    overrideCustomHex?: string | null
+  ) => void;
+  onQuickColorChange?: (palette: ResumeColorPalette | null, customHex?: string | null) => void;
 }
 
-const FormatThumbnail: React.FC<{ fmt: ResumeFormatSpec }> = ({ fmt }) => {
-  const isBanner = fmt.headerStyle === 'banner' || fmt.headerStyle === 'dark-header';
-  const isLeft = fmt.layoutType === 'sidebar-left';
-  const isRight = fmt.layoutType === 'sidebar-right';
-  const isDarkRail = (() => {
-    const clean = fmt.sidebarBg.replace('#', '');
-    if (clean.length !== 6) return false;
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    return (r * 299 + g * 587 + b * 114) / 1000 < 145;
-  })();
-
-  const photoDotRadius =
-    fmt.recommendedPhotoShape === 'circle' || fmt.recommendedPhotoShape === 'oval'
-      ? '9999px'
-      : fmt.recommendedPhotoShape === 'arch'
-        ? '9999px 9999px 2px 2px'
-        : fmt.recommendedPhotoShape === 'rounded'
-          ? '4px'
-          : '1px';
-
-  const MiniPhoto = ({ dark = false }: { dark?: boolean }) =>
-    fmt.defaultShowPhoto ? (
-      <div
-        className="shrink-0"
-        style={{
-          width: fmt.recommendedPhotoShape === 'portrait' || fmt.recommendedPhotoShape === 'oval' ? '14px' : '16px',
-          height: fmt.recommendedPhotoShape === 'portrait' || fmt.recommendedPhotoShape === 'oval' ? '18px' : '16px',
-          borderRadius: photoDotRadius,
-          clipPath:
-            fmt.recommendedPhotoShape === 'hexagon'
-              ? 'polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%)'
-              : undefined,
-          backgroundColor: dark ? 'rgba(255,255,255,0.45)' : fmt.primaryColor,
-          opacity: dark ? 0.9 : 0.35,
-          border: dark ? '1px solid rgba(255,255,255,0.6)' : `1px solid ${fmt.primaryColor}`,
-        }}
-      />
-    ) : null;
-
-  const MiniLines = ({ dark = false, count = 3 }: { dark?: boolean; count?: number }) => (
-    <div className="space-y-1">
-      <div
-        className="h-[3px] w-10 rounded-full"
-        style={{ backgroundColor: dark ? '#FFFFFF' : fmt.primaryColor, opacity: dark ? 0.9 : 0.85 }}
-      />
-      {Array.from({ length: count }).map((_, i) => (
-        <div
-          key={i}
-          className="h-[2px] rounded-full"
-          style={{
-            width: i === count - 1 ? '65%' : '95%',
-            backgroundColor: dark ? 'rgba(255,255,255,0.45)' : '#CBD5E1',
-          }}
-        />
-      ))}
-    </div>
-  );
-
-  return (
-    <div className="aspect-[210/297] w-full bg-white rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col">
-      {isBanner && (
-        <div
-          className="h-[20%] px-2 flex items-center gap-1.5 shrink-0"
-          style={{ backgroundColor: fmt.headerBg }}
-        >
-          {fmt.defaultShowPhoto && fmt.recommendedPhotoPosition === 'header-left' && (
-            <MiniPhoto dark />
-          )}
-          <div className="flex-1 min-w-0">
-            <div className="h-[4px] w-12 rounded-full bg-white/95" />
-            <div className="h-[2px] w-8 rounded-full bg-white/60 mt-1" />
-          </div>
-          {fmt.defaultShowPhoto && fmt.recommendedPhotoPosition === 'header-right' && (
-            <MiniPhoto dark />
-          )}
-        </div>
-      )}
-      {!isBanner && fmt.headerStyle === 'accent-top' && (
-        <div className="h-[3px] w-full shrink-0" style={{ backgroundColor: fmt.primaryColor }} />
-      )}
-
-      {isLeft || isRight ? (
-        <div className="flex-1 flex min-h-0">
-          {isLeft && (
-            <div
-              className="p-1.5 space-y-2 shrink-0 flex flex-col"
-              style={{ width: `${fmt.sidebarWidthPct}%`, backgroundColor: fmt.sidebarBg }}
-            >
-              {fmt.defaultShowPhoto && fmt.recommendedPhotoPosition === 'sidebar-top' && (
-                <div className="flex justify-center pb-0.5">
-                  <MiniPhoto dark={isDarkRail} />
-                </div>
-              )}
-              <MiniLines dark={isDarkRail} count={2} />
-              <MiniLines dark={isDarkRail} count={3} />
-              <MiniLines dark={isDarkRail} count={2} />
-            </div>
-          )}
-          <div className="flex-1 p-2 space-y-2">
-            {!isBanner && (
-              <div
-                className="pb-1 border-b flex items-center justify-between gap-1"
-                style={{ borderColor: fmt.borderColor }}
-              >
-                <div className="min-w-0">
-                  <div className="h-[4px] w-12 rounded-full" style={{ backgroundColor: fmt.primaryColor }} />
-                  <div className="h-[2px] w-8 rounded-full bg-slate-300 mt-1" />
-                </div>
-                {fmt.defaultShowPhoto && fmt.recommendedPhotoPosition !== 'sidebar-top' && (
-                  <MiniPhoto />
-                )}
-              </div>
-            )}
-            <MiniLines count={3} />
-            <MiniLines count={4} />
-            <MiniLines count={2} />
-          </div>
-          {isRight && (
-            <div
-              className="p-1.5 space-y-2 shrink-0 flex flex-col"
-              style={{ width: `${fmt.sidebarWidthPct}%`, backgroundColor: fmt.sidebarBg }}
-            >
-              {fmt.defaultShowPhoto && fmt.recommendedPhotoPosition === 'sidebar-top' && (
-                <div className="flex justify-center pb-0.5">
-                  <MiniPhoto dark={isDarkRail} />
-                </div>
-              )}
-              <MiniLines dark={isDarkRail} count={2} />
-              <MiniLines dark={isDarkRail} count={3} />
-              <MiniLines dark={isDarkRail} count={2} />
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="flex-1 p-2 space-y-2">
-          {!isBanner && (
-            <div
-              className={`pb-1.5 border-b flex items-center gap-1.5 ${
-                fmt.headerStyle === 'center' ? 'flex-col items-center' : 'justify-between'
-              }`}
-              style={{
-                borderColor: fmt.headerStyle === 'minimal-rule' ? '#E2E8F0' : fmt.primaryColor,
-                borderWidth: fmt.headerStyle === 'framed' ? '1px' : undefined,
-                padding: fmt.headerStyle === 'framed' ? '4px' : undefined,
-              }}
-            >
-              {fmt.defaultShowPhoto &&
-                (fmt.recommendedPhotoPosition === 'header-left' ||
-                  fmt.recommendedPhotoPosition === 'center') && <MiniPhoto />}
-              <div className={fmt.headerStyle === 'center' ? 'flex flex-col items-center' : 'flex-1'}>
-                <div className="h-[4px] w-14 rounded-full" style={{ backgroundColor: fmt.primaryColor }} />
-                <div className="h-[2px] w-10 rounded-full bg-slate-300 mt-1" />
-              </div>
-              {fmt.defaultShowPhoto && fmt.recommendedPhotoPosition === 'header-right' && (
-                <MiniPhoto />
-              )}
-            </div>
-          )}
-          <MiniLines count={2} />
-          <MiniLines count={4} />
-          <MiniLines count={3} />
-          <MiniLines count={2} />
-        </div>
-      )}
-    </div>
-  );
+const SAMPLE_PREVIEW_DATA: ResumeData = {
+  ...DEFAULT_RESUME_DATA,
+  basics: {
+    ...DEFAULT_RESUME_DATA.basics,
+    photoDataUrl: samplePortraitUrl,
+  },
 };
+
+type LayoutGroupFilter =
+  | 'all'
+  | 'photo'
+  | 'single'
+  | 'sidebar'
+  | 'bento'
+  | 'creative'
+  | 'editorial'
+  | 'timeline';
+
+function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean {
+  if (group === 'all') return true;
+  if (group === 'photo') return Boolean(fmt.defaultShowPhoto);
+  if (group === 'single') return isSingleColumnLayout(fmt.layoutType);
+  if (group === 'sidebar') {
+    return (
+      fmt.layoutType === 'sidebar-left' ||
+      fmt.layoutType === 'sidebar-right' ||
+      fmt.layoutType === 'double-sidebar' ||
+      fmt.layoutType === 'split-header'
+    );
+  }
+  if (group === 'bento') return fmt.layoutType === 'bento' || fmt.layoutType === 'cards';
+  if (group === 'creative') {
+    return (
+      fmt.layoutType === 'diagonal-left' ||
+      fmt.layoutType === 'diagonal-header' ||
+      fmt.layoutType === 'vertical-name' ||
+      fmt.layoutType === 'ribbon-banner' ||
+      fmt.layoutType === 'polaroid-frame' ||
+      fmt.layoutType === 'infographic' ||
+      fmt.layoutType === 'two-band'
+    );
+  }
+  if (group === 'editorial') {
+    return (
+      fmt.layoutType === 'magazine' ||
+      fmt.layoutType === 'monogram' ||
+      fmt.layoutType === 'bracket-header' ||
+      fmt.layoutType === 'swiss-grid'
+    );
+  }
+  if (group === 'timeline') {
+    return fmt.layoutType === 'timeline' || fmt.layoutType === 'stepped-blocks';
+  }
+  return true;
+}
+
+function resolvePreviewStyle(
+  fmt: ResumeFormatSpec,
+  overridePalette: ResumeColorPalette | null,
+  overrideCustomHex: string | null
+): ResumeStyleOptions {
+  let st = buildStyleFromFormat(fmt);
+  if (overridePalette) {
+    st = applyPaletteToStyle(st, overridePalette);
+  } else if (overrideCustomHex) {
+    st = applyCustomAccentToStyle(st, overrideCustomHex);
+  }
+  return st;
+}
+
+interface MiniResumePreviewProps {
+  fmt: ResumeFormatSpec;
+  previewData: ResumeData;
+  overridePalette: ResumeColorPalette | null;
+  overrideCustomHex: string | null;
+  cardWidth: number;
+}
+
+const MiniResumePreview: React.FC<MiniResumePreviewProps> = React.memo(
+  ({ fmt, previewData, overridePalette, overrideCustomHex, cardWidth }) => {
+    const style = useMemo(
+      () => resolvePreviewStyle(fmt, overridePalette, overrideCustomHex),
+      [fmt, overridePalette, overrideCustomHex]
+    );
+    const layout = useMemo(() => buildDefaultLayoutForType(fmt.layoutType), [fmt.layoutType]);
+    const zoom = Math.max(0.12, Math.min(0.45, cardWidth / 794));
+
+    return (
+      <div
+        className="aspect-[210/297] w-full bg-white rounded-md overflow-hidden border border-slate-200 dark:border-slate-700 relative"
+        style={{ contain: 'layout style paint' }}
+      >
+        <ResumeCanvas
+          data={previewData}
+          layout={layout}
+          style={style}
+          zoom={zoom}
+          previewOnly
+        />
+      </div>
+    );
+  }
+);
+MiniResumePreview.displayName = 'MiniResumePreview';
 
 export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
   activeFormatId,
+  userData,
   onSelectFormat,
+  onQuickColorChange,
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'All' | ResumeFormatCategory>('All');
-  const [layoutFilter, setLayoutFilter] = useState<'all' | 'photo' | 'single' | 'sidebar-left' | 'sidebar-right'>('all');
-  const [visibleCount, setVisibleCount] = useState(40);
+  const [layoutFilter, setLayoutFilter] = useState<LayoutGroupFilter>('all');
+  const [useMyData, setUseMyData] = useState(false);
+
+  const [selectedPaletteId, setSelectedPaletteId] = useState<string | null>(null);
+  const [customHex, setCustomHex] = useState<string | null>(null);
+  const [previewFormat, setPreviewFormat] = useState<ResumeFormatSpec | null>(null);
+
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [cardWidth, setCardWidth] = useState<number>(170);
+
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const measure = () => {
+      const firstCard = el.querySelector<HTMLElement>('[data-resume-preview-slot]');
+      if (firstCard && firstCard.clientWidth > 20) {
+        setCardWidth(firstCard.clientWidth);
+      } else if (el.clientWidth > 40) {
+        const cols = window.innerWidth >= 1024 ? 2 : window.innerWidth >= 640 ? 3 : 2;
+        setCardWidth(Math.floor((el.clientWidth - (cols - 1) * 10 - cols * 16) / cols));
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const activePalette = useMemo(
+    () =>
+      selectedPaletteId
+        ? RESUME_COLOR_PALETTES.find((p) => p.id === selectedPaletteId) || null
+        : null,
+    [selectedPaletteId]
+  );
+
+  const previewData = useMemo<ResumeData>(() => {
+    if (!useMyData || !userData) return SAMPLE_PREVIEW_DATA;
+    return {
+      ...userData,
+      basics: {
+        ...userData.basics,
+        photoDataUrl: userData.basics.photoDataUrl || samplePortraitUrl,
+      },
+    };
+  }, [useMyData, userData]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return RESUME_FORMATS.filter((fmt) => {
       if (category !== 'All' && fmt.category !== category) return false;
-      if (layoutFilter === 'photo' && !fmt.defaultShowPhoto) return false;
-      if (
-        (layoutFilter === 'single' || layoutFilter === 'sidebar-left' || layoutFilter === 'sidebar-right') &&
-        fmt.layoutType !== layoutFilter
-      ) {
-        return false;
-      }
+      if (!matchesGroup(fmt, layoutFilter)) return false;
       if (!q) return true;
       return (
         fmt.name.toLowerCase().includes(q) ||
+        String(fmt.archetypeTag || '').toLowerCase().includes(q) ||
         fmt.category.toLowerCase().includes(q) ||
         fmt.description.toLowerCase().includes(q) ||
         String(fmt.recommendedPhotoShape || '').toLowerCase().includes(q) ||
@@ -212,43 +219,152 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
     });
   }, [query, category, layoutFilter]);
 
-  const shown = filtered.slice(0, visibleCount);
-  const remaining = Math.max(0, filtered.length - shown.length);
+  useEffect(() => {
+    if (!previewFormat) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewFormat(null);
+      if (e.key === 'ArrowRight') {
+        const idx = filtered.findIndex((f) => f.id === previewFormat.id);
+        if (idx >= 0 && idx < filtered.length - 1) setPreviewFormat(filtered[idx + 1]);
+      }
+      if (e.key === 'ArrowLeft') {
+        const idx = filtered.findIndex((f) => f.id === previewFormat.id);
+        if (idx > 0) setPreviewFormat(filtered[idx - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewFormat, filtered]);
+
+  const handlePalettePick = (pal: ResumeColorPalette | null) => {
+    setSelectedPaletteId(pal ? pal.id : null);
+    setCustomHex(null);
+    onQuickColorChange?.(pal, null);
+  };
+
+  const handleCustomHexPick = (hex: string) => {
+    setSelectedPaletteId(null);
+    setCustomHex(hex);
+    onQuickColorChange?.(null, hex);
+  };
+
+  const previewIndex = previewFormat
+    ? filtered.findIndex((f) => f.id === previewFormat.id)
+    : -1;
 
   return (
     <div className="space-y-3">
-      <div className="relative">
-        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setVisibleCount(40);
-          }}
-          placeholder={`Search ${RESUME_FORMATS.length} formats (e.g. Photo, Sidebar, Finance, Arch)`}
-          className="w-full pl-8 pr-3 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
-        />
+      {/* Live Color Switcher for EVERY Unique Layout */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+            <Palette className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+            <span>Color Theme (All Layouts)</span>
+          </div>
+          {(selectedPaletteId || customHex) && (
+            <button
+              type="button"
+              onClick={() => handlePalettePick(null)}
+              className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              title="Reset each preview to its original color"
+            >
+              <RotateCcw className="w-2.5 h-2.5" />
+              Original
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {RESUME_COLOR_PALETTES.slice(0, 12).map((pal) => {
+            const active = selectedPaletteId === pal.id;
+            return (
+              <button
+                key={pal.id}
+                type="button"
+                onClick={() => handlePalettePick(pal)}
+                title={`Preview & apply ${pal.name}`}
+                aria-label={`Apply ${pal.name} color`}
+                className={`w-6 h-6 rounded-full shrink-0 border-2 transition-transform cursor-pointer ${
+                  active
+                    ? 'scale-110 border-rose-500 ring-2 ring-rose-500/25'
+                    : 'border-white dark:border-slate-700 hover:scale-105'
+                }`}
+                style={{ backgroundColor: pal.primaryColor }}
+              />
+            );
+          })}
+          <label
+            className="w-6 h-6 rounded-full shrink-0 border border-dashed border-slate-400 dark:border-slate-500 flex items-center justify-center cursor-pointer text-[9px] font-bold text-slate-600 dark:text-slate-300 overflow-hidden relative"
+            title="Pick any custom hex color"
+          >
+            <input
+              type="color"
+              value={customHex || activePalette?.primaryColor || '#1E3A8A'}
+              onChange={(e) => handleCustomHexPick(e.target.value)}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+            />
+            +
+          </label>
+        </div>
       </div>
 
-      {/* Quick Layout Filter */}
+      {/* Search + Sample / My Data Toggle */}
+      <div className="flex items-center gap-1.5">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`Search ${RESUME_FORMATS.length} unique layouts`}
+            className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-rose-500/40"
+          />
+        </div>
+        {userData && (
+          <div className="flex items-center p-0.5 rounded-lg bg-slate-200/80 dark:bg-slate-800 shrink-0">
+            <button
+              type="button"
+              onClick={() => setUseMyData(false)}
+              className={`px-2 py-1.5 text-[10px] font-semibold rounded-md whitespace-nowrap cursor-pointer ${
+                !useMyData
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Sample
+            </button>
+            <button
+              type="button"
+              onClick={() => setUseMyData(true)}
+              className={`px-2 py-1.5 text-[10px] font-semibold rounded-md whitespace-nowrap cursor-pointer ${
+                useMyData
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              My Info
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Structural Layout Group Filter */}
       <div className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
         {(
           [
-            { id: 'all', label: 'All Layouts' },
-            { id: 'photo', label: 'Photo Ready' },
-            { id: 'single', label: 'Single Col' },
-            { id: 'sidebar-left', label: 'Left Rail' },
-            { id: 'sidebar-right', label: 'Right Rail' },
+            { id: 'all', label: 'All' },
+            { id: 'bento', label: 'Bento & Cards' },
+            { id: 'creative', label: 'Diagonal & Creative' },
+            { id: 'timeline', label: 'Timeline' },
+            { id: 'editorial', label: 'Editorial' },
+            { id: 'sidebar', label: 'Sidebars' },
+            { id: 'single', label: 'Single ATS' },
+            { id: 'photo', label: 'Photo' },
           ] as const
         ).map((lf) => (
           <button
             key={lf.id}
             type="button"
-            onClick={() => {
-              setLayoutFilter(lf.id);
-              setVisibleCount(40);
-            }}
+            onClick={() => setLayoutFilter(lf.id)}
             className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               layoutFilter === lf.id
                 ? 'bg-rose-600 text-white'
@@ -260,18 +376,15 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
         ))}
       </div>
 
-      {/* Scrollable Category Strip on Mobile, Wrapped on Desktop */}
-      <div className="flex lg:flex-wrap gap-1 overflow-x-auto lg:overflow-visible no-scrollbar pb-1">
+      {/* Category Filter */}
+      <div className="flex gap-1 overflow-x-auto no-scrollbar pb-1">
         <button
           type="button"
-          onClick={() => {
-            setCategory('All');
-            setVisibleCount(40);
-          }}
-          className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          onClick={() => setCategory('All')}
+          className={`px-2 py-1 text-[11px] font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
             category === 'All'
               ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-              : 'bg-slate-100 text-slate-600 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-white'
+              : 'bg-slate-100 text-slate-600 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-300'
           }`}
         >
           All ({RESUME_FORMATS.length})
@@ -280,14 +393,11 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
           <button
             key={cat}
             type="button"
-            onClick={() => {
-              setCategory(cat);
-              setVisibleCount(40);
-            }}
-            className={`px-2.5 py-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            onClick={() => setCategory(cat)}
+            className={`px-2 py-1 text-[11px] font-medium rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
               category === cat
                 ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                : 'bg-slate-100 text-slate-600 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-white'
+                : 'bg-slate-100 text-slate-600 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
             {cat}
@@ -296,60 +406,204 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
       </div>
 
       <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-        Showing {shown.length} of {filtered.length} matching ({RESUME_FORMATS.length} total) · Clickable links &amp; selectable PDF text
+        {filtered.length} unique layout{filtered.length === 1 ? '' : 's'} · Tap any card to apply or eye icon to inspect full preview
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5 pb-4">
-        {shown.map((fmt) => {
+      {/* Live Preview Image Grid */}
+      <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5 pb-6">
+        {filtered.map((fmt) => {
           const active = fmt.id === activeFormatId;
           return (
-            <button
+            <div
               key={fmt.id}
-              type="button"
-              onClick={() => onSelectFormat(fmt)}
-              className={`group text-left rounded-xl border p-2 transition-colors cursor-pointer ${
+              className={`group rounded-xl border p-2 transition-colors flex flex-col ${
                 active
                   ? 'border-rose-600 bg-rose-50/50 dark:bg-rose-500/10'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400 dark:hover:border-slate-600'
               }`}
             >
-              <div className="relative">
-                <FormatThumbnail fmt={fmt} />
-                {fmt.defaultShowPhoto && (
-                  <span
-                    className="absolute bottom-1.5 left-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-900/75 text-white"
-                    title={`Photo format: ${fmt.recommendedPhotoShape || 'circle'}`}
-                  >
-                    <Camera className="w-2.5 h-2.5" />
-                  </span>
-                )}
+              <div
+                data-resume-preview-slot
+                onClick={() => onSelectFormat(fmt, activePalette, customHex)}
+                className="relative cursor-pointer"
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectFormat(fmt, activePalette, customHex);
+                  }
+                }}
+              >
+                <MiniResumePreview
+                  fmt={fmt}
+                  previewData={previewData}
+                  overridePalette={activePalette}
+                  overrideCustomHex={customHex}
+                  cardWidth={cardWidth}
+                />
+
+                {/* Preview Expand Button */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPreviewFormat(fmt);
+                  }}
+                  className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-900/85 hover:bg-slate-900 text-white text-[10px] font-semibold shadow-sm transition-opacity opacity-95 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100 cursor-pointer"
+                  aria-label={`Preview ${fmt.name}`}
+                  title="Open full-size resume preview"
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>Preview</span>
+                </button>
+
                 {active && (
                   <div className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow-sm">
                     <Check className="w-3 h-3" />
                   </div>
                 )}
               </div>
-              <div className="mt-2 px-0.5">
+
+              <button
+                type="button"
+                onClick={() => onSelectFormat(fmt, activePalette, customHex)}
+                className="mt-2 px-0.5 text-left cursor-pointer"
+              >
                 <div className="text-[11px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {String(fmt.index).padStart(3, '0')}. {fmt.name}
+                  {fmt.name}
                 </div>
-                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {fmt.category} · {fmt.atsScore}% ATS
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
+                  {fmt.archetypeTag || fmt.category} · {fmt.atsScore}% ATS
                 </div>
-              </div>
-            </button>
+              </button>
+            </div>
           );
         })}
       </div>
 
-      {remaining > 0 && (
-        <button
-          type="button"
-          onClick={() => setVisibleCount((n) => n + 60)}
-          className="w-full py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+      {/* Full-Size Live Resume Preview Modal */}
+      {previewFormat && (
+        <div
+          className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
+          onClick={() => setPreviewFormat(null)}
         >
-          Load {Math.min(60, remaining)} more formats ({remaining} left)
-        </button>
+          <div
+            className="w-full max-w-4xl max-h-[92dvh] rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-4 py-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {previewFormat.name}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                  {previewFormat.archetypeTag || previewFormat.category} · {previewFormat.category} · {previewFormat.atsScore}% ATS
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={previewIndex <= 0}
+                  onClick={() => previewIndex > 0 && setPreviewFormat(filtered[previewIndex - 1])}
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer"
+                  aria-label="Previous layout"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={previewIndex < 0 || previewIndex >= filtered.length - 1}
+                  onClick={() =>
+                    previewIndex >= 0 &&
+                    previewIndex < filtered.length - 1 &&
+                    setPreviewFormat(filtered[previewIndex + 1])
+                  }
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer"
+                  aria-label="Next layout"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewFormat(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                  <span className="hidden sm:inline">Close</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Live Color Switcher inside Modal */}
+            <div className="px-4 py-2 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 mr-1">
+                  Color:
+                </span>
+                {RESUME_COLOR_PALETTES.slice(0, 12).map((pal) => (
+                  <button
+                    key={pal.id}
+                    type="button"
+                    onClick={() => handlePalettePick(pal)}
+                    title={pal.name}
+                    className={`w-5 h-5 rounded-full border-2 shrink-0 cursor-pointer ${
+                      selectedPaletteId === pal.id
+                        ? 'scale-110 border-rose-500 ring-2 ring-rose-500/25'
+                        : 'border-white dark:border-slate-700'
+                    }`}
+                    style={{ backgroundColor: pal.primaryColor }}
+                  />
+                ))}
+                <label
+                  className="w-5 h-5 rounded-full shrink-0 border border-dashed border-slate-400 flex items-center justify-center text-[9px] font-bold cursor-pointer relative overflow-hidden"
+                  title="Custom hex color"
+                >
+                  <input
+                    type="color"
+                    value={customHex || activePalette?.primaryColor || previewFormat.primaryColor}
+                    onChange={(e) => handleCustomHexPick(e.target.value)}
+                    className="absolute inset-0 opacity-0 cursor-pointer"
+                  />
+                  +
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectFormat(previewFormat, activePalette, customHex);
+                  setPreviewFormat(null);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Use This Layout
+              </button>
+            </div>
+
+            {/* Full-Size Sheet Scroll Area */}
+            <div className="flex-1 overflow-auto p-3 sm:p-6 flex justify-center bg-slate-200/80 dark:bg-slate-950">
+              <div
+                className="shadow-xl rounded-sm overflow-hidden bg-white shrink-0"
+                style={{
+                  width: typeof window !== 'undefined' && window.innerWidth < 680 ? '340px' : '640px',
+                  height:
+                    typeof window !== 'undefined' && window.innerWidth < 680
+                      ? `${Math.round(340 * (1123 / 794))}px`
+                      : `${Math.round(640 * (1123 / 794))}px`,
+                }}
+              >
+                <ResumeCanvas
+                  data={previewData}
+                  layout={buildDefaultLayoutForType(previewFormat.layoutType)}
+                  style={resolvePreviewStyle(previewFormat, activePalette, customHex)}
+                  zoom={typeof window !== 'undefined' && window.innerWidth < 680 ? 340 / 794 : 640 / 794}
+                  previewOnly
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

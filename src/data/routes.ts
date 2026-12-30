@@ -74,10 +74,10 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
     defaultSlug: 'resume-maker',
     path: '/resume-maker',
     label: 'Resume Maker',
-    shortDesc: '300+ resume formats, website/file importer, clickable links & portrait photo shapes.',
-    title: 'Free Online Resume Maker (300+ Formats & Importer) | Yadvi Galaxy',
+    shortDesc: 'Unique resume layouts with live previews, custom colors, importer & clickable links.',
+    title: 'Free Online Resume Maker (Unique Layouts & Live Previews) | Yadvi Galaxy',
     description:
-      'Build ATS-ready resumes with 300+ layouts, import data from PDF, DOCX, JSON, or websites, add clickable links and framed portrait photos, and export PDF or Word.',
+      'Build ATS-ready resumes across unique layouts with live preview images, custom colors, PDF/DOCX/JSON/URL import, clickable links, and framed portrait photos.',
   },
   {
     id: 'bg-remover',
@@ -127,7 +127,7 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
 
 const HOME_TITLE = 'Yadvi Galaxy — Free ATS Resume Creator, Resume Editor, PDF Studio & 72 Converters';
 const HOME_DESCRIPTION =
-  'Create free ATS-ready resumes with 300+ formats, import and edit existing resumes, edit PDFs & Word docs with 1,000+ fonts, remove backgrounds, resize images, and convert 72 file formats.';
+  'Create free ATS-ready resumes across unique layouts with live previews and custom colors, import existing resumes, edit PDFs & Word docs, remove backgrounds, resize images, and convert 72 formats.';
 
 // Quick lookup maps
 const categoryById = new Map<ConverterCategoryId, ConverterCategory>();
@@ -241,7 +241,7 @@ export function resolveRoute(
       title: HOME_TITLE,
       description: HOME_DESCRIPTION,
       keywords:
-        'free ats resume creator, resume editor, resume maker, resume importer, 300 resume formats, pdf editor, word editor, file converter, transparent background remover, resize image cm inch px',
+        'free ats resume creator, resume editor, resume maker, resume importer, unique resume layouts, resume preview images, custom color resume, pdf editor, word editor, file converter, transparent background remover, resize image cm inch px',
       heading: 'Yadvi Galaxy Studio',
       breadcrumbs: [{ name: 'Home', path: '/' }],
     };
