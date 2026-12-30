@@ -10,6 +10,12 @@ export type ResumeCoreSectionId =
 
 export type ResumeSectionId = ResumeCoreSectionId | `custom_${string}`;
 
+export interface ResumeLinkItem {
+  id: string;
+  label: string;
+  url: string;
+}
+
 export interface ResumeBasics {
   fullName: string;
   jobTitle: string;
@@ -19,6 +25,7 @@ export interface ResumeBasics {
   website: string;
   linkedin: string;
   github: string;
+  links?: ResumeLinkItem[];
   summary: string;
   photoDataUrl: string;
 }
@@ -27,6 +34,7 @@ export interface ResumeExperienceItem {
   id: string;
   role: string;
   company: string;
+  companyUrl?: string;
   location: string;
   startDate: string;
   endDate: string;
@@ -68,6 +76,7 @@ export interface ResumeCertificationItem {
   issuer: string;
   date: string;
   credentialId: string;
+  credentialUrl?: string;
 }
 
 export interface ResumeLanguageItem {
@@ -128,7 +137,33 @@ export type ResumeFormatCategory =
   | 'Minimal'
   | 'Creative'
   | 'Academic'
-  | 'Compact';
+  | 'Compact'
+  | 'Photo-First'
+  | 'Two-Tone'
+  | 'Bold Banner'
+  | 'Editorial'
+  | 'Infographic'
+  | 'Student'
+  | 'Healthcare'
+  | 'Finance'
+  | 'Sales'
+  | 'Design';
+
+export type ResumePhotoShape =
+  | 'circle'
+  | 'rounded'
+  | 'square'
+  | 'portrait'
+  | 'oval'
+  | 'hexagon'
+  | 'arch'
+  | 'framed';
+
+export type ResumePhotoPosition =
+  | 'header-left'
+  | 'header-right'
+  | 'sidebar-top'
+  | 'center';
 
 export type ResumeLayoutType =
   | 'single'
@@ -196,6 +231,9 @@ export interface ResumeFormatSpec {
   borderColor: string;
   accentTint: string;
   atsScore: number;
+  defaultShowPhoto?: boolean;
+  recommendedPhotoShape?: ResumePhotoShape;
+  recommendedPhotoPosition?: ResumePhotoPosition;
 }
 
 export interface ResumeColorPalette {
@@ -237,8 +275,13 @@ export interface ResumeStyleOptions {
   layoutType: ResumeLayoutType;
   sidebarWidthPct: number;
   showPhoto: boolean;
+  photoShape?: ResumePhotoShape;
+  photoPosition?: ResumePhotoPosition;
+  photoSizePx?: number; // 56 - 128
+  photoFocusY?: number; // 0 - 100 (object-position vertical %)
   showIcons: boolean;
   showDividers: boolean;
+  underlineLinks?: boolean;
 }
 
 export interface ResumeDocumentSnapshot {

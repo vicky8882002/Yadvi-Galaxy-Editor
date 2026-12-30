@@ -5072,6 +5072,213 @@ async function startServer() {
     }
   });
 
+  app.post('/api/resume/import-url', jsonParser, async (req, res) => {
+    const ip = extractClientIp(req.headers as Record<string, unknown>, req.ip || '');
+    if (!checkRateLimit(`resume-import:${ip}`, 15, 60_000)) {
+      res.status(429).json({ error: 'Too many resume import requests. Please wait a minute.' });
+      return;
+    }
+
+    const validatePublicUrl = async (raw: string): Promise<URL> => {
+      const candidate = new URL(raw);
+      if (candidate.protocol !== 'http:' && candidate.protocol !== 'https:') {
+        throw new Error('Only http:// and https:// URLs are allowed.');
+      }
+      if (candidate.username || candidate.password) {
+        throw new Error('URLs with embedded credentials are not allowed.');
+      }
+      const hostname = candidate.hostname.toLowerCase();
+      if (
+        !hostname ||
+        hostname === 'localhost' ||
+        hostname.endsWith('.local') ||
+        hostname.endsWith('.internal')
+      ) {
+        throw new Error('Local or private network URLs are blocked.');
+      }
+      if (net.isIP(hostname)) {
+        if (isPrivateAddress(hostname)) {
+          throw new Error('Private IP addresses are blocked.');
+        }
+      } else {
+        const records = await dns.lookup(hostname, { all: true });
+        if (records.length === 0 || records.some((r) => isPrivateAddress(r.address))) {
+          throw new Error('This hostname resolves to a blocked private address.');
+        }
+      }
+      return candidate;
+    };
+
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    let currentUrl: URL;
+    try {
+      currentUrl = await validatePublicUrl(rawUrl);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Please enter a valid public http:// or https:// URL.',
+      });
+      return;
+    }
+
+    const maxBytes = 1_500_000;
+    const decodeEntities = (s: string) =>
+      s
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'");
+
+    try {
+      let upstream: globalThis.Response | null = null;
+      for (let hop = 0; hop < 3; hop++) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        const resp = await fetch(currentUrl.toString(), {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': 'YadviGalaxy/1.0 (+Resume-Importer)',
+            Accept: 'application/json, text/html, text/plain;q=0.9, */*;q=0.1',
+          },
+        }).finally(() => clearTimeout(timeout));
+
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc || hop === 2) {
+            res.status(400).json({ error: 'Too many redirects while fetching this URL.' });
+            return;
+          }
+          currentUrl = await validatePublicUrl(new URL(loc, currentUrl).toString());
+          continue;
+        }
+        upstream = resp;
+        break;
+      }
+
+      if (!upstream || !upstream.ok) {
+        res.status(400).json({ error: `Remote server returned status ${upstream?.status || 502}.` });
+        return;
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const contentLength = Number(upstream.headers.get('content-length') || 0);
+      if (contentLength > maxBytes) {
+        res.status(413).json({ error: 'Remote page exceeds the 1.5 MB limit.' });
+        return;
+      }
+
+      const reader = upstream.body?.getReader();
+      let raw = '';
+      if (reader) {
+        const decoder = new TextDecoder('utf-8');
+        let total = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => {});
+            res.status(413).json({ error: 'Remote page exceeds the 1.5 MB limit.' });
+            return;
+          }
+          raw += decoder.decode(value, { stream: true });
+        }
+        raw += decoder.decode();
+      } else {
+        raw = await upstream.text();
+        if (raw.length > maxBytes) {
+          res.status(413).json({ error: 'Remote page exceeds the 1.5 MB limit.' });
+          return;
+        }
+      }
+
+      const trimmed = raw.trim();
+      if (contentType.includes('application/json') || trimmed.startsWith('{')) {
+        try {
+          const parsedJson = JSON.parse(trimmed);
+          if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+            res.json({ json: parsedJson, sourceUrl: currentUrl.toString() });
+            return;
+          }
+        } catch {
+          // fall through to text/html parsing
+        }
+      }
+
+      if (
+        !contentType.includes('text/html') &&
+        !contentType.includes('text/plain') &&
+        !contentType.includes('application/xhtml') &&
+        !contentType.includes('text/markdown')
+      ) {
+        res.status(400).json({ error: 'URL must point to a public webpage, plain text, or JSON Resume.' });
+        return;
+      }
+
+      const titleMatch = raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title = decodeEntities((titleMatch?.[1] || currentUrl.hostname).replace(/\s+/g, ' ').trim()).slice(0, 140);
+      const descMatch =
+        raw.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i) ||
+        raw.match(/<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["']/i) ||
+        raw.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["']/i);
+      const description = decodeEntities((descMatch?.[1] || '').replace(/\s+/g, ' ').trim()).slice(0, 600);
+
+      const linkSet = new Set<string>();
+      const linkMatches = raw.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>/gi);
+      for (const m of linkMatches) {
+        if (linkSet.size >= 40) break;
+        const rawHref = decodeEntities((m[1] || '').trim());
+        if (!rawHref || /^(javascript|data|vbscript|file):/i.test(rawHref)) continue;
+        try {
+          if (/^mailto:/i.test(rawHref)) {
+            linkSet.add(rawHref);
+          } else {
+            const abs = new URL(rawHref, currentUrl).toString();
+            if (/^https?:\/\//i.test(abs)) linkSet.add(abs);
+          }
+        } catch {
+          // skip invalid href
+        }
+      }
+
+      const text = decodeEntities(
+        raw
+          .replace(/<(script|style|noscript|svg|template)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+          .replace(/<br\s*\/?>/gi, '\n')
+          .replace(/<\/(p|div|h1|h2|h3|h4|h5|h6|li|tr|section|article|header|footer)>/gi, '\n')
+          .replace(/<[^>]+>/g, ' ')
+      )
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n[ \t]+/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+        .slice(0, 40_000);
+
+      const warnings: string[] = [];
+      if (text.length < 80) {
+        warnings.push('This page returned very little readable text (it may require sign-in or JavaScript). You can paste the text directly instead.');
+      }
+
+      res.json({
+        title,
+        description,
+        text,
+        links: Array.from(linkSet),
+        sourceUrl: currentUrl.toString(),
+        warnings,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error && /private|blocked|local|credentials|http/i.test(err.message)
+            ? err.message
+            : 'Could not import from this URL (timeout, blocked, or connection error).',
+      });
+    }
+  });
+
   // Error handler for oversized uploads and unexpected /api errors (always return JSON on API routes)
   app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     if (err?.type === 'entity.too.large') {

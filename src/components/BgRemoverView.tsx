@@ -253,7 +253,7 @@ export const BgRemoverView: React.FC<BgRemoverViewProps> = ({
 
   return (
     <div
-      className="min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-slate-950 p-6 lg:p-8"
+      className="min-h-[calc(100dvh-116px)] md:min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-slate-950 p-4 sm:p-6 lg:p-8"
       onDragOver={(e) => {
         e.preventDefault();
         setDragOver(true);

@@ -9,10 +9,30 @@ import type {
   ResumeHeaderStyle,
   ResumeLayoutState,
   ResumeLayoutType,
+  ResumePhotoPosition,
+  ResumePhotoShape,
   ResumeSectionTitleStyle,
   ResumeSkillStyle,
   ResumeStyleOptions,
 } from '../types/resume';
+
+export const RESUME_PHOTO_SHAPES: Array<{ value: ResumePhotoShape; label: string }> = [
+  { value: 'circle', label: 'Circle' },
+  { value: 'rounded', label: 'Rounded' },
+  { value: 'square', label: 'Square' },
+  { value: 'portrait', label: 'Portrait 3:4' },
+  { value: 'oval', label: 'Oval' },
+  { value: 'arch', label: 'Arch Top' },
+  { value: 'hexagon', label: 'Hexagon' },
+  { value: 'framed', label: 'Framed' },
+];
+
+export const RESUME_PHOTO_POSITIONS: Array<{ value: ResumePhotoPosition; label: string }> = [
+  { value: 'header-left', label: 'Header Left' },
+  { value: 'header-right', label: 'Header Right' },
+  { value: 'sidebar-top', label: 'Sidebar Top' },
+  { value: 'center', label: 'Center Top' },
+];
 
 export const RESUME_FONT_OPTIONS: Array<{
   key: ResumeFontKey;
@@ -340,10 +360,33 @@ export const RESUME_FORMAT_CATEGORIES: ResumeFormatCategory[] = [
   'Creative',
   'Academic',
   'Compact',
+  'Photo-First',
+  'Two-Tone',
+  'Bold Banner',
+  'Editorial',
+  'Infographic',
+  'Student',
+  'Healthcare',
+  'Finance',
+  'Sales',
+  'Design',
 ];
 
+const BASE_CATEGORIES = [
+  'Classic',
+  'Modern',
+  'Executive',
+  'Technical',
+  'Left Sidebar',
+  'Right Sidebar',
+  'Minimal',
+  'Creative',
+  'Academic',
+  'Compact',
+] as const satisfies readonly ResumeFormatCategory[];
+
 const CATEGORY_META: Record<
-  ResumeFormatCategory,
+  (typeof BASE_CATEGORIES)[number],
   {
     names: string[];
     layoutType: ResumeLayoutType;
@@ -607,7 +650,8 @@ const paletteMap = new Map<string, ResumeColorPalette>(
 export const RESUME_FORMATS: ResumeFormatSpec[] = (() => {
   const list: ResumeFormatSpec[] = [];
   let idx = 1;
-  for (const category of RESUME_FORMAT_CATEGORIES) {
+  // Original 100 formats (fmt-001 to fmt-100) preserved intact
+  for (const category of BASE_CATEGORIES) {
     const meta = CATEGORY_META[category];
     for (let i = 0; i < 10; i++) {
       const palette = paletteMap.get(meta.paletteIds[i]) || RESUME_COLOR_PALETTES[0];
@@ -621,8 +665,7 @@ export const RESUME_FORMATS: ResumeFormatSpec[] = (() => {
         : '#FFFFFF';
       const headerText = isDarkHeader ? '#FFFFFF' : palette.textColor;
 
-      // For alternate sidebar templates, give rich contrast mix (some dark rail, some soft tinted rail)
-      const isDarkRail = isTwoCol && (i % 3 === 1 || category === 'Creative' && i % 2 === 1);
+      const isDarkRail = isTwoCol && (i % 3 === 1 || (category === 'Creative' && i % 2 === 1));
       const sidebarBg = isTwoCol
         ? isDarkRail
           ? palette.primaryColor
@@ -660,10 +703,302 @@ export const RESUME_FORMATS: ResumeFormatSpec[] = (() => {
         borderColor: palette.borderColor,
         accentTint: palette.accentTint,
         atsScore: 100,
+        defaultShowPhoto: false,
+        recommendedPhotoShape: i % 2 === 0 ? 'circle' : 'rounded',
+        recommendedPhotoPosition: isTwoCol ? 'sidebar-top' : headerStyle === 'center' ? 'center' : 'header-left',
       });
       idx++;
     }
   }
+
+  // Additional 200 formats (fmt-101 to fmt-300) across 10 specialized categories (20 each)
+  const EXTRA_CATS: Array<{
+    category: ResumeFormatCategory;
+    baseNames: string[];
+    layouts: ResumeLayoutType[];
+    headerStyles: ResumeHeaderStyle[];
+    sectionStyles: ResumeSectionTitleStyle[];
+    bulletStyles: ResumeBulletStyle[];
+    skillStyles: ResumeSkillStyle[];
+    fonts: ResumeFontKey[];
+    densities: Array<'compact' | 'normal' | 'airy'>;
+    photoShapes: ResumePhotoShape[];
+    photoPositions: ResumePhotoPosition[];
+    defaultShowPhoto: boolean;
+    desc: string;
+    darkRailEvery: number;
+  }> = [
+    {
+      category: 'Photo-First',
+      baseNames: [
+        'Portrait Left', 'Circle Spotlight', 'Arch Editorial', 'Hexagon Studio', 'Oval Classic',
+        'Framed Headshot', 'Executive Portrait', 'Rounded Rail', 'Gallery Face', 'Signature Profile',
+      ],
+      layouts: ['sidebar-left', 'sidebar-right', 'single'],
+      headerStyles: ['split', 'left', 'banner', 'center', 'dark-header'],
+      sectionStyles: ['underline', 'accent-title', 'filled-bar', 'caps-rule'],
+      bulletStyles: ['disc', 'chevron', 'dash', 'square'],
+      skillStyles: ['bars', 'tags', 'dots', 'columns'],
+      fonts: ['plus-jakarta', 'dm-sans', 'manrope', 'lora', 'playfair'],
+      densities: ['normal', 'airy', 'normal'],
+      photoShapes: ['circle', 'rounded', 'portrait', 'oval', 'arch', 'hexagon', 'framed', 'square'],
+      photoPositions: ['sidebar-top', 'header-left', 'header-right', 'center'],
+      defaultShowPhoto: true,
+      desc: 'Designed to showcase a crisp headshot with balanced typography and selectable ATS text.',
+      darkRailEvery: 2,
+    },
+    {
+      category: 'Two-Tone',
+      baseNames: [
+        'Split Contrast', 'Dual Shade', 'Bicolor Edge', 'Inverted Rail', 'Midnight Split',
+        'Harbor Panel', 'Slate Horizon', 'Emerald Column', 'Crimson Contrast', 'Bronze Duplex',
+      ],
+      layouts: ['sidebar-left', 'sidebar-right'],
+      headerStyles: ['dark-header', 'banner', 'left', 'accent-top', 'split'],
+      sectionStyles: ['filled-bar', 'caps-rule', 'underline', 'boxed-label'],
+      bulletStyles: ['square', 'chevron', 'disc', 'dash'],
+      skillStyles: ['bars', 'dots', 'tags', 'plain'],
+      fonts: ['manrope', 'plus-jakarta', 'dm-sans', 'helvetica', 'source-serif'],
+      densities: ['normal', 'compact'],
+      photoShapes: ['rounded', 'circle', 'square', 'framed'],
+      photoPositions: ['sidebar-top', 'header-right', 'header-left'],
+      defaultShowPhoto: true,
+      desc: 'High-contrast two-tone composition pairing a structured sidebar with clean body text.',
+      darkRailEvery: 1,
+    },
+    {
+      category: 'Bold Banner',
+      baseNames: [
+        'Hero Masthead', 'Summit Stripe', 'Command Header', 'Headline Block', 'Apex Crown',
+        'Vista Band', 'Prime Crest', 'Flagship Bar', 'Vanguard Top', 'Signal Banner',
+      ],
+      layouts: ['single', 'sidebar-left', 'sidebar-right'],
+      headerStyles: ['banner', 'dark-header'],
+      sectionStyles: ['accent-title', 'underline', 'filled-bar', 'double-rule'],
+      bulletStyles: ['disc', 'chevron', 'square', 'dash'],
+      skillStyles: ['tags', 'columns', 'bars', 'comma'],
+      fonts: ['playfair', 'plus-jakarta', 'manrope', 'dm-sans', 'merriweather'],
+      densities: ['normal', 'airy'],
+      photoShapes: ['circle', 'rounded', 'framed', 'oval'],
+      photoPositions: ['header-left', 'header-right', 'center'],
+      defaultShowPhoto: false,
+      desc: 'Commanding full-width header banner that anchors your name, title, and clickable links.',
+      darkRailEvery: 3,
+    },
+    {
+      category: 'Editorial',
+      baseNames: [
+        'Broadsheet', 'Journal Folio', 'Monocle Print', 'Review Serif', 'Gazette Sheet',
+        'Chronicle', 'Press Proof', 'Edition Column', 'Anthology', 'Almanac',
+      ],
+      layouts: ['single', 'sidebar-right'],
+      headerStyles: ['minimal-rule', 'center', 'framed', 'left'],
+      sectionStyles: ['double-rule', 'clean-space', 'underline', 'accent-title'],
+      bulletStyles: ['dash', 'disc', 'square'],
+      skillStyles: ['plain', 'comma', 'columns'],
+      fonts: ['lora', 'source-serif', 'merriweather', 'playfair', 'georgia'],
+      densities: ['airy', 'normal'],
+      photoShapes: ['portrait', 'oval', 'arch', 'framed'],
+      photoPositions: ['header-right', 'center', 'header-left'],
+      defaultShowPhoto: false,
+      desc: 'Magazine-inspired serif hierarchy ideal for writers, leaders, strategists, and editors.',
+      darkRailEvery: 4,
+    },
+    {
+      category: 'Infographic',
+      baseNames: [
+        'Metric Meter', 'Skill Matrix', 'Progress Rail', 'Signal Grid', 'Data Profile',
+        'Rating Bar', 'Score Sheet', 'Visual Index', 'Charted CV', 'Vector Stat',
+      ],
+      layouts: ['sidebar-left', 'sidebar-right'],
+      headerStyles: ['accent-top', 'banner', 'split', 'dark-header'],
+      sectionStyles: ['filled-bar', 'boxed-label', 'caps-rule'],
+      bulletStyles: ['chevron', 'square', 'disc'],
+      skillStyles: ['bars', 'dots', 'tags'],
+      fonts: ['dm-sans', 'plus-jakarta', 'manrope', 'ibm-mono'],
+      densities: ['compact', 'normal'],
+      photoShapes: ['hexagon', 'circle', 'rounded', 'square'],
+      photoPositions: ['sidebar-top', 'header-left'],
+      defaultShowPhoto: true,
+      desc: 'Visual skill bars, dot ratings, and structured chips paired with clean ATS PDF output.',
+      darkRailEvery: 2,
+    },
+    {
+      category: 'Student',
+      baseNames: [
+        'Campus Ready', 'Fresh Grad', 'Internship Hub', 'Scholarship CV', 'Junior Dev',
+        'Honors Track', 'Capstone One', 'Fellowship', 'First Role', 'Career Launch',
+      ],
+      layouts: ['single', 'sidebar-left'],
+      headerStyles: ['left', 'center', 'accent-top', 'split'],
+      sectionStyles: ['underline', 'filled-bar', 'caps-rule', 'accent-title'],
+      bulletStyles: ['disc', 'dash', 'chevron'],
+      skillStyles: ['tags', 'comma', 'columns', 'dots'],
+      fonts: ['plus-jakarta', 'dm-sans', 'helvetica', 'manrope'],
+      densities: ['compact', 'normal'],
+      photoShapes: ['circle', 'rounded', 'square'],
+      photoPositions: ['header-left', 'header-right', 'sidebar-top'],
+      defaultShowPhoto: false,
+      desc: 'Balanced single-page layout emphasizing education, projects, certifications, and links.',
+      darkRailEvery: 3,
+    },
+    {
+      category: 'Healthcare',
+      baseNames: [
+        'Clinical Care', 'Hospital Staff', 'Nurse Lead', 'Physician CV', 'Medical Brief',
+        'Therapy Pro', 'Lab Scientist', 'Dental Studio', 'Public Health', 'Care Director',
+      ],
+      layouts: ['single', 'sidebar-left', 'sidebar-right'],
+      headerStyles: ['left', 'accent-top', 'minimal-rule', 'center', 'banner'],
+      sectionStyles: ['underline', 'caps-rule', 'double-rule', 'filled-bar'],
+      bulletStyles: ['disc', 'square', 'dash'],
+      skillStyles: ['comma', 'columns', 'plain'],
+      fonts: ['source-serif', 'helvetica', 'georgia', 'dm-sans', 'lora'],
+      densities: ['normal', 'compact'],
+      photoShapes: ['rounded', 'circle', 'portrait', 'framed'],
+      photoPositions: ['header-right', 'header-left', 'sidebar-top'],
+      defaultShowPhoto: true,
+      desc: 'Clean, reassuring format for medical, nursing, clinical, and allied health professionals.',
+      darkRailEvery: 4,
+    },
+    {
+      category: 'Finance',
+      baseNames: [
+        'Audit Partner', 'Equity Analyst', 'Banking Core', 'Treasury Lead', 'Advisory Line',
+        'Actuary Sheet', 'CPA Formal', 'Wealth Advisor', 'Risk Officer', 'Portfolio VP',
+      ],
+      layouts: ['single', 'sidebar-right'],
+      headerStyles: ['center', 'framed', 'minimal-rule', 'left', 'dark-header'],
+      sectionStyles: ['double-rule', 'caps-rule', 'underline'],
+      bulletStyles: ['disc', 'square', 'dash'],
+      skillStyles: ['columns', 'comma', 'plain'],
+      fonts: ['georgia', 'source-serif', 'merriweather', 'helvetica', 'lora'],
+      densities: ['compact', 'normal'],
+      photoShapes: ['framed', 'square', 'portrait', 'rounded'],
+      photoPositions: ['header-right', 'header-left'],
+      defaultShowPhoto: false,
+      desc: 'Conservative, metric-focused layout built for banking, accounting, consulting, and law.',
+      darkRailEvery: 5,
+    },
+    {
+      category: 'Sales',
+      baseNames: [
+        'Quota Closer', 'Revenue Lead', 'Account Exec', 'Growth SDR', 'Channel Pro',
+        'BD Director', 'Pipeline Star', 'Client Success', 'Territory VP', 'Enterprise AE',
+      ],
+      layouts: ['sidebar-left', 'single', 'sidebar-right'],
+      headerStyles: ['banner', 'split', 'accent-top', 'dark-header'],
+      sectionStyles: ['filled-bar', 'accent-title', 'caps-rule', 'boxed-label'],
+      bulletStyles: ['chevron', 'disc', 'square'],
+      skillStyles: ['tags', 'bars', 'columns', 'comma'],
+      fonts: ['plus-jakarta', 'manrope', 'dm-sans', 'helvetica'],
+      densities: ['compact', 'normal'],
+      photoShapes: ['circle', 'rounded', 'oval', 'hexagon'],
+      photoPositions: ['header-left', 'sidebar-top', 'header-right'],
+      defaultShowPhoto: true,
+      desc: 'Impact-driven layout that puts revenue targets, awards, and LinkedIn links up front.',
+      darkRailEvery: 2,
+    },
+    {
+      category: 'Design',
+      baseNames: [
+        'Atelier Grid', 'Art Director', 'UX Showcase', 'Brand Studio', 'Motion Craft',
+        'Type Foundry', 'Visual Lead', 'Product Craft', 'Gallery Folio', 'Poster Layout',
+      ],
+      layouts: ['sidebar-left', 'sidebar-right', 'single'],
+      headerStyles: ['split', 'banner', 'minimal-rule', 'dark-header', 'accent-top'],
+      sectionStyles: ['clean-space', 'accent-title', 'boxed-label', 'filled-bar'],
+      bulletStyles: ['dash', 'chevron', 'disc'],
+      skillStyles: ['tags', 'dots', 'bars', 'plain'],
+      fonts: ['playfair', 'dm-sans', 'manrope', 'plus-jakarta', 'ibm-mono'],
+      densities: ['airy', 'normal'],
+      photoShapes: ['arch', 'oval', 'hexagon', 'portrait', 'circle', 'rounded'],
+      photoPositions: ['sidebar-top', 'header-right', 'center', 'header-left'],
+      defaultShowPhoto: true,
+      desc: 'Expressive portfolio-ready resume with clickable showcase links and styled portrait frames.',
+      darkRailEvery: 2,
+    },
+  ];
+
+  const EDITION_SUFFIXES = ['I', 'II'];
+  const allPalettes = RESUME_COLOR_PALETTES;
+
+  for (let cIdx = 0; cIdx < EXTRA_CATS.length; cIdx++) {
+    const cfg = EXTRA_CATS[cIdx];
+    for (let i = 0; i < 20; i++) {
+      const baseName = cfg.baseNames[i % cfg.baseNames.length];
+      const suffix = i < 10 ? EDITION_SUFFIXES[0] : EDITION_SUFFIXES[1];
+      const palette = allPalettes[(cIdx * 5 + i * 3) % allPalettes.length];
+      const layoutType = cfg.layouts[i % cfg.layouts.length];
+      const headerStyle = cfg.headerStyles[(i + cIdx) % cfg.headerStyles.length];
+      const sectionStyle = cfg.sectionStyles[(i * 2 + cIdx) % cfg.sectionStyles.length];
+      const bulletStyle = cfg.bulletStyles[i % cfg.bulletStyles.length];
+      const skillStyle = cfg.skillStyles[(i + 1) % cfg.skillStyles.length];
+      const fontKey = cfg.fonts[(i + cIdx) % cfg.fonts.length];
+      const density = cfg.densities[i % cfg.densities.length];
+      const photoShape = cfg.photoShapes[(i + cIdx) % cfg.photoShapes.length];
+      const photoPosition = cfg.photoPositions[(i + (layoutType !== 'single' ? 0 : 1)) % cfg.photoPositions.length];
+
+      const isDarkHeader = headerStyle === 'banner' || headerStyle === 'dark-header';
+      const isTwoCol = layoutType !== 'single';
+      const headerBg = isDarkHeader
+        ? palette.headerBg === '#FFFFFF'
+          ? palette.primaryColor
+          : palette.headerBg
+        : '#FFFFFF';
+      const headerText = isDarkHeader ? '#FFFFFF' : palette.textColor;
+
+      const isDarkRail = isTwoCol && (i % cfg.darkRailEvery === 0);
+      const sidebarBg = isTwoCol
+        ? isDarkRail
+          ? palette.primaryColor
+          : palette.sidebarBg
+        : '#FFFFFF';
+      const sidebarText = isTwoCol
+        ? isDarkRail
+          ? '#FFFFFF'
+          : palette.sidebarText
+        : palette.textColor;
+
+      list.push({
+        id: `fmt-${String(idx).padStart(3, '0')}`,
+        index: idx,
+        name: `${baseName} ${suffix}`,
+        category: cfg.category,
+        description: cfg.desc,
+        layoutType,
+        sidebarWidthPct: isTwoCol ? 30 + (i % 5) : 32,
+        headerStyle,
+        sectionStyle,
+        bulletStyle,
+        skillStyle,
+        fontKey,
+        density,
+        primaryColor: palette.primaryColor,
+        secondaryColor: palette.secondaryColor,
+        headerBg,
+        headerText,
+        sidebarBg,
+        sidebarText,
+        pageBg: '#FFFFFF',
+        textColor: palette.textColor,
+        mutedColor: palette.mutedColor,
+        borderColor: palette.borderColor,
+        accentTint: palette.accentTint,
+        atsScore: 100,
+        defaultShowPhoto: cfg.defaultShowPhoto || i % 3 === 0,
+        recommendedPhotoShape: photoShape,
+        recommendedPhotoPosition:
+          layoutType === 'single' && photoPosition === 'sidebar-top'
+            ? headerStyle === 'center'
+              ? 'center'
+              : 'header-right'
+            : photoPosition,
+      });
+      idx++;
+    }
+  }
+
   return list;
 })();
 
@@ -703,9 +1038,14 @@ export function buildStyleFromFormat(
     skillStyle: format.skillStyle,
     layoutType: format.layoutType,
     sidebarWidthPct: format.sidebarWidthPct,
-    showPhoto: prev?.showPhoto ?? false,
+    showPhoto: prev?.showPhoto ?? Boolean(format.defaultShowPhoto),
+    photoShape: format.recommendedPhotoShape || prev?.photoShape || 'circle',
+    photoPosition: format.recommendedPhotoPosition || prev?.photoPosition || 'header-left',
+    photoSizePx: prev?.photoSizePx ?? 78,
+    photoFocusY: prev?.photoFocusY ?? 25,
     showIcons: prev?.showIcons ?? true,
     showDividers: prev?.showDividers ?? true,
+    underlineLinks: prev?.underlineLinks ?? true,
   };
 }
 
@@ -755,9 +1095,12 @@ export const DEFAULT_RESUME_DATA: ResumeData = {
     email: 'aarav.mehta@example.com',
     phone: '+1 (415) 555-0194',
     location: 'San Francisco, CA',
-    website: 'aaravmehta.dev',
-    linkedin: 'linkedin.com/in/aaravmehta',
-    github: 'github.com/aaravmehta',
+    website: 'https://aaravmehta.dev',
+    linkedin: 'https://linkedin.com/in/aaravmehta',
+    github: 'https://github.com/aaravmehta',
+    links: [
+      { id: 'lnk-1', label: 'Portfolio', url: 'https://aaravmehta.dev/work' },
+    ],
     summary:
       'Product-focused Full-Stack Software Engineer with 7+ years of experience building scalable cloud platforms, high-traffic React/TypeScript interfaces, and reliable Node.js/PostgreSQL APIs. Led cross-functional teams to reduce latency by 48%, lift checkout conversion by 22%, and mentor 12 engineers.',
     photoDataUrl: '',

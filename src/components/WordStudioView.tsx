@@ -332,10 +332,10 @@ export const WordStudioView: React.FC<WordStudioViewProps> = ({ onProtectedExpor
   };
 
   return (
-    <div className="h-[calc(100vh-64px)] bg-slate-100 dark:bg-slate-950 flex flex-col overflow-hidden">
+    <div className="h-[calc(100dvh-116px)] md:h-[calc(100vh-64px)] bg-slate-100 dark:bg-slate-950 flex flex-col overflow-hidden">
       {/* Top Word Action Bar (pinned) */}
-      <div className="shrink-0 z-20 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="shrink-0 z-20 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 sm:px-4 py-2 sm:py-2.5 flex flex-nowrap md:flex-wrap items-center justify-between gap-2.5 overflow-x-auto no-scrollbar">
+        <div className="flex flex-nowrap md:flex-wrap items-center gap-2 shrink-0">
           <input
             ref={docxInputRef}
             type="file"
@@ -378,7 +378,7 @@ export const WordStudioView: React.FC<WordStudioViewProps> = ({ onProtectedExpor
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-nowrap md:flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => handleExportDocx('share')}

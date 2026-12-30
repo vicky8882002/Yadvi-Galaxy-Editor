@@ -2,6 +2,7 @@ export type AppTab =
   | 'home'
   | 'pdf-editor'
   | 'word-studio'
+  | 'resume-maker'
   | 'converter'
   | 'bg-remover'
   | 'resizer'

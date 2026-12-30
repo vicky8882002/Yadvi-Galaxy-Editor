@@ -14,6 +14,7 @@ import {
   Clock,
   Crown,
   ShoppingBag,
+  UserCheck,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import {
@@ -36,6 +37,7 @@ const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = 
   home: Layers,
   'pdf-editor': FileText,
   'word-studio': FileEdit,
+  'resume-maker': UserCheck,
   'bg-remover': Eraser,
   resizer: Maximize2,
   converter: Layers,

@@ -69,6 +69,17 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
       'Upload and edit Word (.docx) documents online with automatic font detection, 1,000+ Google Fonts, image insertion, and export to PDF, PNG, HTML, or TXT.',
   },
   {
+    id: 'resume-maker',
+    tab: 'resume-maker',
+    defaultSlug: 'resume-maker',
+    path: '/resume-maker',
+    label: 'Resume Maker',
+    shortDesc: '300+ resume formats, website/file importer, clickable links & portrait photo shapes.',
+    title: 'Free Online Resume Maker (300+ Formats & Importer) | Yadvi Galaxy',
+    description:
+      'Build ATS-ready resumes with 300+ layouts, import data from PDF, DOCX, JSON, or websites, add clickable links and framed portrait photos, and export PDF or Word.',
+  },
+  {
     id: 'bg-remover',
     tab: 'bg-remover',
     defaultSlug: 'background-remover',
@@ -653,6 +664,7 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   home: ['pdf-to-docx', 'docx-to-pdf', 'pdf-to-jpg', 'util-merge', 'util-compress', 'ocr-searchable'],
   'pdf-editor': ['pdf-to-docx', 'util-merge', 'util-split', 'util-compress', 'util-watermark', 'util-protect', 'pdf-to-jpg', 'ocr-searchable'],
   'word-studio': ['docx-to-pdf', 'pdf-to-docx', 'docx-to-html', 'docx-to-md', 'docx-to-odt', 'docx-to-epub', 'docx-to-rtf', 'docx-to-txt'],
+  'resume-maker': ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable', 'jpg-to-pdf'],
   'bg-remover': ['png-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-ico', 'svg-to-png', 'images-to-pptx'],
   resizer: ['jpg-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-avif', 'heic-to-jpg', 'img-to-ico'],
   converter: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'ocr-searchable', 'audio-to-mp3', 'video-to-gif', 'zip-targz', 'html-to-pdf'],

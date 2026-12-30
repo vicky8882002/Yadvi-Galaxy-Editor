@@ -319,9 +319,9 @@ export const ConverterHubView: React.FC<ConverterHubViewProps> = ({
   const outputChoices = selectedTool ? MULTI_OUTPUT_CHOICES[selectedTool.id] : undefined;
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row">
+    <div className="min-h-[calc(100dvh-116px)] md:min-h-[calc(100vh-64px)] bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row">
       {/* Dedicated 10-Category Menu Sidebar */}
-      <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+      <aside className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 sm:p-4 space-y-3 sm:space-y-4">
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -333,7 +333,7 @@ export const ConverterHubView: React.FC<ConverterHubViewProps> = ({
           />
         </div>
 
-        <nav className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0" aria-label="Converter categories">
+        <nav className="flex lg:flex-col gap-1.5 lg:gap-1 overflow-x-auto no-scrollbar lg:overflow-x-visible pb-0.5 lg:pb-0" aria-label="Converter categories">
           {CONVERTER_CATEGORIES.map((cat) => {
             const active = !search.trim() && cat.id === activeCatId;
             return (
@@ -389,7 +389,7 @@ export const ConverterHubView: React.FC<ConverterHubViewProps> = ({
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 p-6 lg:p-8 space-y-6 max-w-6xl">
+      <div className="flex-1 p-4 sm:p-6 lg:p-8 space-y-5 sm:space-y-6 max-w-6xl">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">

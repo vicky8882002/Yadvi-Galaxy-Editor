@@ -7,10 +7,17 @@ import {
   Globe,
   Linkedin,
   Github,
+  Link2,
   Pencil,
 } from 'lucide-react';
 import { RESUME_FONT_OPTIONS } from '../data/resumeFormats';
 import { getBulletGlyph } from '../lib/resumeExport';
+import {
+  formatLinkLabel,
+  getPhotoClipStyle,
+  getPhotoDimensions,
+  normalizeSafeHref,
+} from '../lib/resumeHelpers';
 import type {
   ResumeCoreSectionId,
   ResumeData,
@@ -265,7 +272,25 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                 </span>
               </div>
               <div className="text-[0.92em] font-medium" style={{ color: mutedColor }}>
-                {[exp.company, exp.location].filter(Boolean).join(' · ')}
+                {exp.company && (() => {
+                  const href = normalizeSafeHref(exp.companyUrl || '', 'url');
+                  return href ? (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className={style.underlineLinks !== false ? 'underline decoration-1 underline-offset-2' : 'hover:underline'}
+                      style={{ color: accentColor }}
+                    >
+                      {exp.company}
+                    </a>
+                  ) : (
+                    <span>{exp.company}</span>
+                  );
+                })()}
+                {exp.company && exp.location ? ' · ' : ''}
+                {exp.location || ''}
               </div>
               {exp.bullets.length > 0 && (
                 <ul className="mt-1 space-y-0.5 pl-0 list-none">
@@ -481,11 +506,27 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                   {p.dates}
                 </span>
               </div>
-              {p.link && (
-                <div className="text-[0.86em]" style={{ color: accentColor }}>
-                  {p.link}
-                </div>
-              )}
+              {p.link && (() => {
+                const href = normalizeSafeHref(p.link, 'url');
+                return (
+                  <div className="text-[0.86em]" style={{ color: accentColor }}>
+                    {href ? (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className={style.underlineLinks !== false ? 'underline decoration-1 underline-offset-2' : 'hover:underline'}
+                        style={{ color: accentColor }}
+                      >
+                        {formatLinkLabel(p.link)}
+                      </a>
+                    ) : (
+                      p.link
+                    )}
+                  </div>
+                );
+              })()}
               {p.description && (
                 <p className="text-[0.92em] mt-0.5" style={{ color: bodyColor }}>
                   {p.description}
@@ -514,18 +555,34 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     if (secId === 'certifications') {
       return (
         <div className="space-y-1.5">
-          {data.certifications.map((c) => (
-            <div key={c.id}>
-              <div className="font-semibold" style={{ color: bodyColor }}>
-                {c.name}
+          {data.certifications.map((c) => {
+            const credHref = normalizeSafeHref(c.credentialUrl || '', 'url');
+            return (
+              <div key={c.id}>
+                <div className="font-semibold" style={{ color: bodyColor }}>
+                  {credHref ? (
+                    <a
+                      href={credHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className={style.underlineLinks !== false ? 'underline decoration-1 underline-offset-2' : 'hover:underline'}
+                      style={{ color: accentColor }}
+                    >
+                      {c.name}
+                    </a>
+                  ) : (
+                    c.name
+                  )}
+                </div>
+                <div className="text-[0.86em]" style={{ color: mutedColor }}>
+                  {[c.issuer, c.date, c.credentialId ? `ID: ${c.credentialId}` : '']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
               </div>
-              <div className="text-[0.86em]" style={{ color: mutedColor }}>
-                {[c.issuer, c.date, c.credentialId ? `ID: ${c.credentialId}` : '']
-                  .filter(Boolean)
-                  .join(' · ')}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       );
     }
@@ -711,14 +768,117 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     );
   };
 
-  const contactItems = [
-    { icon: Mail, value: data.basics.email },
-    { icon: Phone, value: data.basics.phone },
-    { icon: MapPin, value: data.basics.location },
-    { icon: Linkedin, value: data.basics.linkedin },
-    { icon: Github, value: data.basics.github },
-    { icon: Globe, value: data.basics.website },
-  ].filter((it) => it.value && it.value.trim());
+  const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
+  const contactItems: Array<{ icon: React.ComponentType<{ className?: string }>; label: string; href: string | null }> = [
+    { icon: Mail, label: data.basics.email, href: normalizeSafeHref(data.basics.email, 'email') },
+    { icon: Phone, label: data.basics.phone, href: normalizeSafeHref(data.basics.phone, 'phone') },
+    { icon: MapPin, label: data.basics.location, href: null },
+    { icon: Linkedin, label: formatLinkLabel(data.basics.linkedin), href: normalizeSafeHref(data.basics.linkedin, 'url') },
+    { icon: Github, label: formatLinkLabel(data.basics.github), href: normalizeSafeHref(data.basics.github, 'url') },
+    { icon: Globe, label: formatLinkLabel(data.basics.website), href: normalizeSafeHref(data.basics.website, 'url') },
+    ...customLinks
+      .filter((l) => l && (l.url?.trim() || l.label?.trim()))
+      .map((l) => ({
+        icon: Link2,
+        label: l.label?.trim() || formatLinkLabel(l.url),
+        href: normalizeSafeHref(l.url, 'url'),
+      })),
+  ].filter((it) => it.label && it.label.trim());
+
+  const photoShape = style.photoShape || 'circle';
+  const rawPhotoPos = style.photoPosition || 'header-left';
+  const effectivePhotoPos =
+    !isTwoCol && rawPhotoPos === 'sidebar-top'
+      ? style.headerStyle === 'center'
+        ? 'center'
+        : 'header-left'
+      : rawPhotoPos;
+  const hasPhoto = Boolean(style.showPhoto && data.basics.photoDataUrl);
+  const photoDims = getPhotoDimensions(photoShape, style.photoSizePx || 78);
+  const photoClip = getPhotoClipStyle(photoShape);
+  const photoFocusY = Math.max(0, Math.min(100, style.photoFocusY ?? 25));
+
+  const renderPhotoNode = (onDark: boolean) => {
+    if (!hasPhoto) return null;
+    const borderCol = onDark ? 'rgba(255,255,255,0.55)' : style.borderColor;
+    if (photoClip.isFramed) {
+      return (
+        <div
+          className="shrink-0 bg-white p-1.5 shadow-sm"
+          style={{
+            width: `${photoDims.width + 12}px`,
+            height: `${photoDims.height + 12}px`,
+            border: `1.5px solid ${borderCol}`,
+            borderRadius: '4px',
+          }}
+        >
+          <img
+            src={data.basics.photoDataUrl}
+            alt={data.basics.fullName}
+            className="w-full h-full object-cover"
+            style={{ objectPosition: `50% ${photoFocusY}%` }}
+          />
+        </div>
+      );
+    }
+    return (
+      <img
+        src={data.basics.photoDataUrl}
+        alt={data.basics.fullName}
+        className="shrink-0 object-cover"
+        style={{
+          width: `${photoDims.width}px`,
+          height: `${photoDims.height}px`,
+          borderRadius: photoClip.borderRadius,
+          clipPath: photoClip.clipPath,
+          objectPosition: `50% ${photoFocusY}%`,
+          border: photoShape === 'hexagon' ? undefined : `2px solid ${borderCol}`,
+        }}
+      />
+    );
+  };
+
+  const renderContactItem = (
+    c: { icon: React.ComponentType<{ className?: string }>; label: string; href: string | null },
+    idx: number,
+    alignRight = false
+  ) => {
+    const Icon = c.icon;
+    const linkClass = style.underlineLinks !== false
+      ? 'underline decoration-1 underline-offset-2'
+      : 'hover:underline';
+    const content = (
+      <>
+        {alignRight && <span className="truncate">{c.label}</span>}
+        {style.showIcons && <Icon className="w-3 h-3 shrink-0 opacity-85" />}
+        {!alignRight && <span className="truncate">{c.label}</span>}
+      </>
+    );
+    if (c.href) {
+      return (
+        <a
+          key={idx}
+          href={c.href}
+          target={c.href.startsWith('http') ? '_blank' : undefined}
+          rel={c.href.startsWith('http') ? 'noopener noreferrer' : undefined}
+          onClick={(e) => e.stopPropagation()}
+          className={`inline-flex items-center gap-1 whitespace-nowrap max-w-full ${linkClass}`}
+          style={{ color: isHeaderDark ? '#FFFFFF' : style.primaryColor }}
+        >
+          {content}
+        </a>
+      );
+    }
+    return (
+      <span key={idx} className="inline-flex items-center gap-1 whitespace-nowrap max-w-full">
+        {content}
+      </span>
+    );
+  };
+
+  const headerPhotoInLeft = hasPhoto && effectivePhotoPos === 'header-left';
+  const headerPhotoInRight = hasPhoto && effectivePhotoPos === 'header-right';
+  const headerPhotoInCenter = hasPhoto && effectivePhotoPos === 'center';
 
   const headerNode = (
     <header
@@ -743,28 +903,19 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     >
       <div
         className={`flex gap-4 ${
-          style.headerStyle === 'center'
+          style.headerStyle === 'center' || headerPhotoInCenter
             ? 'flex-col items-center text-center'
-            : style.headerStyle === 'split'
+            : style.headerStyle === 'split' || headerPhotoInRight
               ? 'flex-row items-center justify-between'
               : 'flex-row items-center'
         }`}
       >
         <div
           className={`flex items-center gap-4 min-w-0 ${
-            style.headerStyle === 'center' ? 'flex-col' : ''
+            style.headerStyle === 'center' || headerPhotoInCenter ? 'flex-col' : ''
           }`}
         >
-          {style.showPhoto && data.basics.photoDataUrl && (
-            <img
-              src={data.basics.photoDataUrl}
-              alt={data.basics.fullName}
-              className="w-16 h-16 rounded-full object-cover shrink-0 border"
-              style={{
-                borderColor: isHeaderDark ? 'rgba(255,255,255,0.4)' : style.borderColor,
-              }}
-            />
-          )}
+          {(headerPhotoInLeft || headerPhotoInCenter) && renderPhotoNode(isHeaderDark)}
           <div className="min-w-0">
             <h1
               className="font-bold tracking-tight leading-tight"
@@ -789,23 +940,20 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           </div>
         </div>
 
+        {headerPhotoInRight && !style.headerStyle.includes('split') && renderPhotoNode(isHeaderDark)}
+
         {style.headerStyle === 'split' && (
-          <div
-            className="text-right space-y-0.5 shrink-0"
-            style={{
-              fontSize: `${fontSizePx * 0.85}px`,
-              color: isHeaderDark ? 'rgba(241,245,249,0.88)' : style.mutedColor,
-            }}
-          >
-            {contactItems.map((c, idx) => {
-              const Icon = c.icon;
-              return (
-                <div key={idx} className="flex items-center justify-end gap-1.5">
-                  <span>{c.value}</span>
-                  {style.showIcons && <Icon className="w-3 h-3 shrink-0 opacity-80" />}
-                </div>
-              );
-            })}
+          <div className="flex items-center gap-3 shrink-0">
+            <div
+              className="text-right space-y-0.5 shrink-0 flex flex-col items-end"
+              style={{
+                fontSize: `${fontSizePx * 0.84}px`,
+                color: isHeaderDark ? 'rgba(241,245,249,0.88)' : style.mutedColor,
+              }}
+            >
+              {contactItems.map((c, idx) => renderContactItem(c, idx, true))}
+            </div>
+            {headerPhotoInRight && renderPhotoNode(isHeaderDark)}
           </div>
         )}
       </div>
@@ -813,22 +961,14 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
       {style.headerStyle !== 'split' && contactItems.length > 0 && (
         <div
           className={`mt-2.5 flex flex-wrap gap-x-4 gap-y-1 ${
-            style.headerStyle === 'center' ? 'justify-center' : 'justify-start'
+            style.headerStyle === 'center' || headerPhotoInCenter ? 'justify-center' : 'justify-start'
           }`}
           style={{
-            fontSize: `${fontSizePx * 0.86}px`,
+            fontSize: `${fontSizePx * 0.85}px`,
             color: isHeaderDark ? 'rgba(241,245,249,0.88)' : style.mutedColor,
           }}
         >
-          {contactItems.map((c, idx) => {
-            const Icon = c.icon;
-            return (
-              <span key={idx} className="inline-flex items-center gap-1 whitespace-nowrap">
-                {style.showIcons && <Icon className="w-3 h-3 shrink-0 opacity-80" />}
-                <span>{c.value}</span>
-              </span>
-            );
-          })}
+          {contactItems.map((c, idx) => renderContactItem(c, idx, false))}
         </div>
       )}
     </header>
@@ -879,6 +1019,9 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                         padding: `22px ${Math.round(marginPx * 0.65)}px`,
                       }}
                     >
+                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                      )}
                       {renderDraggableZone(visibleSidebar, 'sidebar', true)}
                     </aside>
                     <main
@@ -905,6 +1048,9 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                         padding: `22px ${Math.round(marginPx * 0.65)}px`,
                       }}
                     >
+                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                      )}
                       {renderDraggableZone(visibleSidebar, 'sidebar', true)}
                     </aside>
                   </>
@@ -943,6 +1089,9 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                         padding: `${marginPx}px ${Math.round(marginPx * 0.65)}px`,
                       }}
                     >
+                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                      )}
                       {renderDraggableZone(visibleSidebar, 'sidebar', true)}
                     </aside>
                     <main
@@ -971,6 +1120,9 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                         padding: `${marginPx}px ${Math.round(marginPx * 0.65)}px`,
                       }}
                     >
+                      {hasPhoto && effectivePhotoPos === 'sidebar-top' && (
+                        <div className="mb-4 flex justify-center">{renderPhotoNode(isSidebarDark)}</div>
+                      )}
                       {renderDraggableZone(visibleSidebar, 'sidebar', true)}
                     </aside>
                   </>

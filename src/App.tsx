@@ -9,10 +9,15 @@ import {
   X,
   ShieldCheck,
   Crown,
+  Home,
+  FileText,
+  UserCheck,
+  Layers,
 } from 'lucide-react';
 import { HomeHubView } from './components/HomeHubView';
 import { PdfEditorView } from './components/PdfEditorView';
 import { WordStudioView } from './components/WordStudioView';
+import { ResumeMakerView } from './components/ResumeMakerView';
 import { ConverterHubView } from './components/ConverterHubView';
 import { BgRemoverView } from './components/BgRemoverView';
 import { ImageResizerView } from './components/ImageResizerView';
@@ -687,7 +692,7 @@ export default function App() {
     }`;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className={`min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${tab !== 'admin' ? 'pb-[60px] md:pb-0' : ''}`}>
       {/* Editable Top Utility Bar: Welcome/Offer Note, Google Translate, Currency Switcher, Cart & Sign In */}
       {tab !== 'admin' && siteConfig.topBarConfig && (
         <TopUtilityBar
@@ -719,8 +724,8 @@ export default function App() {
       )}
 
       {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-40 h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm">
-        <div className="h-full max-w-[1440px] mx-auto px-5 sm:px-6 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-40 h-14 md:h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+        <div className="h-full max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 md:gap-8">
           {/* Zone 1: Single-line Brand Wordmark + Optional Custom Logo */}
           <a
             href="/"
@@ -992,7 +997,7 @@ export default function App() {
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
-          <div className="md:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-5 py-4 space-y-1.5 shadow-lg">
+          <div className="md:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-4 space-y-1 shadow-xl rounded-b-3xl max-h-[75dvh] overflow-y-auto">
             {(Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
               ? siteConfig.headerMenu
               : DEFAULT_HEADER_MENU
@@ -1026,7 +1031,7 @@ export default function App() {
                         setMobileMenuOpen(false);
                       }
                     }}
-                    className="flex items-center gap-2 w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    className="flex items-center gap-2.5 w-full min-h-[44px] text-left px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200/70 dark:active:bg-slate-800 cursor-pointer"
                   >
                     {it.icon && <MenuIcon name={it.icon} className="w-4 h-4 shrink-0" />}
                     {it.label}
@@ -1113,6 +1118,9 @@ export default function App() {
         )}
         {tab === 'word-studio' && (
           <WordStudioView onProtectedExport={handleProtectedExport} />
+        )}
+        {tab === 'resume-maker' && (
+          <ResumeMakerView onProtectedExport={handleProtectedExport} />
         )}
         {tab === 'converter' && (
           <ConverterHubView
@@ -1451,8 +1459,44 @@ export default function App() {
         />
       )}
 
+      {/* Mobile App Bottom Tab Navigation */}
+      {tab !== 'admin' && tab !== 'auth' && (
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex items-stretch justify-around px-1"
+        >
+          {(
+            [
+              { id: 'home', label: 'Home', icon: Home, href: '/' },
+              { id: 'pdf-editor', label: 'PDF', icon: FileText, href: '/pdf-editor' },
+              { id: 'resume-maker', label: 'Resume', icon: UserCheck, href: '/resume-maker' },
+              { id: 'converter', label: 'Tools', icon: Layers, href: '/converters' },
+              { id: 'vault', label: 'Wallet', icon: Clock, href: '/vault' },
+            ] as const
+          ).map((navItem) => {
+            const Icon = navItem.icon;
+            const active = tab === navItem.id;
+            return (
+              <a
+                key={navItem.id}
+                href={navItem.href}
+                onClick={(e) => interceptNavClick(e, () => handleNavigate(navItem.id))}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors active:scale-95 min-h-[44px] ${
+                  active
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span>{navItem.label}</span>
+              </a>
+            );
+          })}
+        </nav>
+      )}
+
       {bannerNotice && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 text-xs font-medium shadow-xl max-w-[90vw] text-center">
+        <div className="fixed bottom-[76px] md:bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 text-xs font-medium shadow-xl max-w-[90vw] text-center">
           {bannerNotice}
         </div>
       )}

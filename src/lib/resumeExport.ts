@@ -2,7 +2,9 @@ import {
   AlignmentType,
   BorderStyle,
   Document,
+  ExternalHyperlink,
   HeadingLevel,
+  ImageRun,
   Packer,
   Paragraph,
   ShadingType,
@@ -12,8 +14,23 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import {
+  PDFArray,
+  PDFDocument,
+  PDFName,
+  PDFString,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFPage,
+} from 'pdf-lib';
 import { RESUME_FONT_OPTIONS } from '../data/resumeFormats';
+import {
+  formatLinkLabel,
+  getPhotoDimensions,
+  normalizeSafeHref,
+  renderMaskedPhotoBytes,
+} from './resumeHelpers';
 import type {
   AtsCheckItem,
   AtsReport,
@@ -170,6 +187,7 @@ export function exportResumeToPlainText(
 
   if (data.basics.fullName) lines.push(data.basics.fullName.toUpperCase());
   if (data.basics.jobTitle) lines.push(data.basics.jobTitle);
+  const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
   const contact = [
     data.basics.email,
     data.basics.phone,
@@ -177,6 +195,7 @@ export function exportResumeToPlainText(
     data.basics.linkedin,
     data.basics.github,
     data.basics.website,
+    ...customLinks.map((l) => (l.label ? `${l.label}: ${l.url}` : l.url)),
   ]
     .filter((v) => v && v.trim())
     .join(' | ');
@@ -246,6 +265,57 @@ export function exportResumeToPlainText(
   }
 
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+export function exportResumeToJson(
+  data: ResumeData,
+  layout: ResumeLayoutState,
+  formatId: string,
+  style: ResumeStyleOptions
+): string {
+  return JSON.stringify(
+    {
+      schema: 'yadvi-galaxy-resume-v1',
+      exportedAt: new Date().toISOString(),
+      formatId,
+      data,
+      layout,
+      style,
+    },
+    null,
+    2
+  );
+}
+
+function addPdfLinkAnnotation(
+  pdf: PDFDocument,
+  page: PDFPage,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  uri: string
+) {
+  const safe = normalizeSafeHref(uri, 'url');
+  if (!safe || width <= 0 || height <= 0) return;
+  const annot = pdf.context.obj({
+    Type: 'Annot',
+    Subtype: 'Link',
+    Rect: [x, y, x + width, y + height],
+    Border: [0, 0, 0],
+    A: {
+      Type: 'Action',
+      S: 'URI',
+      URI: PDFString.of(safe),
+    },
+  });
+  const ref = pdf.context.register(annot);
+  const existing = page.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+  if (existing) {
+    existing.push(ref);
+  } else {
+    page.node.set(PDFName.of('Annots'), pdf.context.obj([ref]));
+  }
 }
 
 export async function exportResumeToPdf(
@@ -335,37 +405,142 @@ export async function exportResumeToPdf(
   const isTwoCol = style.layoutType !== 'single';
   const sidebarW = isTwoCol ? (pageW * Math.max(26, Math.min(40, style.sidebarWidthPct))) / 100 : 0;
 
-  // Draw Header
+  // Optional shaped portrait photo pre-rendered to transparent PNG
+  const photoShape = style.photoShape || 'circle';
+  const rawPhotoPos = style.photoPosition || 'header-left';
+  const effectivePhotoPos =
+    !isTwoCol && rawPhotoPos === 'sidebar-top'
+      ? style.headerStyle === 'center'
+        ? 'center'
+        : 'header-left'
+      : rawPhotoPos;
+  const photoDims = getPhotoDimensions(photoShape, style.photoSizePx || 78);
+  const photoPtW = photoDims.width * 0.72;
+  const photoPtH = photoDims.height * 0.72;
+  let embeddedPhoto: Awaited<ReturnType<typeof pdf.embedPng>> | null = null;
+  if (style.showPhoto && data.basics.photoDataUrl) {
+    try {
+      const masked = await renderMaskedPhotoBytes(
+        data.basics.photoDataUrl,
+        photoShape,
+        photoDims.width,
+        photoDims.height,
+        style.photoFocusY ?? 25,
+        isHeaderDark && effectivePhotoPos !== 'sidebar-top' ? '#FFFFFF' : style.borderColor
+      );
+      if (masked) {
+        embeddedPhoto = await pdf.embedPng(masked.bytes);
+      }
+    } catch {
+      embeddedPhoto = null;
+    }
+  }
+
+  // Draw Header with clickable contact links + optional shaped photo
   const drawBanner = style.headerStyle === 'banner' || style.headerStyle === 'dark-header';
+  const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
+  const contactEntries: Array<{ text: string; href: string | null }> = [
+    { text: toPdfSafeText(data.basics.email), href: normalizeSafeHref(data.basics.email, 'email') },
+    { text: toPdfSafeText(data.basics.phone), href: normalizeSafeHref(data.basics.phone, 'phone') },
+    { text: toPdfSafeText(data.basics.location), href: null },
+    { text: toPdfSafeText(formatLinkLabel(data.basics.linkedin)), href: normalizeSafeHref(data.basics.linkedin, 'url') },
+    { text: toPdfSafeText(formatLinkLabel(data.basics.github)), href: normalizeSafeHref(data.basics.github, 'url') },
+    { text: toPdfSafeText(formatLinkLabel(data.basics.website)), href: normalizeSafeHref(data.basics.website, 'url') },
+    ...customLinks
+      .filter((l) => l && (l.url?.trim() || l.label?.trim()))
+      .map((l) => ({
+        text: toPdfSafeText(l.label?.trim() || formatLinkLabel(l.url)),
+        href: normalizeSafeHref(l.url, 'url'),
+      })),
+  ].filter((c) => Boolean(c.text));
+
+  const drawContactRowWrapped = (
+    page: PDFPage,
+    startX: number,
+    startY: number,
+    maxW: number,
+    size: number,
+    normalColor: ReturnType<typeof rgb>,
+    linkColor: ReturnType<typeof rgb>,
+    centered: boolean
+  ): number => {
+    const sep = '  |  ';
+    const sepW = regularFont.widthOfTextAtSize(sep, size);
+    const lines: Array<Array<{ text: string; href: string | null; w: number }>> = [];
+    let curLine: Array<{ text: string; href: string | null; w: number }> = [];
+    let curW = 0;
+
+    for (const entry of contactEntries) {
+      const w = regularFont.widthOfTextAtSize(entry.text, size);
+      const addW = curLine.length > 0 ? sepW + w : w;
+      if (curLine.length > 0 && curW + addW > maxW) {
+        lines.push(curLine);
+        curLine = [{ ...entry, w }];
+        curW = w;
+      } else {
+        curLine.push({ ...entry, w });
+        curW += addW;
+      }
+    }
+    if (curLine.length > 0) lines.push(curLine);
+
+    let y = startY;
+    for (const ln of lines) {
+      y -= size * 1.32;
+      const lineTotalW =
+        ln.reduce((acc, item) => acc + item.w, 0) + Math.max(0, ln.length - 1) * sepW;
+      let cx = centered ? startX + Math.max(0, (maxW - lineTotalW) / 2) : startX;
+      ln.forEach((item, idx) => {
+        if (idx > 0) {
+          page.drawText(sep, { x: cx, y, size, font: regularFont, color: normalColor });
+          cx += sepW;
+        }
+        const col = item.href ? linkColor : normalColor;
+        page.drawText(item.text, { x: cx, y, size, font: regularFont, color: col });
+        if (item.href) {
+          if (style.underlineLinks !== false) {
+            page.drawLine({
+              start: { x: cx, y: y - 1.2 },
+              end: { x: cx + item.w, y: y - 1.2 },
+              thickness: 0.45,
+              color: col,
+            });
+          }
+          addPdfLinkAnnotation(pdf, page, cx, y - 2, item.w, size + 3, item.href);
+        }
+        cx += item.w;
+      });
+    }
+    return y;
+  };
+
   const headerBottomY = (() => {
     const nameText = toPdfSafeText(data.basics.fullName || 'Your Name');
     const titleText = toPdfSafeText(data.basics.jobTitle || '');
-    const contactParts = [
-      data.basics.email,
-      data.basics.phone,
-      data.basics.location,
-      data.basics.linkedin,
-      data.basics.github,
-      data.basics.website,
-    ]
-      .map((s) => toPdfSafeText(s))
-      .filter(Boolean);
-
     const nameSize = Math.min(24, bodySize * 2.15);
     const subSize = bodySize * 1.15;
-    const contactSize = Math.max(7.8, bodySize * 0.88);
+    const contactSize = Math.max(7.6, bodySize * 0.85);
     const innerW = pageW - marginPt * 2;
-    const contactLine = contactParts.join('  |  ');
-    const contactLines = wrapText(contactLine, regularFont, contactSize, innerW);
+    const photoInLeft = Boolean(embeddedPhoto && effectivePhotoPos === 'header-left');
+    const photoInRight = Boolean(embeddedPhoto && effectivePhotoPos === 'header-right');
+    const photoInCenter = Boolean(embeddedPhoto && effectivePhotoPos === 'center');
+
+    const textOffsetLeft = photoInLeft ? photoPtW + 14 : 0;
+    const textAvailW = innerW - textOffsetLeft - (photoInRight ? photoPtW + 14 : 0);
 
     if (drawBanner) {
       const padV = 22;
-      const totalH =
-        padV * 2 +
-        nameSize * 1.15 +
+      const estimatedLines = Math.max(1, Math.ceil((contactEntries.map((c) => c.text).join('  |  ').length * contactSize * 0.5) / Math.max(120, textAvailW)));
+      const textBlockH =
+        nameSize * 1.18 +
         (titleText ? subSize * 1.35 : 0) +
-        contactLines.length * (contactSize * 1.35) +
-        6;
+        estimatedLines * (contactSize * 1.38) +
+        12;
+      const centerExtra = photoInCenter ? photoPtH + 10 : 0;
+      const totalH = Math.max(
+        padV * 2 + textBlockH + centerExtra,
+        photoInLeft || photoInRight ? padV * 2 + photoPtH : 0
+      );
       firstPage.drawRectangle({
         x: 0,
         y: pageH - totalH,
@@ -373,40 +548,71 @@ export async function exportResumeToPdf(
         height: totalH,
         color: headerBgRgb,
       });
-      let y = pageH - padV - nameSize * 0.85;
+
+      let y = pageH - padV;
+      if (photoInCenter && embeddedPhoto) {
+        firstPage.drawImage(embeddedPhoto, {
+          x: (pageW - photoPtW) / 2,
+          y: y - photoPtH,
+          width: photoPtW,
+          height: photoPtH,
+        });
+        y -= photoPtH + 8;
+      } else if (photoInLeft && embeddedPhoto) {
+        firstPage.drawImage(embeddedPhoto, {
+          x: marginPt,
+          y: pageH - (totalH + photoPtH) / 2,
+          width: photoPtW,
+          height: photoPtH,
+        });
+      } else if (photoInRight && embeddedPhoto) {
+        firstPage.drawImage(embeddedPhoto, {
+          x: pageW - marginPt - photoPtW,
+          y: pageH - (totalH + photoPtH) / 2,
+          width: photoPtW,
+          height: photoPtH,
+        });
+      }
+
+      y -= nameSize * 0.85;
+      const nameX = photoInCenter
+        ? Math.max(marginPt, (pageW - boldFont.widthOfTextAtSize(nameText, nameSize)) / 2)
+        : marginPt + textOffsetLeft;
       firstPage.drawText(nameText, {
-        x: marginPt,
+        x: nameX,
         y,
         size: nameSize,
         font: boldFont,
         color: headerTextRgb,
       });
-      y -= nameSize * 0.45;
+      y -= nameSize * 0.42;
       if (titleText) {
         y -= subSize * 1.1;
+        const tX = photoInCenter
+          ? Math.max(marginPt, (pageW - regularFont.widthOfTextAtSize(titleText, subSize)) / 2)
+          : marginPt + textOffsetLeft;
         firstPage.drawText(titleText, {
-          x: marginPt,
+          x: tX,
           y,
           size: subSize,
           font: regularFont,
           color: isHeaderDark ? rgb(0.92, 0.94, 0.97) : mutedRgb,
         });
       }
-      y -= 8;
-      for (const cl of contactLines) {
-        y -= contactSize * 1.28;
-        firstPage.drawText(cl, {
-          x: marginPt,
-          y,
-          size: contactSize,
-          font: regularFont,
-          color: isHeaderDark ? rgb(0.86, 0.9, 0.95) : mutedRgb,
-        });
-      }
+      y -= 6;
+      drawContactRowWrapped(
+        firstPage,
+        photoInCenter ? marginPt : marginPt + textOffsetLeft,
+        y,
+        photoInCenter ? innerW : textAvailW,
+        contactSize,
+        isHeaderDark ? rgb(0.86, 0.9, 0.95) : mutedRgb,
+        isHeaderDark ? rgb(1, 1, 1) : primaryRgb,
+        photoInCenter
+      );
       return pageH - totalH - 16;
     }
 
-    // Accent top stripe
     if (style.headerStyle === 'accent-top') {
       firstPage.drawRectangle({
         x: 0,
@@ -417,30 +623,65 @@ export async function exportResumeToPdf(
       });
     }
 
-    let y = pageH - marginPt - nameSize * 0.8;
-    const isCenter = style.headerStyle === 'center';
-    const drawLineAligned = (txt: string, font: PDFFont, size: number, color: ReturnType<typeof rgb>, curY: number) => {
+    const headerStartX = isTwoCol && style.layoutType === 'sidebar-left' ? sidebarW + 22 : marginPt;
+    const headerMaxW = isTwoCol ? pageW - sidebarW - 22 - marginPt : innerW;
+    const effTextOffsetLeft = photoInLeft ? photoPtW + 12 : 0;
+    const effTextAvailW = headerMaxW - effTextOffsetLeft - (photoInRight ? photoPtW + 12 : 0);
+
+    let y = pageH - marginPt;
+    const isCenter = style.headerStyle === 'center' || photoInCenter;
+    const photoTopY = y;
+
+    if (photoInCenter && embeddedPhoto) {
+      firstPage.drawImage(embeddedPhoto, {
+        x: headerStartX + (headerMaxW - photoPtW) / 2,
+        y: y - photoPtH,
+        width: photoPtW,
+        height: photoPtH,
+      });
+      y -= photoPtH + 8;
+    } else if (photoInLeft && embeddedPhoto) {
+      firstPage.drawImage(embeddedPhoto, {
+        x: headerStartX,
+        y: y - photoPtH,
+        width: photoPtW,
+        height: photoPtH,
+      });
+    } else if (photoInRight && embeddedPhoto) {
+      firstPage.drawImage(embeddedPhoto, {
+        x: headerStartX + headerMaxW - photoPtW,
+        y: y - photoPtH,
+        width: photoPtW,
+        height: photoPtH,
+      });
+    }
+
+    y -= nameSize * 0.8;
+    const drawLineAligned = (
+      txt: string,
+      font: PDFFont,
+      size: number,
+      color: ReturnType<typeof rgb>,
+      curY: number
+    ) => {
       const w = font.widthOfTextAtSize(txt, size);
-      const x = isCenter ? Math.max(marginPt, (pageW - w) / 2) : marginPt;
+      const x = isCenter
+        ? headerStartX + Math.max(0, (headerMaxW - w) / 2)
+        : headerStartX + effTextOffsetLeft;
       firstPage.drawText(txt, { x, y: curY, size, font, color });
     };
 
     if (style.headerStyle === 'framed') {
-      const boxH =
-        24 +
-        nameSize * 1.2 +
-        (titleText ? subSize * 1.35 : 0) +
-        contactLines.length * (contactSize * 1.3);
+      const boxH = Math.max(76, photoInLeft || photoInRight ? photoPtH + 14 : 68);
       firstPage.drawRectangle({
-        x: marginPt - 6,
-        y: pageH - marginPt - boxH + 10,
-        width: innerW + 12,
+        x: headerStartX - 6,
+        y: photoTopY - boxH + 6,
+        width: headerMaxW + 12,
         height: boxH,
         borderColor: primaryRgb,
         borderWidth: 1.1,
-        color: rgb(1, 1, 1),
       });
-      y -= 6;
+      y -= 4;
     }
 
     drawLineAligned(nameText, boldFont, nameSize, primaryRgb, y);
@@ -449,21 +690,31 @@ export async function exportResumeToPdf(
       y -= subSize * 1.15;
       drawLineAligned(titleText, regularFont, subSize, mutedRgb, y);
     }
-    y -= 6;
-    for (const cl of contactLines) {
-      y -= contactSize * 1.3;
-      drawLineAligned(cl, regularFont, contactSize, mutedRgb, y);
+    y -= 5;
+    y = drawContactRowWrapped(
+      firstPage,
+      isCenter ? headerStartX : headerStartX + effTextOffsetLeft,
+      y,
+      isCenter ? headerMaxW : effTextAvailW,
+      contactSize,
+      mutedRgb,
+      primaryRgb,
+      isCenter
+    );
+
+    if (photoInLeft || photoInRight) {
+      y = Math.min(y, photoTopY - photoPtH - 4);
     }
 
     if (style.showDividers && style.headerStyle !== 'framed') {
       y -= 8;
       firstPage.drawLine({
-        start: { x: marginPt, y },
-        end: { x: pageW - marginPt, y },
+        start: { x: headerStartX, y },
+        end: { x: headerStartX + headerMaxW, y },
         thickness: style.headerStyle === 'minimal-rule' ? 0.6 : 1.2,
         color: style.headerStyle === 'minimal-rule' ? borderRgb : primaryRgb,
       });
-      y -= 10;
+      y -= 12;
     } else {
       y -= 14;
     }
@@ -624,7 +875,18 @@ export async function exportResumeToPdf(
             drawWrapped(dateStr, regularFont, bodySize * 0.86, subColor);
           }
           const compStr = [exp.company, exp.location].filter(Boolean).join(' · ');
-          if (compStr) drawWrapped(compStr, regularFont, bodySize * 0.94, subColor);
+          if (compStr) {
+            const compHref = normalizeSafeHref(exp.companyUrl || '', 'url');
+            if (compHref) {
+              const safeComp = toPdfSafeText(exp.company);
+              const compW = regularFont.widthOfTextAtSize(safeComp, bodySize * 0.94);
+              const prevY = y;
+              drawWrapped(compStr, regularFont, bodySize * 0.94, headingColor);
+              addPdfLinkAnnotation(pdf, getCurPage(), xStart, prevY - 2, Math.min(colWidth, compW), bodySize + 3, compHref);
+            } else {
+              drawWrapped(compStr, regularFont, bodySize * 0.94, subColor);
+            }
+          }
           y -= 2;
           for (const b of exp.bullets) {
             if (!b.trim()) continue;
@@ -683,7 +945,24 @@ export async function exportResumeToPdf(
           ensureSpace(lineStep * 2.2);
           const titleLine = [p.name, p.role, p.dates].filter(Boolean).join(' · ');
           drawWrapped(titleLine, boldFont, bodySize, bodyColor);
-          if (p.link) drawWrapped(p.link, regularFont, bodySize * 0.86, headingColor);
+          if (p.link) {
+            const safeLink = toPdfSafeText(formatLinkLabel(p.link));
+            const linkHref = normalizeSafeHref(p.link, 'url');
+            const prevY = y;
+            drawWrapped(safeLink, regularFont, bodySize * 0.86, headingColor);
+            if (linkHref) {
+              const lw = Math.min(colWidth, regularFont.widthOfTextAtSize(safeLink, bodySize * 0.86));
+              addPdfLinkAnnotation(pdf, getCurPage(), xStart, prevY - 2, lw, bodySize + 3, linkHref);
+              if (style.underlineLinks !== false) {
+                getCurPage().drawLine({
+                  start: { x: xStart, y: prevY - 1.2 },
+                  end: { x: xStart + lw, y: prevY - 1.2 },
+                  thickness: 0.45,
+                  color: headingColor,
+                });
+              }
+            }
+          }
           if (p.description) drawWrapped(p.description, regularFont, bodySize * 0.92, bodyColor);
           for (const b of p.bullets) {
             if (!b.trim()) continue;
@@ -694,7 +973,13 @@ export async function exportResumeToPdf(
       } else if (secId === 'certifications') {
         for (const c of data.certifications) {
           ensureSpace(lineStep * 1.6);
-          drawWrapped(c.name, boldFont, bodySize * 0.94, bodyColor);
+          const credHref = normalizeSafeHref(c.credentialUrl || '', 'url');
+          const prevY = y;
+          drawWrapped(c.name, boldFont, bodySize * 0.94, credHref ? headingColor : bodyColor);
+          if (credHref) {
+            const cw = Math.min(colWidth, boldFont.widthOfTextAtSize(toPdfSafeText(c.name), bodySize * 0.94));
+            addPdfLinkAnnotation(pdf, getCurPage(), xStart, prevY - 2, cw, bodySize + 3, credHref);
+          }
           const meta = [c.issuer, c.date, c.credentialId ? `ID: ${c.credentialId}` : '']
             .filter(Boolean)
             .join(' · ');
@@ -741,9 +1026,21 @@ export async function exportResumeToPdf(
     const sbW = sidebarW - padCol * 2;
     const mainX = style.layoutType === 'sidebar-left' ? sidebarW + 22 : marginPt;
     const mainW = pageW - sidebarW - 22 - marginPt;
+    let sidebarStartY = drawBanner ? headerBottomY : pageH - marginPt;
+    if (embeddedPhoto && effectivePhotoPos === 'sidebar-top') {
+      const pW = Math.min(sbW, photoPtW);
+      const pH = pW * (photoPtH / photoPtW);
+      firstPage.drawImage(embeddedPhoto, {
+        x: sbX + (sbW - pW) / 2,
+        y: sidebarStartY - pH,
+        width: pW,
+        height: pH,
+      });
+      sidebarStartY -= pH + 14;
+    }
     // Render main column first in PDF stream order so ATS text extractors always read Summary/Experience first!
     renderSectionColumn(main, mainX, mainW, 0, headerBottomY, false);
-    renderSectionColumn(sidebar, sbX, sbW, 0, headerBottomY, true);
+    renderSectionColumn(sidebar, sbX, sbW, 0, sidebarStartY, true);
   }
 
   return pdf.save();
@@ -884,6 +1181,29 @@ export async function exportResumeToDocx(
               ],
             })
           );
+          if (p.link) {
+            const pHref = normalizeSafeHref(p.link, 'url');
+            out.push(
+              new Paragraph({
+                spacing: { after: 30 },
+                children: [
+                  pHref
+                    ? new ExternalHyperlink({
+                        link: pHref,
+                        children: [
+                          new TextRun({
+                            text: formatLinkLabel(p.link),
+                            size: 16,
+                            color: accentHex,
+                            underline: {},
+                          }),
+                        ],
+                      })
+                    : new TextRun({ text: p.link, size: 16, color: accentHex }),
+                ],
+              })
+            );
+          }
           if (p.description) {
             out.push(
               new Paragraph({
@@ -904,11 +1224,19 @@ export async function exportResumeToDocx(
         }
       } else if (secId === 'certifications') {
         for (const c of data.certifications) {
+          const cHref = normalizeSafeHref(c.credentialUrl || '', 'url');
           out.push(
             new Paragraph({
               spacing: { after: 50 },
               children: [
-                new TextRun({ text: c.name, bold: true, size: 18, color: textHex }),
+                cHref
+                  ? new ExternalHyperlink({
+                      link: cHref,
+                      children: [
+                        new TextRun({ text: c.name, bold: true, size: 18, color: accentHex, underline: {} }),
+                      ],
+                    })
+                  : new TextRun({ text: c.name, bold: true, size: 18, color: textHex }),
                 new TextRun({
                   text: ` — ${[c.issuer, c.date].filter(Boolean).join(', ')}`,
                   size: 17,
@@ -966,18 +1294,84 @@ export async function exportResumeToDocx(
     return out;
   };
 
-  const contactLine = [
-    data.basics.email,
-    data.basics.phone,
-    data.basics.location,
-    data.basics.linkedin,
-    data.basics.github,
-    data.basics.website,
-  ]
-    .filter((v) => v && v.trim())
-    .join('  |  ');
+  const docxPhotoShape = style.photoShape || 'circle';
+  const docxPhotoDims = getPhotoDimensions(docxPhotoShape, style.photoSizePx || 78);
+  let docxPhotoRun: ImageRun | null = null;
+  if (style.showPhoto && data.basics.photoDataUrl) {
+    try {
+      const masked = await renderMaskedPhotoBytes(
+        data.basics.photoDataUrl,
+        docxPhotoShape,
+        docxPhotoDims.width,
+        docxPhotoDims.height,
+        style.photoFocusY ?? 25,
+        style.borderColor
+      );
+      if (masked) {
+        docxPhotoRun = new ImageRun({
+          type: 'png',
+          data: masked.bytes,
+          transformation: {
+            width: docxPhotoDims.width,
+            height: docxPhotoDims.height,
+          },
+        });
+      }
+    } catch {
+      docxPhotoRun = null;
+    }
+  }
 
-  const headerParagraphs = [
+  const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
+  const contactItems: Array<{ label: string; href: string | null }> = [
+    { label: data.basics.email, href: normalizeSafeHref(data.basics.email, 'email') },
+    { label: data.basics.phone, href: normalizeSafeHref(data.basics.phone, 'phone') },
+    { label: data.basics.location, href: null },
+    { label: formatLinkLabel(data.basics.linkedin), href: normalizeSafeHref(data.basics.linkedin, 'url') },
+    { label: formatLinkLabel(data.basics.github), href: normalizeSafeHref(data.basics.github, 'url') },
+    { label: formatLinkLabel(data.basics.website), href: normalizeSafeHref(data.basics.website, 'url') },
+    ...customLinks
+      .filter((l) => l && (l.url?.trim() || l.label?.trim()))
+      .map((l) => ({
+        label: l.label?.trim() || formatLinkLabel(l.url),
+        href: normalizeSafeHref(l.url, 'url'),
+      })),
+  ].filter((v) => v.label && v.label.trim());
+
+  const contactRuns: Array<TextRun | ExternalHyperlink> = [];
+  contactItems.forEach((item, idx) => {
+    if (idx > 0) {
+      contactRuns.push(new TextRun({ text: '  |  ', size: 17, color: mutedHex }));
+    }
+    if (item.href) {
+      contactRuns.push(
+        new ExternalHyperlink({
+          link: item.href,
+          children: [
+            new TextRun({
+              text: item.label,
+              size: 17,
+              color: accentHex,
+              underline: style.underlineLinks !== false ? {} : undefined,
+            }),
+          ],
+        })
+      );
+    } else {
+      contactRuns.push(new TextRun({ text: item.label, size: 17, color: mutedHex }));
+    }
+  });
+
+  const headerParagraphs: Paragraph[] = [
+    ...(docxPhotoRun
+      ? [
+          new Paragraph({
+            alignment: style.headerStyle === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT,
+            spacing: { after: 80 },
+            children: [docxPhotoRun],
+          }),
+        ]
+      : []),
     new Paragraph({
       heading: HeadingLevel.TITLE,
       alignment: style.headerStyle === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT,
@@ -991,7 +1385,7 @@ export async function exportResumeToDocx(
     new Paragraph({
       alignment: style.headerStyle === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT,
       spacing: { after: 180 },
-      children: [new TextRun({ text: contactLine, size: 17, color: mutedHex })],
+      children: contactRuns,
     }),
   ];
 

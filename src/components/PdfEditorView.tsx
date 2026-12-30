@@ -897,10 +897,10 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
   const displayHeight = activePage ? displayWidth * (activePage.heightPt / Math.max(1, activePage.widthPt)) : 930;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden bg-slate-100 dark:bg-slate-950">
+    <div className="flex flex-col h-[calc(100dvh-116px)] md:h-[calc(100vh-64px)] overflow-hidden bg-slate-100 dark:bg-slate-950">
       {/* Studio Toolbar (permanently fixed) */}
-      <div className="shrink-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="shrink-0 z-30 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 sm:px-3 py-2 flex flex-nowrap md:flex-wrap items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+        <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 shrink-0">
           <input
             ref={pdfInputRef}
             type="file"

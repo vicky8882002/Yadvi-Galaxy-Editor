@@ -10,6 +10,7 @@ import {
   Sun,
   Moon,
   ChevronRight,
+  UserCheck,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import { getTabHref } from '../data/routes';
@@ -51,6 +52,13 @@ const PRIMARY_TOOLS = [
     title: 'Word Studio',
     kicker: 'Edit .docx · Export PDF & PNG',
     description: 'Import Word documents with automatic font detection, edit headings and paragraphs, embed images, and convert to PDF, images, HTML, or TXT.',
+  },
+  {
+    tab: 'resume-maker' as AppTab,
+    icon: UserCheck,
+    title: 'Resume Maker',
+    kicker: '300 formats · Importer · Links',
+    description: 'Import from PDF, Word, JSON, or websites, add clickable links and portrait photo shapes, switch across 300+ layouts, and export PDF or DOCX.',
   },
   {
     tab: 'bg-remover' as AppTab,
@@ -95,7 +103,7 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
   return (
     <div className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Balanced 2-Column Editorial Hero */}
-      <section className="max-w-7xl mx-auto px-6 pt-12 pb-12">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-12 pb-8 sm:pb-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-between py-2">
             <div>
@@ -191,20 +199,20 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
           </div>
           <div>
             <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              7 Days
+              30 Days
             </div>
             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Automatic server file deletion
+              Wallet auto-delete retention
             </div>
           </div>
         </div>
       </section>
 
       {/* Core Editors & Image Studio */}
-      <section className="max-w-7xl mx-auto px-6 py-8 space-y-6">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5 sm:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
               Editors &amp; creative tools
             </h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
@@ -213,7 +221,7 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           {PRIMARY_TOOLS.map((tool) => {
             const Icon = tool.icon;
             const coreId = tool.tab === 'converter' ? 'converters' : tool.tab;
@@ -227,7 +235,7 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
                 key={tool.tab}
                 href={getTabHref(tool.tab, undefined, null, siteConfig.toolOverrides)}
                 onClick={(e) => handleNavLink(e, () => onNavigate(tool.tab))}
-                className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 hover:border-rose-400 dark:hover:border-rose-500 transition-colors cursor-pointer flex flex-col justify-between"
+                className="group text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 hover:border-rose-400 dark:hover:border-rose-500 active:scale-[0.99] transition-all cursor-pointer flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-center justify-between">
@@ -236,13 +244,13 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-rose-600 transition-colors" />
                   </div>
-                  <div className="mt-5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  <div className="mt-3.5 sm:mt-5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     {tool.kicker}
                   </div>
-                  <h3 className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className="mt-1 text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100">
                     {eff.title}
                   </h3>
-                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                     {eff.description}
                   </p>
                 </div>
@@ -253,15 +261,15 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
       </section>
 
       {/* Admin-managed mid-page Google AdSense slot */}
-      <div className="max-w-7xl mx-auto px-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
         <AdUnitSlot siteConfig={siteConfig} placement="home_mid" />
       </div>
 
       {/* All 10 Converter Categories Directory */}
-      <section className="max-w-7xl mx-auto px-6 py-10 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-t border-slate-200 dark:border-slate-800 pt-10">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-5 sm:space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-t border-slate-200 dark:border-slate-800 pt-8 sm:pt-10">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
               All 10 converter menus
             </h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
@@ -270,7 +278,7 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           {CONVERTER_CATEGORIES.map((cat) => (
             <div
               key={cat.id}
