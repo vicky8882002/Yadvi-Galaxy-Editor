@@ -249,7 +249,7 @@ const DEFAULT_PLANS: SubscriptionPlan[] = [
     features: [
       'Up to 3 free downloads per day',
       'Standard / lite quality exports',
-      '30-day expiring cloud vault',
+      'Expiring Wallet storage',
       'Ad-supported workspace',
     ],
     downloadsPerPeriod: 3,
@@ -659,7 +659,7 @@ export function sanitizeCurrencies(raw: unknown, defaultCode: string): CurrencyE
   });
 }
 
-function sanitizeFxSync(raw: any): FxSyncMeta {
+export function sanitizeFxSync(raw: any): FxSyncMeta {
   const intervalRaw = Number(raw?.intervalHours);
   const intervalHours =
     Number.isFinite(intervalRaw) && intervalRaw >= 1 && intervalRaw <= 168
@@ -922,7 +922,7 @@ export function loadEcommerceStore(dataDir: string): EcommerceStore {
       currencies,
       fxSync,
       nextOrderSeq: Math.max(1001, Number(raw?.nextOrderSeq) || 1001),
-      updatedAt: diskUpdatedAt || Date.now(),
+      updatedAt: diskUpdatedAt,
     };
     memoryEcoStoreByFile.set(file, structuredClone(loaded));
     return loaded;
@@ -934,9 +934,15 @@ export function loadEcommerceStore(dataDir: string): EcommerceStore {
   }
 }
 
-export function saveEcommerceStore(dataDir: string, store: EcommerceStore): void {
+export function saveEcommerceStore(
+  dataDir: string,
+  store: EcommerceStore,
+  opts?: { preserveUpdatedAt?: boolean }
+): void {
   const file = storeFilePath(dataDir);
-  store.updatedAt = Date.now();
+  if (!opts?.preserveUpdatedAt) {
+    store.updatedAt = Date.now();
+  }
   // Always update in-memory cache first so the live site & MySQL/PG sync immediately reflect changes
   // even if the local disk mount is read-only or owned by root (EACCES).
   memoryEcoStoreByFile.set(file, structuredClone(store));

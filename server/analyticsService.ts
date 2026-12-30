@@ -69,6 +69,7 @@ export function replaceAnalyticsEvents(dataDir: string, events: AnalyticsEvent[]
 
 const SEARCH_ENGINES: Array<{ match: RegExp; name: string; queryParam: string }> = [
   { match: /(^|\.)google\./i, name: 'Google', queryParam: 'q' },
+  { match: /com\.google\.android\.googlequicksearchbox/i, name: 'Google', queryParam: 'q' },
   { match: /(^|\.)bing\.com$/i, name: 'Bing', queryParam: 'q' },
   { match: /(^|\.)duckduckgo\.com$/i, name: 'DuckDuckGo', queryParam: 'q' },
   { match: /(^|\.)yahoo\./i, name: 'Yahoo', queryParam: 'p' },
@@ -83,6 +84,10 @@ const SEARCH_ENGINES: Array<{ match: RegExp; name: string; queryParam: string }>
   { match: /(^|\.)naver\.com$/i, name: 'Naver', queryParam: 'query' },
   { match: /(^|\.)seznam\.cz$/i, name: 'Seznam', queryParam: 'q' },
   { match: /(^|\.)mojeek\.com$/i, name: 'Mojeek', queryParam: 'q' },
+  { match: /(^|\.)kagi\.com$/i, name: 'Kagi', queryParam: 'q' },
+  { match: /(^|\.)perplexity\.ai$/i, name: 'Perplexity', queryParam: 'q' },
+  { match: /(^|\.)sogou\.com$/i, name: 'Sogou', queryParam: 'query' },
+  { match: /(^|\.)you\.com$/i, name: 'You.com', queryParam: 'q' },
 ];
 
 const SOCIAL_DOMAINS = /(^|\.)(facebook|instagram|twitter|x|t\.co|linkedin|youtube|youtu\.be|tiktok|reddit|pinterest|whatsapp|telegram|t\.me|snapchat|threads\.net|quora)\./i;
@@ -143,6 +148,117 @@ function cleanHeaderValue(raw: unknown, maxLen = 80): string {
   return decoded.replace(/[\r\n\t<>]/g, '').slice(0, maxLen).trim();
 }
 
+const regionDisplay = (() => {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' });
+  } catch {
+    return null;
+  }
+})();
+
+function normalizeCountryName(raw: string): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return 'Unknown';
+  const upper = cleaned.toUpperCase();
+  if (upper === 'XX' || upper === 'T1' || upper === 'ZZ' || upper === 'UNKNOWN') return 'Unknown';
+  if (/^[A-Z]{2}$/.test(upper)) {
+    try {
+      const label = regionDisplay?.of(upper);
+      if (label && label.toUpperCase() !== upper) return label;
+    } catch {
+      // keep ISO code
+    }
+    return upper;
+  }
+  return cleaned.slice(0, 64);
+}
+
+const TIMEZONE_COUNTRY_MAP: Record<string, string> = {
+  'Asia/Kolkata': 'IN',
+  'Asia/Calcutta': 'IN',
+  'Asia/Dubai': 'AE',
+  'Asia/Singapore': 'SG',
+  'Asia/Tokyo': 'JP',
+  'Asia/Seoul': 'KR',
+  'Asia/Shanghai': 'CN',
+  'Asia/Hong_Kong': 'HK',
+  'Asia/Bangkok': 'TH',
+  'Asia/Jakarta': 'ID',
+  'Asia/Manila': 'PH',
+  'Asia/Karachi': 'PK',
+  'Asia/Dhaka': 'BD',
+  'Asia/Colombo': 'LK',
+  'Asia/Kathmandu': 'NP',
+  'Asia/Riyadh': 'SA',
+  'Asia/Kuala_Lumpur': 'MY',
+  'Europe/London': 'GB',
+  'Europe/Berlin': 'DE',
+  'Europe/Paris': 'FR',
+  'Europe/Madrid': 'ES',
+  'Europe/Rome': 'IT',
+  'Europe/Amsterdam': 'NL',
+  'Europe/Zurich': 'CH',
+  'Europe/Stockholm': 'SE',
+  'Europe/Warsaw': 'PL',
+  'Europe/Dublin': 'IE',
+  'Europe/Moscow': 'RU',
+  'Europe/Istanbul': 'TR',
+  'America/New_York': 'US',
+  'America/Chicago': 'US',
+  'America/Denver': 'US',
+  'America/Los_Angeles': 'US',
+  'America/Phoenix': 'US',
+  'America/Anchorage': 'US',
+  'Pacific/Honolulu': 'US',
+  'America/Toronto': 'CA',
+  'America/Vancouver': 'CA',
+  'America/Mexico_City': 'MX',
+  'America/Sao_Paulo': 'BR',
+  'America/Argentina/Buenos_Aires': 'AR',
+  'Australia/Sydney': 'AU',
+  'Australia/Melbourne': 'AU',
+  'Australia/Perth': 'AU',
+  'Pacific/Auckland': 'NZ',
+  'Africa/Johannesburg': 'ZA',
+  'Africa/Cairo': 'EG',
+  'Africa/Lagos': 'NG',
+  'Africa/Nairobi': 'KE',
+};
+
+function isPrivateOrLocalIp(rawIp: string): boolean {
+  const ip = String(rawIp || '').trim().replace(/^::ffff:/i, '');
+  if (!ip || ip === 'unknown' || ip === 'localhost' || ip === '::1') return true;
+  if (ip.startsWith('127.') || ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('169.254.')) {
+    return true;
+  }
+  const m172 = ip.match(/^172\.(\d+)\./);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  if (/^(fc|fd|fe80)/i.test(ip)) return true;
+  return false;
+}
+
+export function extractClientIp(headers: Record<string, unknown>, fallbackIp = ''): string {
+  const candidates = [
+    cleanHeaderValue(headers['cf-connecting-ip'], 120),
+    cleanHeaderValue(headers['true-client-ip'], 120),
+    cleanHeaderValue(headers['x-real-ip'], 120),
+    cleanHeaderValue(headers['x-client-ip'], 120),
+    cleanHeaderValue(headers['x-forwarded-for'], 400),
+    String(fallbackIp || '').trim(),
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const parts = raw.split(',').map((p) => p.trim().replace(/^::ffff:/i, '')).filter(Boolean);
+    const firstPublic = parts.find((p) => !isPrivateOrLocalIp(p));
+    if (firstPublic) return firstPublic;
+  }
+  const fallback = String(fallbackIp || '').trim().replace(/^::ffff:/i, '');
+  return fallback || 'unknown';
+}
+
 export function extractGeoFromHeaders(headers: Record<string, unknown>): {
   country: string;
   city: string;
@@ -151,23 +267,142 @@ export function extractGeoFromHeaders(headers: Record<string, unknown>): {
     cleanHeaderValue(headers['cf-ipcountry'], 64) ||
     cleanHeaderValue(headers['x-vercel-ip-country'], 64) ||
     cleanHeaderValue(headers['x-appengine-country'], 64) ||
+    cleanHeaderValue(headers['cloudfront-viewer-country'], 64) ||
+    cleanHeaderValue(headers['fastly-client-country'], 64) ||
+    cleanHeaderValue(headers['geoip-country-code'], 64) ||
     cleanHeaderValue(headers['x-geo-country'], 64) ||
+    cleanHeaderValue(headers['x-forwarded-country'], 64) ||
     cleanHeaderValue(headers['x-country-code'], 64);
 
   const cityRaw =
     cleanHeaderValue(headers['cf-ipcity'], 80) ||
     cleanHeaderValue(headers['x-vercel-ip-city'], 80) ||
     cleanHeaderValue(headers['x-appengine-city'], 80) ||
+    cleanHeaderValue(headers['cloudfront-viewer-city'], 80) ||
+    cleanHeaderValue(headers['geoip-city'], 80) ||
     cleanHeaderValue(headers['x-geo-city'], 80);
 
-  const country = !countryRaw || countryRaw.toUpperCase() === 'XX' || countryRaw.toUpperCase() === 'T1'
-    ? 'Unknown'
-    : countryRaw.toUpperCase().length === 2
-      ? countryRaw.toUpperCase()
-      : countryRaw;
-
+  const country = normalizeCountryName(countryRaw);
   const city = !cityRaw || cityRaw === '?' ? 'Unknown' : cityRaw;
   return { country, city };
+}
+
+function geoFromTimezoneAndLanguage(timeZone: string, acceptLanguage: string): {
+  country: string;
+  city: string;
+} {
+  let country = 'Unknown';
+  let city = 'Unknown';
+  const tz = String(timeZone || '').trim().slice(0, 80);
+  if (tz && tz.includes('/')) {
+    const code = TIMEZONE_COUNTRY_MAP[tz];
+    if (code) country = normalizeCountryName(code);
+    const cityPart = tz.split('/').pop() || '';
+    if (cityPart && cityPart !== 'UTC' && cityPart !== 'GMT') {
+      city = cityPart.replace(/_/g, ' ').slice(0, 80);
+    }
+  }
+  if (country === 'Unknown' && acceptLanguage) {
+    const m = acceptLanguage.match(/\b[a-z]{2}-([A-Z]{2})\b/);
+    if (m && m[1]) {
+      country = normalizeCountryName(m[1]);
+    }
+  }
+  return { country, city };
+}
+
+const IP_GEO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const ipGeoCache = new Map<string, { country: string; city: string; expiresAt: number }>();
+
+async function lookupGeoByIp(ip: string): Promise<{ country: string; city: string }> {
+  if (isPrivateOrLocalIp(ip)) return { country: 'Unknown', city: 'Unknown' };
+  const cacheKey = crypto.createHash('sha256').update(ip).digest('hex').slice(0, 24);
+  const cached = ipGeoCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { country: cached.country, city: cached.city };
+  }
+
+  const providers: Array<{ url: string; parse: (j: any) => { country: string; city: string } }> = [
+    {
+      url: `https://ipwho.is/${encodeURIComponent(ip)}`,
+      parse: (j) => ({
+        country: j?.success === false ? 'Unknown' : normalizeCountryName(String(j?.country || j?.country_code || '')),
+        city: j?.success === false ? 'Unknown' : String(j?.city || '').trim() || 'Unknown',
+      }),
+    },
+    {
+      url: `https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`,
+      parse: (j) => ({
+        country: normalizeCountryName(String(j?.country || j?.country_code || '')),
+        city: String(j?.city || '').trim() || 'Unknown',
+      }),
+    },
+  ];
+
+  for (const p of providers) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1800);
+    try {
+      const resp = await fetch(p.url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) continue;
+      const json = await resp.json();
+      const parsed = p.parse(json);
+      if (parsed.country !== 'Unknown') {
+        if (ipGeoCache.size > 5000) ipGeoCache.clear();
+        ipGeoCache.set(cacheKey, { ...parsed, expiresAt: Date.now() + IP_GEO_CACHE_TTL_MS });
+        return parsed;
+      }
+    } catch {
+      // try next provider
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return { country: 'Unknown', city: 'Unknown' };
+}
+
+/**
+ * Resolves visitor Country & City using every available method:
+ * 1) CDN / reverse-proxy geo headers
+ * 2) Public IP geolocation lookup (cached by SHA-256 hash, never stores raw IP)
+ * 3) Browser IANA timezone & Accept-Language fallback (for localhost / private proxies)
+ */
+export async function resolveVisitorGeo(params: {
+  headers: Record<string, unknown>;
+  ip: string;
+  timeZone?: string;
+}): Promise<{ country: string; city: string }> {
+  const fromHeaders = extractGeoFromHeaders(params.headers);
+  if (fromHeaders.country !== 'Unknown' && fromHeaders.city !== 'Unknown') {
+    return fromHeaders;
+  }
+
+  let country = fromHeaders.country;
+  let city = fromHeaders.city;
+
+  const fromIp = await lookupGeoByIp(params.ip);
+  if (country === 'Unknown' && fromIp.country !== 'Unknown') country = fromIp.country;
+  if (city === 'Unknown' && fromIp.city !== 'Unknown') city = fromIp.city;
+
+  if (country === 'Unknown' || city === 'Unknown') {
+    const acceptLang = cleanHeaderValue(params.headers['accept-language'], 120);
+    const fromClient = geoFromTimezoneAndLanguage(params.timeZone || '', acceptLang);
+    if (country === 'Unknown' && fromClient.country !== 'Unknown') country = fromClient.country;
+    if (city === 'Unknown' && fromClient.city !== 'Unknown') city = fromClient.city;
+  }
+
+  return { country, city };
+}
+
+function matchSearchEngineByText(text: string): string {
+  if (!text) return '';
+  for (const e of SEARCH_ENGINES) {
+    if (e.match.test(text)) return e.name;
+  }
+  return '';
 }
 
 export function buildAnalyticsEvent(params: {
@@ -178,14 +413,18 @@ export function buildAnalyticsEvent(params: {
   pageSearch?: string;
   headers: Record<string, unknown>;
   ip: string;
+  overrideGeo?: { country: string; city: string };
 }): AnalyticsEvent {
   const now = Date.now();
   const safePath = String(params.path || '/').split('?')[0].slice(0, 200) || '/';
   const rawRef = String(params.referrer || '').trim().slice(0, 600);
-  const refUrl = safeUrl(rawRef);
+  const isAndroidGoogleApp = /^android-app:\/\/com\.google\.android\.googlequicksearchbox/i.test(rawRef);
+  const refUrl = isAndroidGoogleApp ? null : safeUrl(rawRef);
   const ownHost = String(params.host || '').split(':')[0].toLowerCase().replace(/^www\./, '');
   let referrerDomain = '';
-  if (refUrl) {
+  if (isAndroidGoogleApp) {
+    referrerDomain = 'google.com';
+  } else if (refUrl) {
     const dom = refUrl.hostname.toLowerCase().replace(/^www\./, '');
     if (dom && dom !== ownHost && dom !== 'localhost' && dom !== '127.0.0.1') {
       referrerDomain = dom;
@@ -196,13 +435,26 @@ export function buildAnalyticsEvent(params: {
   let utmMedium = '';
   let utmCampaign = '';
   let hasPaidClickId = false;
+  let clickIdEngine = '';
   if (params.pageSearch) {
     try {
       const qs = new URLSearchParams(params.pageSearch);
       utmSource = (qs.get('utm_source') || '').trim().slice(0, 80);
       utmMedium = (qs.get('utm_medium') || '').trim().slice(0, 80);
       utmCampaign = (qs.get('utm_campaign') || '').trim().slice(0, 120);
-      hasPaidClickId = Boolean(qs.get('gclid') || qs.get('msclkid') || qs.get('fbclid'));
+      if (qs.get('gclid') || qs.get('gbraid') || qs.get('wbraid')) {
+        hasPaidClickId = true;
+        clickIdEngine = 'Google';
+      } else if (qs.get('msclkid')) {
+        hasPaidClickId = true;
+        clickIdEngine = 'Bing';
+      } else if (qs.get('fbclid')) {
+        hasPaidClickId = true;
+      } else if (qs.get('srsltid')) {
+        clickIdEngine = 'Google';
+      } else if (qs.get('ysclid')) {
+        clickIdEngine = 'Yandex';
+      }
     } catch {
       // ignore malformed query string
     }
@@ -217,6 +469,8 @@ export function buildAnalyticsEvent(params: {
     hasPaidClickId ||
     /^(cpc|ppc|paid|paid_social|paidsearch|display|banner|ad|ads)$/i.test(mediumLower);
 
+  const utmEngine = matchSearchEngineByText(utmSource);
+
   if (referrerDomain) {
     const engine = SEARCH_ENGINES.find((e) => e.match.test(referrerDomain));
     if (engine) {
@@ -229,13 +483,22 @@ export function buildAnalyticsEvent(params: {
       trafficType = 'email';
     } else if (SOCIAL_DOMAINS.test(referrerDomain) || mediumLower === 'social') {
       trafficType = isPaid ? 'paid' : 'social';
+    } else if (clickIdEngine) {
+      searchEngine = clickIdEngine;
+      trafficType = isPaid ? 'paid' : 'organic';
     } else {
       trafficType = isPaid ? 'paid' : 'referral';
     }
+  } else if (clickIdEngine) {
+    searchEngine = clickIdEngine;
+    trafficType = isPaid ? 'paid' : 'organic';
+    referrerDomain = clickIdEngine.toLowerCase() + '.com';
+  } else if (utmEngine) {
+    searchEngine = utmEngine;
+    trafficType = isPaid ? 'paid' : 'organic';
+    referrerDomain = utmSource.toLowerCase();
   } else if (isPaid) {
     trafficType = 'paid';
-    if (/google/i.test(utmSource)) searchEngine = 'Google';
-    else if (/bing/i.test(utmSource)) searchEngine = 'Bing';
   } else if (mediumLower === 'organic') {
     trafficType = 'organic';
     if (utmSource) searchEngine = utmSource;
@@ -250,7 +513,7 @@ export function buildAnalyticsEvent(params: {
 
   const ua = String(params.headers['user-agent'] || '');
   const { deviceType, browser, os } = parseDeviceBrowserOs(ua);
-  const { country, city } = extractGeoFromHeaders(params.headers);
+  const { country, city } = params.overrideGeo || extractGeoFromHeaders(params.headers);
 
   // Daily-rotated anonymous SHA-256 visitor hash (raw IP is never stored)
   const dayKey = new Date(now).toISOString().slice(0, 10);

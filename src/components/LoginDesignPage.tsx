@@ -646,7 +646,7 @@ export function LoginDesignPage({
       >
         <span className="flex items-center gap-1.5">
           <ShieldCheck className="h-3.5 w-3.5" style={{ color: design.primaryColor }} />
-          30-day auto-delete vault
+          Auto-delete Wallet
         </span>
         {onBackHome && !compactModal && (
           <button
@@ -700,7 +700,7 @@ export function LoginDesignPage({
         {[
           { k: '1,198+', v: 'Google Fonts' },
           { k: '72', v: 'Converters & OCR' },
-          { k: '7 Days', v: 'Auto-Delete Vault' },
+          { k: 'Wallet', v: 'Auto-Delete Storage' },
           { k: '10+', v: 'Cloud Drives' },
         ].map((stat) => (
           <div key={stat.v} className="rounded-xl bg-white/10 p-3 backdrop-blur-sm">

@@ -575,7 +575,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           {status?.passcodeConfigured ? (
             <form onSubmit={handlePasscodeLogin} className="space-y-4">
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Enter the server-configured admin passcode to manage site content, Google Ads, customers, vault files, and error logs.
+                Enter the server-configured admin passcode to manage site content, Google Ads, customers, Wallet files, and error logs.
               </p>
               <input
                 type="password"
@@ -656,7 +656,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <span>
                   {user
                     ? `Signed in as ${user.email} (${user.role}). Administrator privileges are required to open this backend.`
-                    : 'Sign in with an administrator account to access site settings, Google Ads, customer management, vault cleanup, and error logs.'}
+                    : 'Sign in with an administrator account to access site settings, Google Ads, customer management, Wallet cleanup, and error logs.'}
                 </span>
               </div>
               <button
@@ -666,24 +666,6 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               >
                 {user ? 'Switch Account' : 'Sign in as Administrator'}
               </button>
-            </div>
-          )}
-
-          {status && (
-            <div
-              className={`rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${
-                status.persistentSessionSecret
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
-                  : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
-              }`}
-            >
-              {status.persistentSessionSecret ? (
-                <>30-day auto-renewing login is active and survives GitHub imports &amp; redeploys. Only 30 idle days will sign you out.</>
-              ) : (
-                <>
-                  <strong>Why logins reset on GitHub import:</strong> Set <code className="font-mono font-semibold">SESSION_SECRET</code> (16+ characters) in your server Secrets / <code className="font-mono">.env</code> and keep <code className="font-mono">YADVI_DATA_DIR</code> outside your Git folder so your 30-day session survives redeploys.
-                </>
-              )}
             </div>
           )}
 
@@ -913,7 +895,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <div className="mt-1 text-[11px] text-slate-500">{stats?.totalAdmins ?? 0} admin account(s)</div>
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Active 30-Day Files</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">Active Wallet Files</div>
                 <div className="mt-2 text-2xl font-bold font-mono tabular-nums">{stats?.activeFiles ?? 0}</div>
                 <div className="mt-1 text-[11px] text-slate-500">{formatBytes(stats?.totalVaultBytes ?? 0)} on server</div>
               </div>
@@ -1785,7 +1767,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   onClick={() =>
                     setConfirmAction({
                       title: 'Delete ALL customer files?',
-                      message: `This will immediately remove all ${files.length} active file(s) from the server vault across every customer account.`,
+                      message: `This will immediately remove all ${files.length} active file(s) from the Wallet across every customer account.`,
                       confirmLabel: 'Delete all files',
                       run: async () => {
                         if (!token) return;
@@ -2186,7 +2168,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             {editingCustomer && (
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-1.5">
                 <div className="font-medium text-slate-700 dark:text-slate-300">
-                  Active 30-Day Files ({files.filter((f) => f.ownerId === editingCustomer.id).length})
+                  Active Wallet Files ({files.filter((f) => f.ownerId === editingCustomer.id).length})
                 </div>
                 {files.filter((f) => f.ownerId === editingCustomer.id).length === 0 ? (
                   <div className="text-[11px] text-slate-500">No active files stored for this customer.</div>

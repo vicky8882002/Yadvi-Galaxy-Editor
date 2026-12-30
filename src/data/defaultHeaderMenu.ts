@@ -92,7 +92,7 @@ export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
   },
   {
     id: 'nav-vault',
-    label: '30-Day Vault',
+    label: 'Wallet',
     url: '/vault',
     icon: '',
     color: '',

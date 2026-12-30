@@ -121,7 +121,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
               <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">3. File Retention &amp; 30-Day Automatic Deletion</h2>
               <p>
                 Uploaded and converted files stored on our servers are <strong>automatically and permanently deleted after 30 days</strong>.
-                Once deleted, files cannot be recovered under any circumstances. Please download and back up your files before the 30-day window expires.
+                Once deleted, files cannot be recovered under any circumstances. Please download and back up your files before the Wallet link expires.
               </p>
             </section>
 
@@ -182,7 +182,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
             <section className="rounded-2xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/25 p-5 space-y-2">
               <h2 className="text-base font-semibold text-rose-900 dark:text-rose-200 flex items-center gap-2">
                 <Clock className="w-5 h-5" />
-                Important: Automatic 30-Day File Deletion — No Recovery
+                Important: Automatic Wallet File Deletion — No Recovery
               </h2>
               <p className="text-xs sm:text-sm text-rose-900/90 dark:text-rose-200/90">
                 All files uploaded to or generated on {brandName} are <strong>automatically and permanently deleted after 30 days</strong>.
@@ -203,7 +203,7 @@ export const LegalPageView: React.FC<LegalPageViewProps> = ({
             <section className="space-y-2">
               <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">1. Acceptance of Terms</h2>
               <p>
-                By accessing or using {brandName}, including its editors, converters, cloud vault, storefront, and subscription plans, you agree to be bound by these Terms &amp; Conditions and our Privacy Policy and Refund Policy.
+                By accessing or using {brandName}, including its editors, converters, Wallet, storefront, and subscription plans, you agree to be bound by these Terms &amp; Conditions and our Privacy Policy and Refund Policy.
               </p>
             </section>
 

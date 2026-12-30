@@ -76,9 +76,9 @@ const PRIMARY_TOOLS = [
   {
     tab: 'vault' as AppTab,
     icon: Clock,
-    title: '30-Day Cloud Vault',
+    title: 'Wallet',
     kicker: 'Auto-delete · Free drives',
-    description: 'Access your temporarily stored exports, generate expiring QR links, share with Google Drive, OneDrive, Dropbox, or MEGA, and auto-purge in 30 days.',
+    description: 'Access your temporarily stored exports, generate expiring QR links, share with Google Drive, OneDrive, Dropbox, or MEGA, and auto-purge from your Wallet after 30 days.',
   },
 ];
 

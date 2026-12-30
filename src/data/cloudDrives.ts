@@ -37,7 +37,7 @@ export const FREE_CLOUD_DRIVES: CloudDriveOption[] = [
     uploadUrl: 'https://www.dropbox.com/home',
     supportsRemoteUrl: true,
     accent: '#0061ff',
-    note: 'Supports upload by dropping the file or pasting your 30-day share link into save-from-URL tools.',
+    note: 'Supports upload by dropping the file or pasting your Wallet share link into save-from-URL tools.',
     badgeText: 'DB',
   },
   {
@@ -47,7 +47,7 @@ export const FREE_CLOUD_DRIVES: CloudDriveOption[] = [
     uploadUrl: 'https://mega.nz/fm',
     supportsRemoteUrl: true,
     accent: '#d9272e',
-    note: 'Generous 20 GB free encrypted storage. Use File Upload or paste the 30-day link.',
+    note: 'Generous 20 GB free encrypted storage. Use File Upload or paste the Wallet link.',
     badgeText: 'MG',
   },
   {
@@ -57,7 +57,7 @@ export const FREE_CLOUD_DRIVES: CloudDriveOption[] = [
     uploadUrl: 'https://my.pcloud.com/',
     supportsRemoteUrl: true,
     accent: '#17b9c4',
-    note: 'Supports Remote Upload directly from the expiring 30-day link below.',
+    note: 'Supports Remote Upload directly from the expiring Wallet link below.',
     badgeText: 'pC',
   },
   {
@@ -97,7 +97,7 @@ export const FREE_CLOUD_DRIVES: CloudDriveOption[] = [
     uploadUrl: 'https://app.mediafire.com/myfiles',
     supportsRemoteUrl: true,
     accent: '#1299f3',
-    note: 'Paste your 30-day share URL with MediaFire web upload or drag the file in.',
+    note: 'Paste your Wallet share URL with MediaFire web upload or drag the file in.',
     badgeText: 'MF',
   },
   {
@@ -107,7 +107,7 @@ export const FREE_CLOUD_DRIVES: CloudDriveOption[] = [
     uploadUrl: 'https://www.terabox.com/',
     supportsRemoteUrl: true,
     accent: '#2563eb',
-    note: 'Supports Remote Upload for 30-day expiring file links and desktop uploads.',
+    note: 'Supports Remote Upload for Wallet expiring file links and desktop uploads.',
     badgeText: 'TB',
   },
 ];

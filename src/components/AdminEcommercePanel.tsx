@@ -58,7 +58,7 @@ const EMPTY_PLAN: Partial<SubscriptionPlan> = {
   badge: '',
   price: 9.99,
   interval: 'month',
-  features: ['Full HD original downloads', 'High-compression optimizer', 'Priority cloud vault'],
+  features: ['Full HD original downloads', 'High-compression optimizer', 'Priority Wallet storage'],
   downloadsPerPeriod: 0,
   downloadPeriod: 'month',
   allowFullQuality: true,

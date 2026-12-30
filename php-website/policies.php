@@ -22,7 +22,7 @@ siteHeader('Policies');
     <p>Orders are processed within 1–2 business days. Digital assets are delivered immediately after confirmation; physical items follow your selected courier timeline.</p>
   <?php else: ?>
     <h1 style="margin-top:0;">Privacy Policy</h1>
-    <p><?= e($brand) ?> stores only the account and order records required to deliver your services. Passwords are encrypted with PHP <code>password_hash</code>, and temporary uploaded files follow a 30-day retention policy.</p>
+    <p><?= e($brand) ?> stores only the account and order records required to deliver your services. Passwords are encrypted with PHP <code>password_hash</code>, and temporary uploaded files follow a Wallet auto-delete retention policy.</p>
   <?php endif; ?>
 </article>
 <?php siteFooter(); ?>

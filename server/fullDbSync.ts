@@ -2831,17 +2831,35 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
       `SELECT code, name, symbol, rate_from_usd, decimals, enabled, is_default, updated_at FROM ecommerce_currencies`
     )) as any;
     if (Array.isArray(rows) && rows.length > 0) {
+      let defaultRow: { code: string; symbol: string } | null = null;
       eco.currencies = rows.map((r: any) => {
         eco.maxUpdatedAt = Math.max(eco.maxUpdatedAt, num(r.updated_at, 0));
+        const code = String(r.code || '').toUpperCase();
+        const symbol = String(r.symbol || '');
+        const isDef = parseBool(r.is_default);
+        if (isDef && code) {
+          defaultRow = { code, symbol: symbol || '$' };
+        }
         return {
-          code: String(r.code || '').toUpperCase(),
+          code,
           name: String(r.name || ''),
-          symbol: String(r.symbol || ''),
+          symbol,
           rateFromUsd: num(r.rate_from_usd, 1),
           decimals: Math.round(num(r.decimals, 2)),
-          enabled: parseBool(r.enabled) || parseBool(r.is_default),
+          enabled: parseBool(r.enabled) || isDef,
         };
       });
+      if (defaultRow) {
+        const picked = defaultRow as { code: string; symbol: string };
+        const ruleCode = String(eco.rules?.currencyCode || '').toUpperCase();
+        if (!eco.rules || !ruleCode || (ruleCode === 'USD' && picked.code !== 'USD')) {
+          eco.rules = {
+            ...(eco.rules || {}),
+            currencyCode: picked.code,
+            currencySymbol: picked.symbol,
+          };
+        }
+      }
       ecoHasRows = true;
     }
   } catch {
@@ -3402,17 +3420,35 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
       `SELECT code, name, symbol, rate_from_usd, decimals, enabled, is_default, updated_at FROM ecommerce_currencies`
     );
     if (r.rows.length > 0) {
+      let defaultRow: { code: string; symbol: string } | null = null;
       eco.currencies = r.rows.map((row: any) => {
         eco.maxUpdatedAt = Math.max(eco.maxUpdatedAt, num(row.updated_at, 0));
+        const code = String(row.code || '').toUpperCase();
+        const symbol = String(row.symbol || '');
+        const isDef = parseBool(row.is_default);
+        if (isDef && code) {
+          defaultRow = { code, symbol: symbol || '$' };
+        }
         return {
-          code: String(row.code || '').toUpperCase(),
+          code,
           name: String(row.name || ''),
-          symbol: String(row.symbol || ''),
+          symbol,
           rateFromUsd: num(row.rate_from_usd, 1),
           decimals: Math.round(num(row.decimals, 2)),
-          enabled: parseBool(row.enabled) || parseBool(row.is_default),
+          enabled: parseBool(row.enabled) || isDef,
         };
       });
+      if (defaultRow) {
+        const picked = defaultRow as { code: string; symbol: string };
+        const ruleCode = String(eco.rules?.currencyCode || '').toUpperCase();
+        if (!eco.rules || !ruleCode || (ruleCode === 'USD' && picked.code !== 'USD')) {
+          eco.rules = {
+            ...(eco.rules || {}),
+            currencyCode: picked.code,
+            currencySymbol: picked.symbol,
+          };
+        }
+      }
       ecoHasRows = true;
     }
   } catch {

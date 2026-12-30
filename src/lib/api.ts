@@ -161,7 +161,7 @@ export async function apiFetchVaultFiles(token: string): Promise<{ files: VaultF
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Could not load vault files.');
+  if (!res.ok) throw new Error(data.error || 'Could not load Wallet files.');
   return data;
 }
 
@@ -185,7 +185,7 @@ export async function apiUploadToVault(
     body: buffer,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Upload to 30-day vault failed.');
+  if (!res.ok) throw new Error(data.error || 'Upload to Wallet failed.');
   return data.file;
 }
 

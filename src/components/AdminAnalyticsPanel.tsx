@@ -567,7 +567,7 @@ export const AdminAnalyticsPanel: React.FC<AdminAnalyticsPanelProps> = ({ token,
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Clicks by Country</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">Detected via proxy geo headers (CF / Vercel / App Engine)</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">Detected via proxy geo headers, IP geolocation, and timezone fallback</p>
               <div className="h-48 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart

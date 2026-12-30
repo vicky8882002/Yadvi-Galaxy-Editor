@@ -120,7 +120,7 @@ export default function App() {
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
   const [pendingAction, setPendingAction] = useState<PendingAuthAction | null>(null);
 
-  // 30-Day Vault files
+  // Wallet files
   const [vaultFiles, setVaultFiles] = useState<VaultFile[]>([]);
   const [vaultLoading, setVaultLoading] = useState(false);
 
@@ -418,20 +418,46 @@ export default function App() {
         ? siteConfig.seoDefaultDescription
         : meta.description;
 
-    // Lightweight privacy-safe visitor analytics ping (skips /admin routes)
-    if (typeof window !== 'undefined' && !meta.canonicalPath.startsWith('/admin')) {
+    // Lightweight privacy-safe visitor analytics ping:
+    // - waits for auth check so logged-in admins are NEVER counted
+    // - skips /admin routes
+    // - preserves initial search engine referrer (Google, Bing, DuckDuckGo, etc.)
+    if (
+      typeof window !== 'undefined' &&
+      !authChecking &&
+      user?.role !== 'admin' &&
+      !meta.canonicalPath.startsWith('/admin')
+    ) {
+      const win = window as unknown as {
+        __yadviLastTracked?: string;
+        __yadviInitialReferrer?: string;
+        __yadviInitialSearch?: string;
+      };
+      if (win.__yadviInitialReferrer === undefined) {
+        win.__yadviInitialReferrer = document.referrer || '';
+        win.__yadviInitialSearch = window.location.search || '';
+      }
+      const isFirstPing = !win.__yadviLastTracked;
       const trackKey = `${meta.canonicalPath}${window.location.search || ''}`;
-      const win = window as unknown as { __yadviLastTracked?: string };
       if (win.__yadviLastTracked !== trackKey) {
         win.__yadviLastTracked = trackKey;
+        let timeZone = '';
+        try {
+          timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+        } catch {
+          timeZone = '';
+        }
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
         fetch('/api/analytics/track', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             path: meta.canonicalPath,
             eventType: 'pageview',
-            referrer: document.referrer || '',
-            pageSearch: window.location.search || '',
+            referrer: isFirstPing ? win.__yadviInitialReferrer : document.referrer || '',
+            pageSearch: window.location.search || (isFirstPing ? win.__yadviInitialSearch : '') || '',
+            timeZone,
           }),
           keepalive: true,
         }).catch(() => undefined);
@@ -487,7 +513,7 @@ export default function App() {
       document.head.appendChild(ldEl);
     }
     ldEl.textContent = JSON.stringify(jsonLd);
-  }, [tab, converterCat, converterToolId, cmsSlug, siteConfig, cmsItems]);
+  }, [tab, converterCat, converterToolId, cmsSlug, siteConfig, cmsItems, authChecking, user?.role, token]);
 
   const handleNavigate = useCallback(
     (
@@ -546,7 +572,7 @@ export default function App() {
         refreshVault(authToken);
         if (mode === 'download') {
           triggerBlobDownload(blob, filename);
-          flashBanner(`Downloaded "${filename}". Saved in your 30-day vault for auto-deletion in 30 days.`);
+          flashBanner(`Downloaded "${filename}". Saved in your Wallet (auto-deletes after 30 days).`);
         } else {
           setShareFile(uploaded);
           setShareBlob(blob);
@@ -554,7 +580,7 @@ export default function App() {
         }
       } catch (err: any) {
         // Always allow download fallback notice on transient upload error
-        flashBanner(err?.message || 'Could not save file to server vault.');
+        flashBanner(err?.message || 'Could not save file to your Wallet.');
         if (mode === 'download') {
           triggerBlobDownload(blob, filename);
         }
@@ -593,8 +619,8 @@ export default function App() {
       if (!token || !user) {
         setAuthReason(
           mode === 'download'
-            ? `Sign in to download "${filename}" and save a temporary 30-day copy.`
-            : `Sign in to save "${filename}" to your 30-day vault and share it with free cloud drives.`
+            ? `Sign in to download "${filename}" and save a temporary copy in your Wallet.`
+            : `Sign in to save "${filename}" to your Wallet and share it with free cloud drives.`
         );
         setPendingAction({ label: filename, run: runWithAuth });
         setAuthModalOpen(true);
@@ -905,7 +931,7 @@ export default function App() {
                       className="w-full flex items-center gap-2 px-3 py-2 mt-1 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       <Clock className="w-3.5 h-3.5" />
-                      30-Day Vault ({vaultFiles.length})
+                      Wallet ({vaultFiles.length})
                     </button>
                     {user.role === 'admin' && (
                       <a
@@ -1118,7 +1144,7 @@ export default function App() {
             loading={vaultLoading}
             onRefresh={() => refreshVault()}
             onRequireLogin={() => {
-              setAuthReason('Sign in to access your 30-day cloud vault and share files.');
+              setAuthReason('Sign in to access your Wallet and share files.');
               setAuthModalOpen(true);
             }}
             onShareFile={(file) => {

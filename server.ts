@@ -83,6 +83,7 @@ import {
   logSandboxEvent,
   sanitizeAdsTxtContent,
   sanitizeCurrencies,
+  sanitizeFxSync,
   sanitizePlan,
   sanitizeProduct,
   sanitizeProductSubscriptionOverride,
@@ -120,8 +121,10 @@ import {
   analyticsEventsToCsv,
   buildAnalyticsEvent,
   buildAnalyticsSummary,
+  extractClientIp,
   loadAnalyticsEvents,
   replaceAnalyticsEvents,
+  resolveVisitorGeo,
   saveAnalyticsEvents,
 } from './server/analyticsService.ts';
 import type {
@@ -2008,6 +2011,35 @@ function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFuncti
   });
 }
 
+function isRequestFromAdmin(req: Request): boolean {
+  try {
+    const found = getRequestSessionToken(req);
+    if (!found || !found.token) return false;
+    const token = found.token;
+    const now = Date.now();
+    const tokenHash = sha256HexServer(token);
+    const stored = sessionsByHash.get(tokenHash);
+    if (isSessionRevoked(token, tokenHash, stored?.jti)) return false;
+
+    if (stored && stored.expiresAt > now) {
+      if (stored.uid === ENV_ADMIN_ID && ADMIN_ENV_PASSCODE) return true;
+      const u = usersById.get(stored.uid);
+      if (u && getUserRole(u) === 'admin') return true;
+      if (stored.role === 'admin') return true;
+      return false;
+    }
+    if (HAS_PERSISTENT_SESSION_SECRET && token.startsWith(SIGNED_SESSION_PREFIX)) {
+      const verified = verifySignedSessionToken(token);
+      if (verified && verified.exp > now && !isSessionRevoked(token, tokenHash, verified.jti)) {
+        return verified.role === 'admin';
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 function serializeFileMeta(meta: VaultFileMeta) {
   const now = Date.now();
   return {
@@ -3495,7 +3527,10 @@ async function startServer() {
           updatedAt: it.updatedAt,
         })),
         ecommerce: {
-          rules: eco.rules as unknown as Record<string, any>,
+          rules: {
+            ...eco.rules,
+            ...(eco.fxSync ? { fxSync: eco.fxSync } : {}),
+          } as unknown as Record<string, any>,
           plans: eco.plans as unknown as Array<Record<string, any>>,
           products: eco.products as unknown as Array<Record<string, any>>,
           currencies: eco.currencies as unknown as Array<Record<string, any>>,
@@ -3601,6 +3636,66 @@ async function startServer() {
       }
     }, 2000);
     externalSyncDebounce.unref?.();
+  };
+
+  const flushExternalDbSyncNow = async (
+    targetIds?: string[]
+  ): Promise<{ synced: boolean; summary?: string; error?: string }> => {
+    if (!externalDbBootRestoreDone) {
+      return { synced: false, error: 'Database startup restore still in progress.' };
+    }
+    if (externalSyncDebounce) {
+      clearTimeout(externalSyncDebounce);
+      externalSyncDebounce = null;
+    }
+    const store = loadDbSyncStore(DATA_DIR);
+    const externalTargets = store.targets.filter(
+      (t) =>
+        t.engine !== 'nodejs' &&
+        t.enabled &&
+        t.host &&
+        t.database &&
+        t.user &&
+        (!targetIds || targetIds.includes(t.id))
+    );
+    if (externalTargets.length === 0) {
+      return { synced: false };
+    }
+    if (dbSyncInFlight) {
+      scheduleExternalDbSync(targetIds);
+      return { synced: false, error: 'Sync already running; follow-up sync queued.' };
+    }
+    dbSyncInFlight = true;
+    try {
+      const outcome = await runMultiTargetSync({
+        store,
+        ctx: buildExportContext(),
+        sourceTargetId: 'local',
+        targetIds: externalTargets.map((t) => t.id),
+        trigger: 'manual',
+      });
+      const okTargets = outcome.results.filter((r) => r.ok);
+      const failedTargets = outcome.results.filter((r) => !r.ok);
+      if (failedTargets.length > 0 && okTargets.length === 0) {
+        return {
+          synced: false,
+          error: failedTargets.map((f) => `${f.label}: ${f.message || 'failed'}`).join('; '),
+        };
+      }
+      return {
+        synced: okTargets.length > 0,
+        summary: `Saved to ${okTargets.map((t) => t.label).join(', ')}`,
+        ...(failedTargets.length > 0
+          ? { error: failedTargets.map((f) => `${f.label}: ${f.message || 'failed'}`).join('; ') }
+          : {}),
+      };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.warn(`[DB Immediate Sync] Warning: ${msg}`);
+      return { synced: false, error: msg };
+    } finally {
+      dbSyncInFlight = false;
+    }
   };
 
   app.get('/api/admin/php-bundle', requireAdmin, (_req, res) => {
@@ -4589,7 +4684,7 @@ async function startServer() {
     }
   });
 
-  // --- Ephemeral 30-Day Vault Endpoints ---
+  // --- Wallet Storage Endpoints (30-day TTL) ---
   app.post(
     '/api/vault/upload',
     requireAuth,
@@ -4678,7 +4773,7 @@ async function startServer() {
     purgeExpiredFiles();
     const meta = vaultFiles.get(String(req.params.id));
     if (!meta || meta.ownerId !== req.user!.id) {
-      res.status(404).json({ error: 'File not found or already deleted after 30 days.' });
+      res.status(404).json({ error: 'File not found or already removed from your Wallet.' });
       return;
     }
     const filePath = safeVaultPath(meta.id);
@@ -4740,7 +4835,7 @@ async function startServer() {
     const token = String(req.params.shareToken || '');
     const decoded = verifySignedToken<{ fid: string; nonce: string; exp: number }>(token);
     if (!decoded || Date.now() >= decoded.exp) {
-      res.status(410).json({ error: 'This 30-day share link has expired and the file has been deleted.' });
+      res.status(410).json({ error: 'This Wallet share link has expired and the file has been deleted.' });
       return;
     }
     const meta = vaultFiles.get(decoded.fid);
@@ -4775,9 +4870,14 @@ async function startServer() {
   });
 
   // --- Visitor & Traffic Click Analytics Endpoints (no raw IP stored) ---
-  app.post('/api/analytics/track', jsonParser, (req, res) => {
-    const ip = req.ip || 'unknown';
-    if (!checkRateLimit(`analytics:${ip}`, 90, 60_000)) {
+  app.post('/api/analytics/track', jsonParser, async (req, res) => {
+    // Always ignore clicks/pageviews from logged-in Admin accounts
+    if (isRequestFromAdmin(req)) {
+      res.json({ ok: true, skipped: true, reason: 'admin' });
+      return;
+    }
+    const clientIp = extractClientIp(req.headers as Record<string, unknown>, req.ip || '');
+    if (!checkRateLimit(`analytics:${clientIp}`, 90, 60_000)) {
       res.status(429).json({ ok: false });
       return;
     }
@@ -4793,6 +4893,12 @@ async function startServer() {
       return;
     }
     try {
+      const timeZone = typeof req.body?.timeZone === 'string' ? req.body.timeZone.slice(0, 80) : '';
+      const overrideGeo = await resolveVisitorGeo({
+        headers: req.headers as Record<string, unknown>,
+        ip: clientIp,
+        timeZone,
+      });
       const event = buildAnalyticsEvent({
         path: rawPath,
         eventType: req.body?.eventType === 'click' ? 'click' : 'pageview',
@@ -4800,7 +4906,8 @@ async function startServer() {
         host: String(req.headers['x-forwarded-host'] || req.headers.host || ''),
         pageSearch: typeof req.body?.pageSearch === 'string' ? req.body.pageSearch.slice(0, 600) : '',
         headers: req.headers as Record<string, unknown>,
-        ip,
+        ip: clientIp,
+        overrideGeo,
       });
       const events = loadAnalyticsEvents(DATA_DIR);
       events.push(event);
@@ -5171,7 +5278,7 @@ async function startServer() {
     res.json(buildAdminEcommercePayload(loadEcommerceStore(DATA_DIR)));
   });
 
-  app.put('/api/admin/ecommerce/rules', requireAdmin, jsonParser, (req, res) => {
+  app.put('/api/admin/ecommerce/rules', requireAdmin, jsonParser, async (req, res) => {
     try {
       const store = loadEcommerceStore(DATA_DIR);
       const nextRules = sanitizeRules(req.body, store.rules);
@@ -5184,15 +5291,15 @@ async function startServer() {
       }
       store.rules = nextRules;
       saveEcommerceStore(DATA_DIR, store);
-      scheduleExternalDbSync();
-      res.json(buildAdminEcommercePayload(store));
+      const dbSync = await flushExternalDbSyncNow();
+      res.json({ ...buildAdminEcommercePayload(store), dbSync });
     } catch (err: any) {
       logSystemError('error', 'server', err?.message || 'Failed to save store rules.', '/api/admin/ecommerce/rules');
       res.status(500).json({ error: err?.message || 'Failed to save store rules.' });
     }
   });
 
-  app.post('/api/admin/ecommerce/plans', requireAdmin, jsonParser, (req, res) => {
+  app.post('/api/admin/ecommerce/plans', requireAdmin, jsonParser, async (req, res) => {
     const store = loadEcommerceStore(DATA_DIR);
     const existingIdx = req.body?.id ? store.plans.findIndex((p) => p.id === String(req.body.id)) : -1;
     const nextPlan = sanitizePlan(req.body || {}, existingIdx >= 0 ? store.plans[existingIdx] : undefined);
@@ -5203,11 +5310,11 @@ async function startServer() {
     }
     store.plans.sort((a, b) => a.sortOrder - b.sortOrder);
     saveEcommerceStore(DATA_DIR, store);
-    scheduleExternalDbSync();
-    res.json(buildAdminEcommercePayload(store));
+    const dbSync = await flushExternalDbSyncNow();
+    res.json({ ...buildAdminEcommercePayload(store), dbSync });
   });
 
-  app.delete('/api/admin/ecommerce/plans/:id', requireAdmin, (req, res) => {
+  app.delete('/api/admin/ecommerce/plans/:id', requireAdmin, async (req, res) => {
     const id = String(req.params.id || '').trim();
     const store = loadEcommerceStore(DATA_DIR);
     if (id === 'plan-free') {
@@ -5216,11 +5323,11 @@ async function startServer() {
     }
     store.plans = store.plans.filter((p) => p.id !== id);
     saveEcommerceStore(DATA_DIR, store);
-    scheduleExternalDbSync();
-    res.json(buildAdminEcommercePayload(store));
+    const dbSync = await flushExternalDbSyncNow();
+    res.json({ ...buildAdminEcommercePayload(store), dbSync });
   });
 
-  app.post('/api/admin/ecommerce/products', requireAdmin, jsonParser, (req, res) => {
+  app.post('/api/admin/ecommerce/products', requireAdmin, jsonParser, async (req, res) => {
     const store = loadEcommerceStore(DATA_DIR);
     const existingIdx = req.body?.id ? store.products.findIndex((p) => p.id === String(req.body.id)) : -1;
     const nextProd = sanitizeProduct(req.body || {}, existingIdx >= 0 ? store.products[existingIdx] : undefined);
@@ -5230,17 +5337,17 @@ async function startServer() {
       store.products.unshift(nextProd);
     }
     saveEcommerceStore(DATA_DIR, store);
-    scheduleExternalDbSync();
-    res.json(buildAdminEcommercePayload(store));
+    const dbSync = await flushExternalDbSyncNow();
+    res.json({ ...buildAdminEcommercePayload(store), dbSync });
   });
 
-  app.delete('/api/admin/ecommerce/products/:id', requireAdmin, (req, res) => {
+  app.delete('/api/admin/ecommerce/products/:id', requireAdmin, async (req, res) => {
     const id = String(req.params.id || '').trim();
     const store = loadEcommerceStore(DATA_DIR);
     store.products = store.products.filter((p) => p.id !== id);
     saveEcommerceStore(DATA_DIR, store);
-    scheduleExternalDbSync();
-    res.json(buildAdminEcommercePayload(store));
+    const dbSync = await flushExternalDbSyncNow();
+    res.json({ ...buildAdminEcommercePayload(store), dbSync });
   });
 
   app.put('/api/admin/ecommerce/orders/:id', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
@@ -5377,7 +5484,7 @@ async function startServer() {
   });
 
   // --- World Currencies & Daily Live Exchange Rate Sync ---
-  app.put('/api/admin/ecommerce/currencies', requireAdmin, jsonParser, (req, res) => {
+  app.put('/api/admin/ecommerce/currencies', requireAdmin, jsonParser, async (req, res) => {
     try {
       const store = loadEcommerceStore(DATA_DIR);
       const prevDefaultCode = String(store.rules?.currencyCode || 'USD').trim().toUpperCase();
@@ -5440,9 +5547,10 @@ async function startServer() {
       }
 
       saveEcommerceStore(DATA_DIR, store);
-      scheduleExternalDbSync();
+      const dbSync = await flushExternalDbSyncNow();
       res.json({
         ...buildAdminEcommercePayload(store),
+        dbSync,
         convertedPrices,
         convertedCount,
         previousDefaultCode: prevDefaultCode,
@@ -5454,7 +5562,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/admin/ecommerce/currencies/convert-now', requireAdmin, jsonParser, (req, res) => {
+  app.post('/api/admin/ecommerce/currencies/convert-now', requireAdmin, jsonParser, async (req, res) => {
     try {
       const store = loadEcommerceStore(DATA_DIR);
       const fromCode = String(req.body?.fromCurrencyCode || '').trim().toUpperCase();
@@ -5476,7 +5584,7 @@ async function startServer() {
         currencySymbol: targetCur.symbol,
       };
       saveEcommerceStore(DATA_DIR, store);
-      scheduleExternalDbSync();
+      const dbSync = await flushExternalDbSyncNow();
       logSystemError(
         'info',
         'admin',
@@ -5485,6 +5593,7 @@ async function startServer() {
       );
       res.json({
         ...buildAdminEcommercePayload(store),
+        dbSync,
         convertedPrices: true,
         convertedCount: conv.convertedCount,
         previousDefaultCode: fromCode,
@@ -5506,13 +5615,14 @@ async function startServer() {
         });
         return;
       }
-      scheduleExternalDbSync();
+      const dbSync = await flushExternalDbSyncNow();
       res.json({
         syncResult: {
           ok: true,
           source: result.source,
           updatedCount: result.updatedCount,
         },
+        dbSync,
         ...buildAdminEcommercePayload(result.store),
       });
     } catch (err: any) {
@@ -5958,7 +6068,7 @@ async function startServer() {
           console.log(`[DB Restore] Restored ${cmsItems.size} CMS pages/posts from ${engine.toUpperCase()}`);
         }
 
-        // 1d. E-commerce store (rules, default currency, plans, products, currencies, orders, entitlements)
+        // 1d. E-commerce store (rules, default currency, fxSync, plans, products, currencies, orders, entitlements)
         if (loaded.ecommerce) {
           const eco = loadEcommerceStore(DATA_DIR);
           const dbEco = loaded.ecommerce;
@@ -5966,12 +6076,15 @@ async function startServer() {
           const dbDefCode = String(dbEco.rules?.currencyCode || 'USD').toUpperCase();
           const shouldRestoreEco =
             !hadEcoFileAtBoot ||
-            (dbEco.maxUpdatedAt > Number(eco.updatedAt || 0)) ||
+            dbEco.maxUpdatedAt >= Number(eco.updatedAt || 0) ||
             (localDefCode === 'USD' && dbDefCode !== 'USD');
 
           if (shouldRestoreEco) {
             if (dbEco.rules) {
               eco.rules = sanitizeRules(dbEco.rules, eco.rules);
+              if (dbEco.rules.fxSync && typeof dbEco.rules.fxSync === 'object') {
+                eco.fxSync = sanitizeFxSync(dbEco.rules.fxSync);
+              }
             }
             if (Array.isArray(dbEco.plans) && dbEco.plans.length > 0) {
               eco.plans = dbEco.plans.map((p: any) => sanitizePlan(p)).sort((a, b) => a.sortOrder - b.sortOrder);
@@ -5988,7 +6101,8 @@ async function startServer() {
             if (dbEco.entitlements && Object.keys(dbEco.entitlements).length > 0) {
               eco.entitlements = dbEco.entitlements as any;
             }
-            saveEcommerceStore(DATA_DIR, eco);
+            eco.updatedAt = dbEco.maxUpdatedAt || Date.now();
+            saveEcommerceStore(DATA_DIR, eco, { preserveUpdatedAt: true });
             console.log(`[DB Restore] Restored store catalog, currencies & orders from ${engine.toUpperCase()} (default: ${eco.rules.currencyCode})`);
           }
         }
@@ -6085,11 +6199,12 @@ async function startServer() {
         console.warn(`[DB Restore] Non-fatal restore warning: ${restoreErr?.message || restoreErr}`);
       }
 
-      // STEP 2: Seed/mirror schema to external DB ONLY when it's empty or after restore preserved saved records.
+      // STEP 2: Seed/mirror schema to external DB ONLY when the database is brand-new / empty.
+      // Never overwrite an already-populated database with bundled Git JSON files after import/redeploy.
       try {
         const syncStore = loadDbSyncStore(DATA_DIR);
         const match = syncStore.targets.find((t) => t.engine === engine && t.enabled);
-        if (match && (!dbStateHasData || hadSiteConfigAtBoot || hadEcoFileAtBoot || hadDbSyncAtBoot || hadFailoverAtBoot)) {
+        if (match && !dbStateHasData) {
           await runMultiTargetSync({
             store: syncStore,
             ctx: buildExportContext(),
@@ -6112,7 +6227,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `Yadvi Galaxy server running on http://localhost:${PORT} (mode: ${serveProduction ? 'production/dist' : 'dev/vite'}, 30-day auto-delete active)`
+      `Yadvi Galaxy server running on http://localhost:${PORT} (mode: ${serveProduction ? 'production/dist' : 'dev/vite'}, Wallet auto-delete active)`
     );
   });
 }

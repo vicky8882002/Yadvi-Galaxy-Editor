@@ -106,11 +106,11 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
     tab: 'vault',
     defaultSlug: 'vault',
     path: '/vault',
-    label: '30-Day Cloud Vault',
-    shortDesc: 'Share expiring 30-day links & QR codes to 10 free cloud drives.',
-    title: '30-Day Cloud Vault & Free Drive Sharing | Yadvi Galaxy',
+    label: 'Wallet',
+    shortDesc: 'Share expiring Wallet links & QR codes to 10 free cloud drives.',
+    title: 'Wallet & Free Drive Sharing | Yadvi Galaxy',
     description:
-      'Manage your temporarily saved exports, generate expiring 30-day QR share links, and send files to Google Drive, OneDrive, Dropbox, MEGA, and more.',
+      'Manage your temporarily saved exports, generate expiring Wallet QR share links, and send files to Google Drive, OneDrive, Dropbox, MEGA, and more.',
   },
 ];
 
@@ -244,7 +244,7 @@ export function resolveRoute(
       canonicalPath: '/admin',
       title: 'Admin Dashboard | Yadvi Galaxy',
       description:
-        'Site administration, branding, Google Ads placements, customer profiles, 30-day vault files, and error logs.',
+        'Site administration, branding, Google Ads placements, customer profiles, Wallet files, and error logs.',
       keywords: 'admin',
       heading: 'Admin Dashboard',
       breadcrumbs: [
@@ -325,7 +325,7 @@ export function resolveRoute(
         tab: 'terms-and-conditions',
         title: 'Terms & Conditions | Yadvi Galaxy',
         description:
-          'Terms of service including 30-day automatic file deletion with no recovery and copyright/piracy takedown rules.',
+          'Terms of service including Wallet automatic file deletion with no recovery and copyright/piracy takedown rules.',
         keywords: 'terms and conditions, 30 day auto deletion, copyright policy, yadvi galaxy',
         heading: 'Terms & Conditions',
       },
@@ -438,7 +438,7 @@ export function resolveRoute(
         canonicalPath: `/${convBase}/${cat.id}`,
         title: `${cat.shortLabel} Converters | Yadvi Galaxy`,
         description: trimToLen(
-          `${cat.summary} Fast online tools with 30-day auto-delete and free cloud drive sharing on Yadvi Galaxy.`,
+          `${cat.summary} Fast online tools with private Wallet auto-delete and free cloud drive sharing on Yadvi Galaxy.`,
           160
         ),
         keywords: `${cat.shortLabel.toLowerCase()}, ${cat.label.toLowerCase()}, online converter`,
@@ -471,7 +471,7 @@ export function resolveRoute(
       const description =
         ov?.seoDescription?.trim() ||
         trimToLen(
-          `Convert ${effTitle} (${item.from} to ${item.to}) online. ${effDesc} Files auto-delete after 30 days with free cloud drive sharing.`,
+          `Convert ${effTitle} (${item.from} to ${item.to}) online. ${effDesc} Saved in your Wallet with free cloud drive sharing.`,
           160
         );
       return {
@@ -579,7 +579,7 @@ export function getAllSeoRoutes(
       priority: '0.4',
       changefreq: 'monthly',
       title: 'Terms & Conditions | Yadvi Galaxy',
-      description: 'Terms of service, 30-day automatic file deletion, and copyright takedown rules.',
+      description: 'Terms of service, Wallet automatic file deletion, and copyright takedown rules.',
     },
     {
       path: '/refund-policy',

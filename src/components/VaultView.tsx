@@ -41,10 +41,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
           <Lock className="w-5 h-5" />
         </div>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-slate-100">
-          Your 30-day cloud vault
+          Your Wallet
         </h1>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
-          Sign in to temporarily store edited PDFs, Word documents, and images on the server for up to 30 days. Share directly with free cloud drives, then every file is permanently deleted automatically.
+          Sign in to temporarily store edited PDFs, Word documents, and images in your Wallet (kept for up to 30 days). Share directly with free cloud drives, then every file is permanently deleted automatically.
         </p>
         <button
           type="button"
@@ -92,7 +92,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            30-day file vault
+            Wallet
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
             Signed in as <span className="font-medium text-slate-800 dark:text-slate-200">{user.email}</span> · Server automatically purges every file 30 days after upload.
@@ -119,10 +119,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/50 p-12 text-center">
           <FolderOpen className="w-9 h-9 text-slate-400 mx-auto mb-3" />
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            No active files in your vault
+            No active files in your Wallet
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Edit a PDF, create a Word document, convert a file, or export resized images and choose &ldquo;Share to Free Drives&rdquo; to keep a temporary 30-day copy here.
+            Edit a PDF, create a Word document, convert a file, or export resized images and choose &ldquo;Share to Free Drives&rdquo; to keep a temporary copy in your Wallet.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2.5">
             <button
