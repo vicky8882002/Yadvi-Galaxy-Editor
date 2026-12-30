@@ -695,7 +695,7 @@ export default function App() {
 
   return (
     <div className={`min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 ${tab !== 'admin' ? 'pb-[60px] md:pb-0' : ''}`}>
-      {/* Editable Top Utility Bar: Welcome/Offer Note, Google Translate, Currency Switcher, Cart & Sign In */}
+      {/* Editable Top Utility Bar: Welcome/Offer Note, Google Translate, Currency Switcher, Cart & Theme Mode */}
       {tab !== 'admin' && siteConfig.topBarConfig && (
         <TopUtilityBar
           config={siteConfig.topBarConfig}
@@ -707,17 +707,8 @@ export default function App() {
             handleNavigate('store');
             setOpenCartSignal((n) => n + 1);
           }}
-          isAuthenticated={Boolean(user)}
-          userName={user?.name}
-          onOpenAuth={() => {
-            if (user) {
-              handleNavigate('vault');
-            } else {
-              setAuthReason(undefined);
-              setPendingAction(null);
-              setAuthModalOpen(true);
-            }
-          }}
+          themeMode={themeMode}
+          onChangeTheme={setThemeMode}
           onNavigateUrl={(url) => {
             const r = resolveRoute(url, siteConfig.toolOverrides, cmsItems);
             handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
@@ -892,14 +883,8 @@ export default function App() {
             })()}
           </nav>
 
-          {/* Zone 3: Theme Switcher (Light / Dim / Dark) + Pricing shortcut + Account Action */}
+          {/* Zone 3: Pricing shortcut + Account Action */}
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden lg:flex items-center">
-              <ThemeModeSwitcher mode={themeMode} onChange={setThemeMode} size="xs" />
-            </div>
-            <div className="hidden sm:flex lg:hidden items-center">
-              <ThemeModeSwitcher mode={themeMode} onChange={setThemeMode} size="xs" showLabels={false} />
-            </div>
             {monetizationRules?.enableStorePage !== false && (
               <a
                 href="/pricing"
