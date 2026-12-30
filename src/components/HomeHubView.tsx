@@ -7,8 +7,6 @@ import {
   Maximize2,
   Clock,
   ArrowRight,
-  Sun,
-  Moon,
   ChevronRight,
   UserCheck,
 } from 'lucide-react';
@@ -17,14 +15,15 @@ import { getTabHref } from '../data/routes';
 import { FREE_CLOUD_DRIVES } from '../data/cloudDrives';
 import { GOOGLE_FONTS } from '../data/googleFonts';
 import { AdUnitSlot } from './AdUnitSlot';
+import { ThemeModeSwitcher, type ThemeMode } from './ThemeModeSwitcher';
 import { resolveSslUrl } from '../lib/ssl';
 import { getEffectiveToolMeta } from '../data/defaultHeaderMenu';
 import type { AppTab, SiteConfig } from '../types';
 
 interface HomeHubViewProps {
-  darkMode: boolean;
+  themeMode: ThemeMode;
   siteConfig: SiteConfig;
-  onToggleDark: () => void;
+  onChangeTheme: (mode: ThemeMode) => void;
   onNavigate: (tab: AppTab, category?: ConverterCategoryId, toolId?: string | null) => void;
 }
 
@@ -91,9 +90,9 @@ const PRIMARY_TOOLS = [
 ];
 
 export const HomeHubView: React.FC<HomeHubViewProps> = ({
-  darkMode,
+  themeMode,
   siteConfig,
-  onToggleDark,
+  onChangeTheme,
   onNavigate,
 }) => {
   const heroImg =
@@ -139,16 +138,9 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
               </div>
             </div>
 
-            <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
+            <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
               <span>Account required only when downloading or sharing</span>
-              <button
-                type="button"
-                onClick={onToggleDark}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium whitespace-nowrap cursor-pointer"
-              >
-                {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-                {darkMode ? 'Light mode' : 'Dark mode'}
-              </button>
+              <ThemeModeSwitcher mode={themeMode} onChange={onChangeTheme} size="xs" />
             </div>
           </div>
 

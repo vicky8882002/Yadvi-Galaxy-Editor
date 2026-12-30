@@ -118,20 +118,6 @@ export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
     visible: true,
     children: [],
   },
-  {
-    id: 'nav-admin',
-    label: 'Admin',
-    url: '/admin',
-    icon: 'ShieldCheck',
-    color: '',
-    activeColor: '',
-    fontFamily: '',
-    fontSize: 14,
-    fontWeight: 500,
-    openInNewTab: false,
-    visible: true,
-    children: [],
-  },
 ];
 
 export const MENU_ICON_OPTIONS = [

@@ -9,6 +9,27 @@
 
   html {
     font-family: var(--font-sans);
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  /* Dim light mode: softer twilight slate palette instead of deep pitch-black dark mode */
+  html.dim {
+    color-scheme: dark;
+    --color-slate-950: #222b38;
+    --color-slate-900: #2a3444;
+    --color-slate-800: #374457;
+    --color-slate-700: #4a5970;
+    --color-slate-600: #6b7c93;
+    --color-slate-500: #8b9bb2;
+    --color-slate-400: #b1bfd1;
+    --color-slate-300: #cfdae8;
+    --color-slate-200: #dfe7f1;
+    --color-slate-100: #eef2f7;
+    --color-slate-50: #f6f8fb;
   }
 
   body {
