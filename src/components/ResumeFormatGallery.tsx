@@ -33,6 +33,7 @@ import type {
 interface ResumeFormatGalleryProps {
   activeFormatId: string;
   userData?: ResumeData;
+  photoEnabled?: boolean;
   activeColor?: string;
   onSelectFormat: (
     format: ResumeFormatSpec,
@@ -125,17 +126,18 @@ function resolvePreviewStyle(
 interface MiniResumePreviewProps {
   fmt: ResumeFormatSpec;
   previewData: ResumeData;
+  forceShowPhoto?: boolean;
   overridePalette: ResumeColorPalette | null;
   overrideCustomHex: string | null;
   cardWidth: number;
 }
 
 const MiniResumePreview: React.FC<MiniResumePreviewProps> = React.memo(
-  ({ fmt, previewData, overridePalette, overrideCustomHex, cardWidth }) => {
-    const style = useMemo(
-      () => resolvePreviewStyle(fmt, overridePalette, overrideCustomHex),
-      [fmt, overridePalette, overrideCustomHex]
-    );
+  ({ fmt, previewData, forceShowPhoto, overridePalette, overrideCustomHex, cardWidth }) => {
+    const style = useMemo(() => {
+      const base = resolvePreviewStyle(fmt, overridePalette, overrideCustomHex);
+      return forceShowPhoto === undefined ? base : { ...base, showPhoto: forceShowPhoto };
+    }, [fmt, forceShowPhoto, overridePalette, overrideCustomHex]);
     const layout = useMemo(() => buildDefaultLayoutForType(fmt.layoutType), [fmt.layoutType]);
     const zoom = Math.max(0.12, Math.min(0.45, cardWidth / 794));
 
@@ -160,6 +162,7 @@ MiniResumePreview.displayName = 'MiniResumePreview';
 export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
   activeFormatId,
   userData,
+  photoEnabled,
   onSelectFormat,
   onQuickColorChange,
 }) => {
@@ -413,10 +416,10 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
       <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
         {filtered.length} unique layout{filtered.length === 1 ? '' : 's'} ·{' '}
         {useMyData
-          ? userData?.basics.photoDataUrl
-            ? 'Showing your uploaded photo'
-            : 'No photo uploaded — photo space hidden cleanly'
-          : 'Sample preview photo shown · Upload yours in Edit or toolbar'}
+          ? photoEnabled === false || !userData?.basics.photoDataUrl
+            ? 'Profile photo disabled — hidden cleanly'
+            : 'Showing your active resume photo'
+          : 'Demo headshot shown · Replace or untick anytime'}
       </div>
 
       {/* Live Preview Image Grid */}
@@ -448,6 +451,7 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
                 <MiniResumePreview
                   fmt={fmt}
                   previewData={previewData}
+                  forceShowPhoto={useMyData ? Boolean(photoEnabled !== false && userData?.basics.photoDataUrl) : undefined}
                   overridePalette={activePalette}
                   overrideCustomHex={customHex}
                   cardWidth={cardWidth}
@@ -606,7 +610,14 @@ export const ResumeFormatGallery: React.FC<ResumeFormatGalleryProps> = ({
                 <ResumeCanvas
                   data={previewData}
                   layout={buildDefaultLayoutForType(previewFormat.layoutType)}
-                  style={resolvePreviewStyle(previewFormat, activePalette, customHex)}
+                  style={
+                    useMyData
+                      ? {
+                          ...resolvePreviewStyle(previewFormat, activePalette, customHex),
+                          showPhoto: Boolean(photoEnabled !== false && userData?.basics.photoDataUrl),
+                        }
+                      : resolvePreviewStyle(previewFormat, activePalette, customHex)
+                  }
                   zoom={typeof window !== 'undefined' && window.innerWidth < 680 ? 340 / 794 : 640 / 794}
                   previewOnly
                 />

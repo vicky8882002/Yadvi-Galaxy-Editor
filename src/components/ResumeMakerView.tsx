@@ -31,6 +31,7 @@ import {
   Edit3,
   Import,
 } from 'lucide-react';
+import samplePortraitUrl from '../assets/images/resume_sample_portrait_1798653082183.jpg';
 import {
   DEFAULT_RESUME_DATA,
   DEFAULT_SECTION_TITLES,
@@ -86,6 +87,25 @@ import type {
 } from '../types/resume';
 
 const DRAFT_STORAGE_KEY = 'yadvi-galaxy-resume-draft-v1';
+const PHOTO_DISABLED_KEY = 'yadvi-galaxy-resume-photo-disabled';
+
+function readPhotoDisabledFlag(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(PHOTO_DISABLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePhotoDisabledFlag(disabled: boolean) {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(PHOTO_DISABLED_KEY, disabled ? '1' : '0');
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface ResumeMakerViewProps {
   onProtectedExport: (
@@ -106,17 +126,27 @@ function uid(prefix: string): string {
 
 function loadInitialSnapshot(): ResumeDocumentSnapshot {
   const defaultFmt = RESUME_FORMATS[0];
+  const photoDisabled = readPhotoDisabledFlag();
+  const defaultData = structuredClone(DEFAULT_RESUME_DATA);
+  defaultData.basics.photoDataUrl = samplePortraitUrl;
   const fallback: ResumeDocumentSnapshot = {
-    data: structuredClone(DEFAULT_RESUME_DATA),
+    data: defaultData,
     layout: buildDefaultLayoutForType(defaultFmt.layoutType),
     formatId: defaultFmt.id,
-    style: buildStyleFromFormat(defaultFmt),
+    style: buildStyleFromFormat(defaultFmt, { showPhoto: !photoDisabled }),
   };
   try {
     const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     if (!parsed?.data?.basics || !parsed?.style) return fallback;
+    const savedPhoto = String(parsed.data.basics?.photoDataUrl || '').trim();
+    const resolvedPhoto = savedPhoto || (photoDisabled ? '' : samplePortraitUrl);
+    const resolvedShowPhoto = photoDisabled
+      ? false
+      : savedPhoto
+        ? parsed.style?.showPhoto !== false
+        : true;
     return {
       data: {
         ...structuredClone(DEFAULT_RESUME_DATA),
@@ -124,6 +154,7 @@ function loadInitialSnapshot(): ResumeDocumentSnapshot {
         basics: {
           ...structuredClone(DEFAULT_RESUME_DATA.basics),
           ...(parsed.data.basics || {}),
+          photoDataUrl: resolvedPhoto,
           links: Array.isArray(parsed.data.basics?.links) ? parsed.data.basics.links : [],
         },
         sectionTitles: {
@@ -133,7 +164,7 @@ function loadInitialSnapshot(): ResumeDocumentSnapshot {
       },
       layout: parsed.layout || fallback.layout,
       formatId: typeof parsed.formatId === 'string' ? parsed.formatId : fallback.formatId,
-      style: { ...fallback.style, ...(parsed.style || {}) },
+      style: { ...fallback.style, ...(parsed.style || {}), showPhoto: resolvedShowPhoto },
     };
   } catch {
     return fallback;
@@ -267,7 +298,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
     setFormatId(fmt.id);
     let nextStyle = buildStyleFromFormat(fmt, {
       paperSize: style.paperSize,
-      showPhoto: Boolean(data.basics.photoDataUrl),
+      showPhoto: Boolean(style.showPhoto && data.basics.photoDataUrl),
       photoSizePx: style.photoSizePx,
       photoFocusY: style.photoFocusY,
       showIcons: style.showIcons,
@@ -338,6 +369,24 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
     }));
   };
 
+  const handleTogglePhoto = (enabled: boolean) => {
+    pushHistory();
+    writePhotoDisabledFlag(!enabled);
+    if (enabled && !data.basics.photoDataUrl) {
+      setData((d) => ({ ...d, basics: { ...d.basics, photoDataUrl: samplePortraitUrl } }));
+    }
+    setStyle((s) => ({ ...s, showPhoto: enabled }));
+    showToast(enabled ? 'Profile photo enabled.' : 'Profile photo disabled — hidden cleanly.');
+  };
+
+  const handleUseDemoPhoto = () => {
+    pushHistory();
+    writePhotoDisabledFlag(false);
+    setData((d) => ({ ...d, basics: { ...d.basics, photoDataUrl: samplePortraitUrl } }));
+    setStyle((s) => ({ ...s, showPhoto: true }));
+    showToast('Demo profile photo restored.');
+  };
+
   const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -345,11 +394,12 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
     try {
       const dataUrl = await compressPhotoToDataUrl(file, 640);
       pushHistory();
+      writePhotoDisabledFlag(false);
       setData((d) => ({ ...d, basics: { ...d.basics, photoDataUrl: dataUrl } }));
       setStyle((s) => ({ ...s, showPhoto: true }));
       setOpenAccordion('photo');
       if (studioTab !== 'content') setStudioTab('content');
-      showToast('Profile photo added — included in your resume & exports.');
+      showToast('Profile photo replaced — included in your resume & exports.');
     } catch (err: any) {
       showToast(err?.message || 'Could not load that image.');
     }
@@ -494,12 +544,15 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
 
   const handleResetDemo = () => {
     pushHistory();
+    writePhotoDisabledFlag(false);
     const fmt = RESUME_FORMATS[0];
-    setData(structuredClone(DEFAULT_RESUME_DATA));
+    const nextData = structuredClone(DEFAULT_RESUME_DATA);
+    nextData.basics.photoDataUrl = samplePortraitUrl;
+    setData(nextData);
     setLayout(buildDefaultLayoutForType(fmt.layoutType));
     setFormatId(fmt.id);
-    setStyle(buildStyleFromFormat(fmt));
-    showToast('Reset to sample resume.');
+    setStyle(buildStyleFromFormat(fmt, { showPhoto: true }));
+    showToast('Reset to sample resume with demo photo.');
   };
 
   const inputCls =
@@ -532,59 +585,71 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
 
   const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
 
+  const isDemoPhoto = Boolean(data.basics.photoDataUrl && data.basics.photoDataUrl === samplePortraitUrl);
+
   const renderContentTab = () => (
     <div className="space-y-3">
-      {/* Always-Visible Optional Profile Photo Card */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 flex items-center gap-3">
-        <div className="w-12 h-12 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
-          {data.basics.photoDataUrl ? (
-            <img
-              src={data.basics.photoDataUrl}
-              alt={data.basics.fullName || 'Profile photo'}
-              className="w-full h-full object-cover"
-              style={{ objectPosition: `50% ${style.photoFocusY ?? 25}%` }}
-            />
-          ) : (
-            <Camera className="w-5 h-5 text-slate-400" />
-          )}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-            {data.basics.photoDataUrl ? 'Profile photo added' : 'Optional profile photo'}
+      {/* Always-Visible Demo/Uploaded Profile Photo Card */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+        <div className="flex items-center gap-3">
+          <div className="w-14 h-14 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+            {style.showPhoto && data.basics.photoDataUrl ? (
+              <img
+                src={data.basics.photoDataUrl}
+                alt={data.basics.fullName || 'Profile photo'}
+                className="w-full h-full object-cover"
+                style={{ objectPosition: `50% ${style.photoFocusY ?? 25}%` }}
+              />
+            ) : (
+              <Camera className="w-5 h-5 text-slate-400" />
+            )}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-            {data.basics.photoDataUrl
-              ? style.showPhoto
-                ? 'Included in resume & PDF/Word exports.'
-                : 'Hidden right now — toggle on to export.'
-              : 'Not added — photo slot stays cleanly hidden.'}
+          <div className="min-w-0 flex-1 space-y-1">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(style.showPhoto)}
+                onChange={(e) => handleTogglePhoto(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-rose-600 accent-rose-600 cursor-pointer"
+              />
+              <span>Include profile photo</span>
+            </label>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              {!style.showPhoto
+                ? 'Disabled — photo is completely hidden in resume & exports.'
+                : isDemoPhoto
+                  ? 'Showing demo headshot. Replace with your own photo.'
+                  : 'Using your uploaded photo in resume & PDF/Word exports.'}
+            </div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => photoInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-200 text-white dark:text-slate-900 text-[11px] font-semibold whitespace-nowrap cursor-pointer min-h-[38px]"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px]"
           >
-            <Camera className="w-3.5 h-3.5" />
-            <span>{data.basics.photoDataUrl ? 'Change' : 'Upload'}</span>
+            <Upload className="w-3.5 h-3.5" />
+            <span>{isDemoPhoto || !data.basics.photoDataUrl ? 'Upload / Replace Photo' : 'Replace Photo'}</span>
           </button>
-          {data.basics.photoDataUrl && (
+          {!isDemoPhoto && (
             <button
               type="button"
-              onClick={() => {
-                pushHistory();
-                updateBasics({ photoDataUrl: '' });
-                setStyle((s) => ({ ...s, showPhoto: false }));
-                showToast('Photo removed — resume reflowed cleanly.');
-              }}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer min-h-[38px]"
-              aria-label="Remove profile photo"
-              title="Remove photo"
+              onClick={handleUseDemoPhoto}
+              className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer min-h-[40px]"
+              title="Restore default demo headshot"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              Demo Pic
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setOpenAccordion(openAccordion === 'photo' ? '' : 'photo')}
+            className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap cursor-pointer min-h-[40px]"
+          >
+            Frame
+          </button>
         </div>
       </div>
 
@@ -704,11 +769,11 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={style.showPhoto}
-                  onChange={(e) => setStyle((s) => ({ ...s, showPhoto: e.target.checked }))}
-                  className="rounded border-slate-300 text-rose-600"
+                  checked={Boolean(style.showPhoto)}
+                  onChange={(e) => handleTogglePhoto(e.target.checked)}
+                  className="rounded border-slate-300 text-rose-600 accent-rose-600"
                 />
-                Show photo in resume
+                Include photo in resume
               </label>
               <div className="flex items-center gap-1.5">
                 <button
@@ -717,20 +782,15 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold cursor-pointer"
                 >
                   <Camera className="w-3.5 h-3.5" />
-                  {data.basics.photoDataUrl ? 'Change' : 'Upload Photo'}
+                  Replace Photo
                 </button>
-                {data.basics.photoDataUrl && (
+                {!isDemoPhoto && (
                   <button
                     type="button"
-                    onClick={() => {
-                      pushHistory();
-                      updateBasics({ photoDataUrl: '' });
-                      setStyle((s) => ({ ...s, showPhoto: false }));
-                    }}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer"
-                    aria-label="Remove photo"
+                    onClick={handleUseDemoPhoto}
+                    className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    Demo
                   </button>
                 )}
               </div>
@@ -740,12 +800,19 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               <label className={labelCls}>Or paste image URL</label>
               <input
                 className={inputCls}
-                value={data.basics.photoDataUrl.startsWith('data:') ? '' : data.basics.photoDataUrl}
+                value={
+                  !data.basics.photoDataUrl ||
+                  data.basics.photoDataUrl.startsWith('data:') ||
+                  data.basics.photoDataUrl === samplePortraitUrl
+                    ? ''
+                    : data.basics.photoDataUrl
+                }
                 onChange={(e) => {
                   const v = e.target.value.trim();
                   if (!v || /^https?:\/\//i.test(v)) {
-                    updateBasics({ photoDataUrl: v });
-                    if (v) setStyle((s) => ({ ...s, showPhoto: true }));
+                    writePhotoDisabledFlag(false);
+                    updateBasics({ photoDataUrl: v || samplePortraitUrl });
+                    setStyle((s) => ({ ...s, showPhoto: true }));
                   }
                 }}
                 placeholder="https://example.com/headshot.jpg"
@@ -1602,15 +1669,12 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
           <button
             type="button"
             onClick={() => photoInputRef.current?.click()}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-              data.basics.photoDataUrl
-                ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-            title={data.basics.photoDataUrl ? 'Change profile photo' : 'Upload optional profile photo'}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+            title="Upload or replace your profile photo"
           >
-            <Camera className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{data.basics.photoDataUrl ? 'Change Photo' : 'Add Photo'}</span>
+            <Camera className="w-3.5 h-3.5 shrink-0" />
+            <span className="sm:hidden">Photo</span>
+            <span className="hidden sm:inline">{isDemoPhoto ? 'Upload Photo' : 'Replace Photo'}</span>
           </button>
           <button
             type="button"
@@ -1708,6 +1772,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 <ResumeFormatGallery
                   activeFormatId={formatId}
                   userData={data}
+                  photoEnabled={style.showPhoto}
                   onSelectFormat={handleSelectFormat}
                   onQuickColorChange={handleQuickColorChange}
                 />
@@ -1722,6 +1787,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 <ResumeFormatGallery
                   activeFormatId={formatId}
                   userData={data}
+                  photoEnabled={style.showPhoto}
                   onSelectFormat={handleSelectFormat}
                   onQuickColorChange={handleQuickColorChange}
                 />
@@ -1769,6 +1835,16 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               aria-label="Zoom in"
             >
               <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer whitespace-nowrap"
+              title="Upload or replace profile photo"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Photo</span>
             </button>
           </div>
 
