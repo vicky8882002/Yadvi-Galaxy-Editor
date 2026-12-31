@@ -526,13 +526,44 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
   const applyImport = (mode: 'replace' | 'merge') => {
     if (!importPreview) return;
     pushHistory();
+    const incomingCustomIds = (importPreview.data.customSections || []).map((cs) => cs.id);
     if (mode === 'replace') {
-      setData(importPreview.data);
-      if (importPreview.layout) setLayout(importPreview.layout);
+      const nextData = {
+        ...importPreview.data,
+        basics: {
+          ...importPreview.data.basics,
+          photoDataUrl: importPreview.data.basics.photoDataUrl || data.basics.photoDataUrl,
+        },
+      };
+      setData(nextData);
+      if (importPreview.layout) {
+        setLayout(importPreview.layout);
+      } else {
+        setLayout((prev) => {
+          const existing = new Set([...prev.mainOrder, ...prev.sidebarOrder]);
+          const toAdd = incomingCustomIds.filter((id) => !existing.has(id));
+          if (toAdd.length === 0) return prev;
+          if (prev.sidebarOrder.length > 0) {
+            return { ...prev, sidebarOrder: [...prev.sidebarOrder, ...toAdd] };
+          }
+          return { ...prev, mainOrder: [...prev.mainOrder, ...toAdd] };
+        });
+      }
       if (importPreview.formatId) setFormatId(importPreview.formatId);
       if (importPreview.style) setStyle(importPreview.style);
     } else {
       setData((prev) => mergeImportedResume(prev, importPreview.data));
+      if (incomingCustomIds.length > 0) {
+        setLayout((prev) => {
+          const existing = new Set([...prev.mainOrder, ...prev.sidebarOrder]);
+          const toAdd = incomingCustomIds.filter((id) => !existing.has(id));
+          if (toAdd.length === 0) return prev;
+          if (prev.sidebarOrder.length > 0) {
+            return { ...prev, sidebarOrder: [...prev.sidebarOrder, ...toAdd] };
+          }
+          return { ...prev, mainOrder: [...prev.mainOrder, ...toAdd] };
+        });
+      }
     }
     showToast(mode === 'replace' ? 'Resume replaced with imported data.' : 'Imported sections merged into your resume.');
     setImportPreview(null);

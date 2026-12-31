@@ -1687,7 +1687,8 @@ export async function convertPdfToDocxWithLayout(
   const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
 
-  const pdf = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+  const { openPdfDocumentSafely } = await import('./pdfEngine');
+  const pdf = await openPdfDocumentSafely(pdfBytes, pdfjsLib);
   const pages: ExtractedPdfPage[] = [];
   let tableCount = 0;
   let coloredBoxCount = 0;

@@ -1,6 +1,12 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
 import { GOOGLE_FONTS, loadGoogleFont } from '../data/googleFonts';
+
+if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+}
 
 export interface DetectedFont {
   rawName: string;
@@ -103,7 +109,14 @@ export function matchDocumentFont(rawName: string): DetectedFont {
 
 export async function detectFontsFromPdf(pdfBytes: Uint8Array): Promise<DetectedFont[]> {
   try {
-    const pdf = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+    let pdf;
+    try {
+      pdf = await pdfjsLib.getDocument({ data: pdfBytes.slice(), stopAtErrors: false }).promise;
+    } catch {
+      const repaired = await PDFDocument.load(pdfBytes.slice(), { ignoreEncryption: true, throwOnInvalidObject: false });
+      const saved = await repaired.save({ useObjectStreams: false });
+      pdf = await pdfjsLib.getDocument({ data: saved.slice(), stopAtErrors: false }).promise;
+    }
     const seen = new Set<string>();
     const results: DetectedFont[] = [];
     const maxPages = Math.min(pdf.numPages, 5);

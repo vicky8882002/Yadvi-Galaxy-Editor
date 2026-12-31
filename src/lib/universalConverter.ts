@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import * as yaml from 'js-yaml';
 import PptxGenJS from 'pptxgenjs';
 import { PDFDocument, rgb, degrees } from 'pdf-lib';
-import { extractPdfTextByPage, imagesToPdf, plainTextToPdf, renderPdfToImages } from './pdfEngine';
+import { extractPdfTextByPage, imagesToPdf, loadPdfLibSafely, plainTextToPdf, renderPdfToImages } from './pdfEngine';
 import { convertPdfToDocxWithLayout, type PdfToDocxMode } from './pdfToDocx';
 import { blocksToCleanHtml, exportBlocksToDocx, exportTextPagesToDocx, parseDocxFile, wordBlocksToPdfBytes, type WordBlock } from './docEngine';
 import { bundleFilesAsZip, loadImageFromSrc } from './imageEngine';
@@ -658,7 +658,7 @@ export async function runUniversalConversion(
   }
 
   if (converterId === 'pdf-to-pdfa') {
-    const src = await PDFDocument.load(await first.arrayBuffer());
+    const src = await loadPdfLibSafely(new Uint8Array(await first.arrayBuffer()));
     src.setTitle(stem);
     src.setProducer('Yadvi Galaxy Archival PDF/A Prep');
     src.setCreator('Yadvi Galaxy');
@@ -1247,7 +1247,7 @@ export async function runUniversalConversion(
 export async function mergePdfFiles(files: File[]): Promise<ConversionResult> {
   const out = await PDFDocument.create();
   for (const f of files) {
-    const src = await PDFDocument.load(await f.arrayBuffer());
+    const src = await loadPdfLibSafely(new Uint8Array(await f.arrayBuffer()));
     const copied = await out.copyPages(src, src.getPageIndices());
     copied.forEach((p) => out.addPage(p));
   }
@@ -1261,7 +1261,7 @@ export async function mergePdfFiles(files: File[]): Promise<ConversionResult> {
 }
 
 export async function splitPdfFile(file: File, rangeText: string): Promise<ConversionResult> {
-  const src = await PDFDocument.load(await file.arrayBuffer());
+  const src = await loadPdfLibSafely(new Uint8Array(await file.arrayBuffer()));
   const total = src.getPageCount();
   const stem = baseName(file.name);
 
@@ -1331,7 +1331,7 @@ export async function compressPdfFile(file: File, qualityPercent: number): Promi
 }
 
 export async function rotatePdfFile(file: File, angle: 90 | 180 | 270): Promise<ConversionResult> {
-  const doc = await PDFDocument.load(await file.arrayBuffer());
+  const doc = await loadPdfLibSafely(new Uint8Array(await file.arrayBuffer()));
   doc.getPages().forEach((p) => {
     p.setRotation(degrees((p.getRotation().angle + angle) % 360));
   });
@@ -1413,7 +1413,7 @@ export async function watermarkPdfFile(
   await loadGoogleFont(fontFamily);
   if (document.fonts?.ready) await document.fonts.ready;
 
-  const doc = await PDFDocument.load(await file.arrayBuffer());
+  const doc = await loadPdfLibSafely(new Uint8Array(await file.arrayBuffer()));
   const canvas = document.createElement('canvas');
   canvas.width = 900;
   canvas.height = 900;
@@ -1452,7 +1452,7 @@ export async function addPageNumbersToPdf(
   await loadGoogleFont(fontFamily);
   if (document.fonts?.ready) await document.fonts.ready;
 
-  const doc = await PDFDocument.load(await file.arrayBuffer());
+  const doc = await loadPdfLibSafely(new Uint8Array(await file.arrayBuffer()));
   const pages = doc.getPages();
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];

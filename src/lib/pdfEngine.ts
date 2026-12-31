@@ -7,6 +7,110 @@ import { getPdfIconById } from '../data/pdfIcons';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
+/**
+ * Strips any accidental leading junk bytes before the %PDF- header (common in some downloaded PDFs).
+ */
+export function normalizePdfHeaderBytes(pdfBytes: Uint8Array): Uint8Array {
+  if (!pdfBytes || pdfBytes.length === 0) {
+    throw new Error('This PDF file is empty. Please upload a valid PDF file.');
+  }
+  const scanLen = Math.min(pdfBytes.length, 1024);
+  for (let i = 0; i <= scanLen - 5; i++) {
+    if (
+      pdfBytes[i] === 0x25 && // %
+      pdfBytes[i + 1] === 0x50 && // P
+      pdfBytes[i + 2] === 0x44 && // D
+      pdfBytes[i + 3] === 0x46 && // F
+      pdfBytes[i + 4] === 0x2d // -
+    ) {
+      return i === 0 ? pdfBytes : pdfBytes.slice(i);
+    }
+  }
+  return pdfBytes;
+}
+
+function hasPdfSignature(pdfBytes: Uint8Array): boolean {
+  const scanLen = Math.min(pdfBytes.length, 1024);
+  for (let i = 0; i <= scanLen - 5; i++) {
+    if (
+      pdfBytes[i] === 0x25 &&
+      pdfBytes[i + 1] === 0x50 &&
+      pdfBytes[i + 2] === 0x44 &&
+      pdfBytes[i + 3] === 0x46 &&
+      pdfBytes[i + 4] === 0x2d
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Loads a PDF into pdf-lib safely, handling leading junk bytes, non-standard xref tables, and encrypted flags.
+ */
+export async function loadPdfLibSafely(pdfBytes: Uint8Array): Promise<PDFDocument> {
+  const normalized = normalizePdfHeaderBytes(pdfBytes);
+  try {
+    return await PDFDocument.load(normalized.slice(), {
+      ignoreEncryption: true,
+      throwOnInvalidObject: false,
+    });
+  } catch (err: any) {
+    const msg = String(err?.message || err || '');
+    if (/password|encrypt/i.test(msg)) {
+      throw new Error('This PDF is password-protected. Unlock it first before converting or editing.');
+    }
+    if (!hasPdfSignature(normalized)) {
+      throw new Error('This file does not appear to be a valid PDF document (missing %PDF- header).');
+    }
+    throw new Error('This PDF has a damaged structure or invalid Root reference. Please re-save it using "Print to PDF" and try again.');
+  }
+}
+
+/**
+ * Opens a PDF document via pdf.js with automatic pdf-lib xref / Root catalog repair fallback.
+ * Fixes "Invalid Root reference." errors on PDFs with non-standard or slightly damaged trailers.
+ */
+export async function openPdfDocumentSafely(
+  pdfBytes: Uint8Array,
+  lib: typeof pdfjsLib = pdfjsLib
+) {
+  const normalized = normalizePdfHeaderBytes(pdfBytes);
+  if (!hasPdfSignature(normalized)) {
+    throw new Error('This file does not appear to be a valid PDF document (missing %PDF- header).');
+  }
+  try {
+    return await lib.getDocument({
+      data: normalized.slice(),
+      stopAtErrors: false,
+    }).promise;
+  } catch (firstErr: any) {
+    const firstMsg = String(firstErr?.message || firstErr || '');
+    if (/password/i.test(firstMsg) && !/root reference/i.test(firstMsg)) {
+      throw new Error('This PDF is password-protected. Unlock it first before converting or editing.');
+    }
+    // Attempt automatic xref & /Root catalog rebuild using pdf-lib
+    try {
+      const repairedDoc = await PDFDocument.load(normalized.slice(), {
+        ignoreEncryption: true,
+        throwOnInvalidObject: false,
+      });
+      const repairedBytes = await repairedDoc.save({ useObjectStreams: false });
+      return await lib.getDocument({
+        data: repairedBytes.slice(),
+        stopAtErrors: false,
+      }).promise;
+    } catch {
+      if (/root reference|invalid pdf|xref/i.test(firstMsg)) {
+        throw new Error(
+          'This PDF has a damaged xref/Root catalog ("Invalid Root reference"). Try opening it in Chrome/Edge, choosing Print → Save as PDF, and uploading the fresh copy.'
+        );
+      }
+      throw firstErr;
+    }
+  }
+}
+
 export interface PdfPageInfo {
   id: string;
   sourceIndex: number | null; // null = blank added page
@@ -98,9 +202,7 @@ export async function renderPdfBytesToPreviews(
   pdfBytes: Uint8Array,
   renderScale = 1.6
 ): Promise<PdfPageInfo[]> {
-  const copy = pdfBytes.slice();
-  const loadingTask = pdfjsLib.getDocument({ data: copy });
-  const pdf = await loadingTask.promise;
+  const pdf = await openPdfDocumentSafely(pdfBytes, pdfjsLib);
   const pages: PdfPageInfo[] = [];
 
   for (let i = 1; i <= pdf.numPages; i++) {
@@ -136,8 +238,7 @@ export async function renderPdfToImages(
   quality = 0.92
 ): Promise<Array<{ pageNumber: number; blob: Blob; dataUrl: string; width: number; height: number }>> {
   const scale = dpi / 72;
-  const copy = pdfBytes.slice();
-  const pdf = await pdfjsLib.getDocument({ data: copy }).promise;
+  const pdf = await openPdfDocumentSafely(pdfBytes, pdfjsLib);
   const out: Array<{ pageNumber: number; blob: Blob; dataUrl: string; width: number; height: number }> = [];
 
   for (let i = 1; i <= pdf.numPages; i++) {
@@ -172,33 +273,35 @@ export async function renderPdfToImages(
 }
 
 export async function extractPdfTextByPage(pdfBytes: Uint8Array): Promise<string[]> {
-  const copy = pdfBytes.slice();
-  const pdf = await pdfjsLib.getDocument({ data: copy }).promise;
+  const pdf = await openPdfDocumentSafely(pdfBytes, pdfjsLib);
   const result: string[] = [];
 
   for (let i = 1; i <= pdf.numPages; i++) {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
-    const lines = new Map<number, Array<{ x: number; str: string }>>();
+    const lines = new Map<number, Array<{ x: number; w: number; str: string }>>();
 
     for (const item of content.items as any[]) {
       if (typeof item.str !== 'string' || !item.str.trim()) continue;
-      const y = Math.round(item.transform[5] / 4) * 4;
+      const y = Math.round(item.transform[5] / 3.5) * 3.5;
       const x = item.transform[4];
+      const w = typeof item.width === 'number' ? item.width : 0;
       if (!lines.has(y)) lines.set(y, []);
-      lines.get(y)!.push({ x, str: item.str });
+      lines.get(y)!.push({ x, w, str: item.str });
     }
 
     const sortedYs = Array.from(lines.keys()).sort((a, b) => b - a);
-    const textLines = sortedYs.map((y) =>
-      lines
-        .get(y)!
-        .sort((a, b) => a.x - b.x)
-        .map((part) => part.str)
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-    );
+    const textLines = sortedYs.map((y) => {
+      const parts = lines.get(y)!.sort((a, b) => a.x - b.x);
+      let joined = '';
+      let prevEnd: number | null = null;
+      for (const part of parts) {
+        if (prevEnd !== null && part.x - prevEnd > 1.8) joined += ' ';
+        joined += part.str;
+        prevEnd = part.x + part.w;
+      }
+      return joined.replace(/\s+/g, ' ').trim();
+    });
     result.push(textLines.join('\n'));
   }
 
@@ -569,8 +672,7 @@ export async function extractPdfEditableTextElements(
   pdfBytes: Uint8Array,
   pages: PdfPageInfo[]
 ): Promise<PdfOverlayElement[]> {
-  const copy = pdfBytes.slice();
-  const pdf = await pdfjsLib.getDocument({ data: copy }).promise;
+  const pdf = await openPdfDocumentSafely(pdfBytes, pdfjsLib);
   const elements: PdfOverlayElement[] = [];
   const fontsToLoad = new Set<string>();
 
@@ -903,7 +1005,7 @@ export async function exportEditedPdf(params: {
 }): Promise<Uint8Array> {
   const { basePdfBytes, pages, elements, erasedRects = [], watermark = null } = params;
   const outDoc = await PDFDocument.create();
-  const srcDoc = basePdfBytes ? await PDFDocument.load(basePdfBytes.slice()) : null;
+  const srcDoc = basePdfBytes ? await loadPdfLibSafely(basePdfBytes) : null;
 
   // Ensure all Google Fonts & weights used in edited/added text elements & watermarks are loaded before canvas rasterization
   const uniqueFontWeights: Array<{ family: string; weight?: string }> = [];
