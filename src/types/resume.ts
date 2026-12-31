@@ -191,7 +191,17 @@ export type ResumeLayoutType =
   | 'sidebar-card-left'
   | 'color-block-top'
   | 'centered-split-bar'
-  | 'boxed-grid';
+  | 'boxed-grid'
+  | 'arch-header'
+  | 'sidebar-stripe-edge'
+  | 'floating-header-card'
+  | 'numbered-editorial'
+  | 'newspaper-two-col'
+  | 'corner-triangle'
+  | 'pill-header-strip'
+  | 'overlap-name-rail'
+  | 'right-accent-card'
+  | 'classic-academic';
 
 export type ResumeHeaderStyle =
   | 'left'

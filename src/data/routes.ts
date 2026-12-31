@@ -107,10 +107,10 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
     defaultSlug: 'converters',
     path: '/converters',
     label: 'All Converters',
-    shortDesc: 'Serial #1–72 converters across 10 menus: docs, media, OCR & utilities.',
-    title: 'All 72 File Converters & PDF Utilities | Yadvi Galaxy',
+    shortDesc: 'Serial #1–78 converters across 10 menus: docs, Sound & Music Studio, OCR & utilities.',
+    title: 'All 78 File Converters, Audio Tempo & PDF Utilities | Yadvi Galaxy',
     description:
-      'Convert PDF, Word, Excel, PowerPoint, images, HTML, Markdown, CSV, JSON, YAML, EPUB, MP3, WAV, GIF, TAR.GZ, and OCR searchable PDFs in 10 menus.',
+      'Convert PDF, Word, Excel, PowerPoint, images, HTML, Markdown, CSV, JSON, YAML, EPUB, MP3, WAV, OGG, M4A, FLAC, OPUS, ALAC, WMA, AC3, AIFF, M4R with tempo & pitch control, GIF, TAR.GZ, and OCR searchable PDFs in 10 menus.',
   },
   {
     id: 'vault',
@@ -125,9 +125,9 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
   },
 ];
 
-const HOME_TITLE = 'Yadvi Galaxy — Free ATS Resume Creator, Resume Editor, PDF Studio & 72 Converters';
+const HOME_TITLE = 'Yadvi Galaxy — Free ATS Resume Creator, Resume Editor, PDF Studio & 78 Converters';
 const HOME_DESCRIPTION =
-  'Create free ATS-ready resumes across unique layouts with live previews and custom colors, import existing resumes, edit PDFs & Word docs, remove backgrounds, resize images, and convert 72 formats.';
+  'Create free ATS-ready resumes across unique layouts with live previews and custom colors, import existing resumes, edit PDFs & Word docs, convert sound & music formats with tempo control, remove backgrounds, resize images, and convert 78 formats.';
 
 // Quick lookup maps
 const categoryById = new Map<ConverterCategoryId, ConverterCategory>();

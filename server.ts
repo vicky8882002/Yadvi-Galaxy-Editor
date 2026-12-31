@@ -2,12 +2,16 @@ import 'dotenv/config';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import cookieParser from 'cookie-parser';
+import { execFile } from 'child_process';
 import crypto from 'crypto';
 import dns from 'dns/promises';
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 import { getAllSeoRoutes, resolveRoute } from './src/data/routes.ts';
 import { DEFAULT_SITE_CONFIG } from './src/data/defaultSiteConfig.ts';
 import {
@@ -5117,6 +5121,229 @@ async function startServer() {
     }
     return false;
   };
+
+  const AUDIO_FORMAT_SPECS: Record<
+    string,
+    { ext: string; mime: string; args: (bitrate: string) => string[]; forcedFormat?: string }
+  > = {
+    mp3: { ext: 'mp3', mime: 'audio/mpeg', args: (br) => ['-c:a', 'libmp3lame', '-b:a', br] },
+    wav: { ext: 'wav', mime: 'audio/wav', args: () => ['-c:a', 'pcm_s16le'] },
+    ogg: { ext: 'ogg', mime: 'audio/ogg', args: (br) => ['-c:a', 'libvorbis', '-b:a', br] },
+    opus: { ext: 'opus', mime: 'audio/ogg', args: (br) => ['-c:a', 'libopus', '-b:a', br] },
+    m4a: { ext: 'm4a', mime: 'audio/mp4', args: (br) => ['-c:a', 'aac', '-b:a', br, '-movflags', '+faststart'] },
+    m4r: { ext: 'm4r', mime: 'audio/x-m4r', forcedFormat: 'ipod', args: (br) => ['-c:a', 'aac', '-b:a', br] },
+    flac: { ext: 'flac', mime: 'audio/flac', args: () => ['-c:a', 'flac'] },
+    alac: { ext: 'm4a', mime: 'audio/mp4', args: () => ['-c:a', 'alac', '-movflags', '+faststart'] },
+    wma: { ext: 'wma', mime: 'audio/x-ms-wma', args: (br) => ['-c:a', 'wmav2', '-b:a', br] },
+    ac3: { ext: 'ac3', mime: 'audio/ac3', args: (br) => ['-c:a', 'ac3', '-b:a', br] },
+    aiff: { ext: 'aiff', mime: 'audio/aiff', args: () => ['-c:a', 'pcm_s16le'] },
+  };
+
+  const buildAtempoChain = (tempo: number): string[] => {
+    const filters: string[] = [];
+    let rem = Math.max(0.25, Math.min(3.0, tempo));
+    while (rem < 0.5) {
+      filters.push('atempo=0.5');
+      rem /= 0.5;
+    }
+    while (rem > 2.0) {
+      filters.push('atempo=2.0');
+      rem /= 2.0;
+    }
+    if (Math.abs(rem - 1.0) > 0.005) {
+      filters.push(`atempo=${rem.toFixed(4)}`);
+    }
+    return filters;
+  };
+
+  const AUDIO_MAX_BYTES = 60 * 1024 * 1024;
+  app.post(
+    '/api/audio/process',
+    express.raw({ type: '*/*', limit: `${AUDIO_MAX_BYTES}b` }),
+    async (req, res) => {
+      const ip = req.ip || 'unknown';
+      if (!checkRateLimit(`audio:${ip}`, 25, 60_000)) {
+        res.status(429).json({ error: 'Too many audio conversion requests. Please wait a minute.' });
+        return;
+      }
+
+      const rawBuf = req.body;
+      if (!Buffer.isBuffer(rawBuf) || rawBuf.length < 16) {
+        res.status(400).json({ error: 'Please upload a valid audio or video file.' });
+        return;
+      }
+
+      let opts: Record<string, any> = {};
+      const headerOpts = req.headers['x-audio-options'];
+      if (typeof headerOpts === 'string' && headerOpts.trim()) {
+        try {
+          opts = JSON.parse(decodeURIComponent(headerOpts));
+        } catch {
+          res.status(400).json({ error: 'Invalid audio options header.' });
+          return;
+        }
+      }
+
+      const formatKey = String(opts.format || 'mp3').toLowerCase().trim();
+      const spec = AUDIO_FORMAT_SPECS[formatKey];
+      if (!spec) {
+        res.status(400).json({ error: `Unsupported output format "${formatKey}".` });
+        return;
+      }
+
+      const allowedBitrates = new Set(['96k', '128k', '192k', '256k', '320k']);
+      const bitrate = allowedBitrates.has(String(opts.bitrate || '192k'))
+        ? String(opts.bitrate || '192k')
+        : '192k';
+
+      const allowedRates = new Set([22050, 44100, 48000]);
+      const rawRate = Number(opts.sampleRate || 44100);
+      const sampleRate = allowedRates.has(rawRate) ? rawRate : 44100;
+      const channels = Number(opts.channels) === 1 ? 1 : 2;
+
+      const tempoRaw = Number(opts.tempo ?? 1);
+      const tempo = Number.isFinite(tempoRaw) ? Math.max(0.25, Math.min(3.0, tempoRaw)) : 1;
+      const preservePitch = opts.preservePitch !== false;
+
+      const volRaw = Number(opts.volume ?? 1);
+      const volume = Number.isFinite(volRaw) ? Math.max(0.1, Math.min(3.0, volRaw)) : 1;
+
+      const bassRaw = Number(opts.bassDb ?? 0);
+      const bassDb = Number.isFinite(bassRaw) ? Math.max(-12, Math.min(12, bassRaw)) : 0;
+
+      const trebleRaw = Number(opts.trebleDb ?? 0);
+      const trebleDb = Number.isFinite(trebleRaw) ? Math.max(-12, Math.min(12, trebleRaw)) : 0;
+
+      const normalize = Boolean(opts.normalize);
+
+      const startSec = Number.isFinite(Number(opts.startSec)) && Number(opts.startSec) > 0
+        ? Number(opts.startSec)
+        : null;
+      const endSec = Number.isFinite(Number(opts.endSec)) && Number(opts.endSec) > 0
+        ? Number(opts.endSec)
+        : null;
+      const fadeInSec = Number.isFinite(Number(opts.fadeInSec)) && Number(opts.fadeInSec) > 0
+        ? Math.min(30, Number(opts.fadeInSec))
+        : 0;
+      const fadeOutSec = Number.isFinite(Number(opts.fadeOutSec)) && Number(opts.fadeOutSec) > 0
+        ? Math.min(30, Number(opts.fadeOutSec))
+        : 0;
+
+      const safeOrigName = String(opts.filename || 'audio').replace(/[^a-zA-Z0-9._-]+/g, '_');
+      const inExtMatch = safeOrigName.match(/\.([a-zA-Z0-9]{2,5})$/);
+      const inExt = inExtMatch ? inExtMatch[1].toLowerCase() : 'bin';
+      const stem = safeOrigName.replace(/\.[^.]+$/, '').slice(0, 60) || 'audio';
+
+      const id = crypto.randomBytes(10).toString('hex');
+      const inPath = path.join(os.tmpdir(), `yg-audio-in-${id}.${inExt}`);
+      const outPath = path.join(os.tmpdir(), `yg-audio-out-${id}.${spec.ext}`);
+
+      try {
+        await fs.promises.writeFile(inPath, rawBuf);
+
+        // Probe duration for accurate fade-out placement when requested
+        let sourceDurationSec = 0;
+        if (fadeOutSec > 0 || (endSec !== null && startSec !== null && endSec > startSec)) {
+          try {
+            const { stdout } = await execFileAsync(
+              'ffprobe',
+              [
+                '-v', 'error',
+                '-show_entries', 'format=duration',
+                '-of', 'default=noprint_wrappers=1:nokey=1',
+                inPath,
+              ],
+              { timeout: 15_000 }
+            );
+            const d = Number(String(stdout || '').trim());
+            if (Number.isFinite(d) && d > 0) sourceDurationSec = d;
+          } catch {
+            // proceed without duration metadata
+          }
+        }
+
+        const ffArgs: string[] = ['-y', '-hide_banner', '-loglevel', 'error'];
+        if (startSec !== null) {
+          ffArgs.push('-ss', startSec.toFixed(2));
+        }
+        ffArgs.push('-i', inPath);
+        if (endSec !== null && (startSec === null || endSec > startSec)) {
+          const clipLen = startSec !== null ? endSec - startSec : endSec;
+          ffArgs.push('-t', clipLen.toFixed(2));
+        }
+
+        ffArgs.push('-vn');
+
+        const filters: string[] = [];
+        if (Math.abs(tempo - 1.0) > 0.005) {
+          if (preservePitch) {
+            filters.push(...buildAtempoChain(tempo));
+          } else {
+            filters.push(`asetrate=${Math.round(sampleRate * tempo)}`);
+            filters.push(`aresample=${sampleRate}`);
+          }
+        }
+
+        if (Math.abs(volume - 1.0) > 0.01) {
+          filters.push(`volume=${volume.toFixed(2)}`);
+        }
+        if (Math.abs(bassDb) > 0.1) {
+          filters.push(`bass=g=${bassDb.toFixed(1)}`);
+        }
+        if (Math.abs(trebleDb) > 0.1) {
+          filters.push(`treble=g=${trebleDb.toFixed(1)}`);
+        }
+        if (normalize) {
+          filters.push('loudnorm=I=-16:TP=-1.5:LRA=11');
+        }
+
+        const effectiveStart = startSec ?? 0;
+        const effectiveEnd =
+          endSec !== null && endSec > effectiveStart ? endSec : sourceDurationSec;
+        const effectiveOutDuration =
+          effectiveEnd > effectiveStart ? (effectiveEnd - effectiveStart) / tempo : 0;
+
+        if (fadeInSec > 0) {
+          filters.push(`afade=t=in:st=0:d=${fadeInSec.toFixed(2)}`);
+        }
+        if (fadeOutSec > 0 && effectiveOutDuration > fadeOutSec + 0.1) {
+          const fadeStart = Math.max(0, effectiveOutDuration - fadeOutSec);
+          filters.push(`afade=t=out:st=${fadeStart.toFixed(2)}:d=${fadeOutSec.toFixed(2)}`);
+        }
+
+        if (filters.length > 0) {
+          ffArgs.push('-af', filters.join(','));
+        }
+
+        ffArgs.push('-ar', String(sampleRate), '-ac', String(channels));
+        if (spec.forcedFormat) {
+          ffArgs.push('-f', spec.forcedFormat);
+        }
+        ffArgs.push(...spec.args(bitrate));
+        ffArgs.push(outPath);
+
+        await execFileAsync('ffmpeg', ffArgs, { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+
+        const outBuf = await fs.promises.readFile(outPath);
+        const tempoTag = Math.abs(tempo - 1.0) > 0.005 ? `-${tempo.toFixed(2)}x` : '';
+        const outFilename = `${stem}${tempoTag}.${spec.ext}`;
+
+        res.setHeader('Content-Type', spec.mime);
+        res.setHeader('X-Audio-Filename', encodeURIComponent(outFilename));
+        res.setHeader('Content-Disposition', `attachment; filename="${outFilename}"`);
+        res.setHeader('Content-Length', String(outBuf.length));
+        res.status(200).send(outBuf);
+      } catch (err: any) {
+        const detail = String(err?.stderr || err?.message || 'Audio conversion failed.').slice(0, 260);
+        res.status(500).json({ error: `Audio processing error: ${detail}` });
+      } finally {
+        await Promise.all([
+          fs.promises.unlink(inPath).catch(() => undefined),
+          fs.promises.unlink(outPath).catch(() => undefined),
+        ]);
+      }
+    }
+  );
 
   app.post('/api/convert/fetch-url', jsonParser, async (req, res) => {
     const ip = req.ip || 'unknown';

@@ -72,10 +72,20 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'double-sidebar' ||
       fmt.layoutType === 'split-header' ||
       fmt.layoutType === 'minimal-two-col' ||
-      fmt.layoutType === 'sidebar-card-left'
+      fmt.layoutType === 'sidebar-card-left' ||
+      fmt.layoutType === 'sidebar-stripe-edge' ||
+      fmt.layoutType === 'overlap-name-rail' ||
+      fmt.layoutType === 'right-accent-card' ||
+      fmt.layoutType === 'corner-triangle'
     );
   }
-  if (group === 'bento') return fmt.layoutType === 'bento' || fmt.layoutType === 'cards';
+  if (group === 'bento') {
+    return (
+      fmt.layoutType === 'bento' ||
+      fmt.layoutType === 'cards' ||
+      fmt.layoutType === 'floating-header-card'
+    );
+  }
   if (group === 'creative') {
     return (
       fmt.layoutType === 'diagonal-left' ||
@@ -85,7 +95,11 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'polaroid-frame' ||
       fmt.layoutType === 'infographic' ||
       fmt.layoutType === 'two-band' ||
-      fmt.layoutType === 'color-block-top'
+      fmt.layoutType === 'color-block-top' ||
+      fmt.layoutType === 'arch-header' ||
+      fmt.layoutType === 'corner-triangle' ||
+      fmt.layoutType === 'pill-header-strip' ||
+      fmt.layoutType === 'overlap-name-rail'
     );
   }
   if (group === 'editorial') {
@@ -96,14 +110,19 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'swiss-grid' ||
       fmt.layoutType === 'date-left-column' ||
       fmt.layoutType === 'centered-split-bar' ||
-      fmt.layoutType === 'boxed-grid'
+      fmt.layoutType === 'boxed-grid' ||
+      fmt.layoutType === 'numbered-editorial' ||
+      fmt.layoutType === 'newspaper-two-col' ||
+      fmt.layoutType === 'classic-academic'
     );
   }
   if (group === 'timeline') {
     return (
       fmt.layoutType === 'timeline' ||
       fmt.layoutType === 'stepped-blocks' ||
-      fmt.layoutType === 'date-left-column'
+      fmt.layoutType === 'date-left-column' ||
+      fmt.layoutType === 'numbered-editorial' ||
+      fmt.layoutType === 'classic-academic'
     );
   }
   return true;

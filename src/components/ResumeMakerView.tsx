@@ -583,6 +583,63 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
     );
   };
 
+  const moveItem = <T,>(arr: T[], fromIdx: number, toIdx: number): T[] => {
+    if (toIdx < 0 || toIdx >= arr.length || fromIdx === toIdx) return arr;
+    const next = [...arr];
+    const [item] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, item);
+    return next;
+  };
+
+  const handleMoveSectionOrder = (secId: ResumeSectionId, direction: -1 | 1) => {
+    pushHistory();
+    setLayout((prev) => {
+      const mainIdx = prev.mainOrder.indexOf(secId);
+      if (mainIdx !== -1) {
+        const nextIdx = mainIdx + direction;
+        if (nextIdx < 0 || nextIdx >= prev.mainOrder.length) return prev;
+        return { ...prev, mainOrder: moveItem(prev.mainOrder, mainIdx, nextIdx) };
+      }
+      const sideIdx = prev.sidebarOrder.indexOf(secId);
+      if (sideIdx !== -1) {
+        const nextIdx = sideIdx + direction;
+        if (nextIdx < 0 || nextIdx >= prev.sidebarOrder.length) return prev;
+        return { ...prev, sidebarOrder: moveItem(prev.sidebarOrder, sideIdx, nextIdx) };
+      }
+      return prev;
+    });
+  };
+
+  const renderMoveButtons = (
+    idx: number,
+    length: number,
+    onMove: (nextIdx: number) => void,
+    label: string,
+  ) => (
+    <div className="inline-flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        disabled={idx <= 0}
+        onClick={() => onMove(idx - 1)}
+        className="w-7 h-7 inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-rose-600 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
+        aria-label={`Move ${label} up`}
+        title={`Move ${label} up`}
+      >
+        <ChevronUp className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        disabled={idx >= length - 1}
+        onClick={() => onMove(idx + 1)}
+        className="w-7 h-7 inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-rose-600 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
+        aria-label={`Move ${label} down`}
+        title={`Move ${label} down`}
+      >
+        <ChevronDown className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+
   const customLinks = Array.isArray(data.basics.links) ? data.basics.links : [];
 
   const isDemoPhoto = Boolean(data.basics.photoDataUrl && data.basics.photoDataUrl === samplePortraitUrl);
@@ -715,9 +772,9 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 </button>
               </div>
               {customLinks.map((lnk, idx) => (
-                <div key={lnk.id} className="grid grid-cols-12 gap-1.5 items-center">
+                <div key={lnk.id} className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                   <input
-                    className={`${inputCls} col-span-4`}
+                    className={`${inputCls} flex-1 min-w-[90px] sm:max-w-[120px]`}
                     placeholder="Label"
                     value={lnk.label}
                     onChange={(e) => {
@@ -727,7 +784,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                     }}
                   />
                   <input
-                    className={`${inputCls} col-span-7`}
+                    className={`${inputCls} flex-[2] min-w-[130px]`}
                     placeholder="https://..."
                     value={lnk.url}
                     onChange={(e) => {
@@ -736,11 +793,24 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                       updateBasics({ links: next });
                     }}
                   />
+                  {renderMoveButtons(
+                    idx,
+                    customLinks.length,
+                    (nextIdx) => {
+                      pushHistory();
+                      updateBasics({ links: moveItem(customLinks, idx, nextIdx) });
+                    },
+                    `link ${idx + 1}`,
+                  )}
                   <button
                     type="button"
-                    onClick={() => updateBasics({ links: customLinks.filter((x) => x.id !== lnk.id) })}
-                    className="col-span-1 p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    onClick={() => {
+                      pushHistory();
+                      updateBasics({ links: customLinks.filter((x) => x.id !== lnk.id) });
+                    }}
+                    className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
                     aria-label="Remove link"
+                    title="Remove link"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -909,16 +979,34 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         {openAccordion === 'experience' && (
           <div className="px-3 pb-4 pt-1 space-y-3">
             {data.experience.map((exp, idx) => (
-              <div key={exp.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-slate-500">Role #{idx + 1}</span>
-                  <button
-                    type="button"
-                    onClick={() => setData((d) => ({ ...d, experience: d.experience.filter((x) => x.id !== exp.id) }))}
-                    className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+              <div key={exp.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                    Role #{idx + 1}{exp.role ? ` · ${exp.role}` : ''}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {renderMoveButtons(
+                      idx,
+                      data.experience.length,
+                      (nextIdx) => {
+                        pushHistory();
+                        setData((d) => ({ ...d, experience: moveItem(d.experience, idx, nextIdx) }));
+                      },
+                      `experience ${idx + 1}`,
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pushHistory();
+                        setData((d) => ({ ...d, experience: d.experience.filter((x) => x.id !== exp.id) }));
+                      }}
+                      className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                      aria-label="Delete experience"
+                      title="Delete experience"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <input className={inputCls} placeholder="Role title" value={exp.role} onChange={(e) => {
@@ -946,17 +1034,64 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                   }} />
                   Currently working here
                 </label>
-                <textarea
-                  rows={3}
-                  className={inputCls}
-                  placeholder="One bullet point per line"
-                  value={exp.bullets.join('\n')}
-                  onChange={(e) => {
-                    const next = [...data.experience];
-                    next[idx] = { ...exp, bullets: e.target.value.split('\n') };
-                    setData((d) => ({ ...d, experience: next }));
-                  }}
-                />
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Bullet Points</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pushHistory();
+                        const next = [...data.experience];
+                        next[idx] = { ...exp, bullets: [...exp.bullets, ''] };
+                        setData((d) => ({ ...d, experience: next }));
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Add bullet
+                    </button>
+                  </div>
+                  {exp.bullets.map((b, bIdx) => (
+                    <div key={bIdx} className="flex items-center gap-1">
+                      <input
+                        className={inputCls}
+                        placeholder={`Achievement #${bIdx + 1}`}
+                        value={b}
+                        onChange={(e) => {
+                          const next = [...data.experience];
+                          const bullets = [...exp.bullets];
+                          bullets[bIdx] = e.target.value;
+                          next[idx] = { ...exp, bullets };
+                          setData((d) => ({ ...d, experience: next }));
+                        }}
+                      />
+                      {renderMoveButtons(
+                        bIdx,
+                        exp.bullets.length,
+                        (nextBIdx) => {
+                          pushHistory();
+                          const next = [...data.experience];
+                          next[idx] = { ...exp, bullets: moveItem(exp.bullets, bIdx, nextBIdx) };
+                          setData((d) => ({ ...d, experience: next }));
+                        },
+                        `bullet ${bIdx + 1}`,
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          pushHistory();
+                          const next = [...data.experience];
+                          next[idx] = { ...exp, bullets: exp.bullets.filter((_, i) => i !== bIdx) };
+                          setData((d) => ({ ...d, experience: next }));
+                        }}
+                        className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                        aria-label="Remove bullet"
+                        title="Remove bullet"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
             <button
@@ -985,12 +1120,34 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         {openAccordion === 'education' && (
           <div className="px-3 pb-4 pt-1 space-y-3">
             {data.education.map((edu, idx) => (
-              <div key={edu.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-slate-500">Education #{idx + 1}</span>
-                  <button type="button" onClick={() => setData((d) => ({ ...d, education: d.education.filter((x) => x.id !== edu.id) }))} className="text-slate-400 hover:text-rose-600 cursor-pointer">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+              <div key={edu.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                    Education #{idx + 1}{edu.degree ? ` · ${edu.degree}` : ''}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {renderMoveButtons(
+                      idx,
+                      data.education.length,
+                      (nextIdx) => {
+                        pushHistory();
+                        setData((d) => ({ ...d, education: moveItem(d.education, idx, nextIdx) }));
+                      },
+                      `education ${idx + 1}`,
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pushHistory();
+                        setData((d) => ({ ...d, education: d.education.filter((x) => x.id !== edu.id) }));
+                      }}
+                      className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                      aria-label="Delete education"
+                      title="Delete education"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <input className={`${inputCls} col-span-2`} placeholder="Degree" value={edu.degree} onChange={(e) => {
@@ -1019,10 +1176,13 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             ))}
             <button
               type="button"
-              onClick={() => setData((d) => ({
-                ...d,
-                education: [...d.education, { id: uid('edu'), degree: 'Degree', school: 'University', location: '', startDate: '2019', endDate: '2023', gpa: '', details: '' }],
-              }))}
+              onClick={() => {
+                pushHistory();
+                setData((d) => ({
+                  ...d,
+                  education: [...d.education, { id: uid('edu'), degree: 'Degree', school: 'University', location: '', startDate: '2019', endDate: '2023', gpa: '', details: '' }],
+                }));
+              }}
               className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> Add Education
@@ -1037,12 +1197,29 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         {openAccordion === 'skills' && (
           <div className="px-3 pb-4 pt-1 space-y-3">
             {data.skills.map((g, idx) => (
-              <div key={g.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 space-y-2">
-                <div className="flex items-center gap-2">
+              <div key={g.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                <div className="flex items-center gap-1.5">
                   <input className={inputCls} placeholder="Group name" value={g.category} onChange={(e) => {
                     const next = [...data.skills]; next[idx] = { ...g, category: e.target.value }; setData((d) => ({ ...d, skills: next }));
                   }} />
-                  <button type="button" onClick={() => setData((d) => ({ ...d, skills: d.skills.filter((x) => x.id !== g.id) }))} className="text-slate-400 hover:text-rose-600 cursor-pointer">
+                  {renderMoveButtons(
+                    idx,
+                    data.skills.length,
+                    (nextIdx) => {
+                      pushHistory();
+                      setData((d) => ({ ...d, skills: moveItem(d.skills, idx, nextIdx) }));
+                    },
+                    `skill group ${idx + 1}`,
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushHistory();
+                      setData((d) => ({ ...d, skills: d.skills.filter((x) => x.id !== g.id) }));
+                    }}
+                    className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
+                    aria-label="Delete skill group"
+                  >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -1067,7 +1244,10 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             ))}
             <button
               type="button"
-              onClick={() => setData((d) => ({ ...d, skills: [...d.skills, { id: uid('sk'), category: 'Tools', items: ['Skill A', 'Skill B'], level: 4 }] }))}
+              onClick={() => {
+                pushHistory();
+                setData((d) => ({ ...d, skills: [...d.skills, { id: uid('sk'), category: 'Tools', items: ['Skill A', 'Skill B'], level: 4 }] }));
+              }}
               className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> Add Skill Group
@@ -1082,12 +1262,33 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         {openAccordion === 'projects' && (
           <div className="px-3 pb-4 pt-1 space-y-3">
             {data.projects.map((p, idx) => (
-              <div key={p.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-slate-500">Project #{idx + 1}</span>
-                  <button type="button" onClick={() => setData((d) => ({ ...d, projects: d.projects.filter((x) => x.id !== p.id) }))} className="text-slate-400 hover:text-rose-600 cursor-pointer">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+              <div key={p.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate">
+                    Project #{idx + 1}{p.name ? ` · ${p.name}` : ''}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {renderMoveButtons(
+                      idx,
+                      data.projects.length,
+                      (nextIdx) => {
+                        pushHistory();
+                        setData((d) => ({ ...d, projects: moveItem(d.projects, idx, nextIdx) }));
+                      },
+                      `project ${idx + 1}`,
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pushHistory();
+                        setData((d) => ({ ...d, projects: d.projects.filter((x) => x.id !== p.id) }));
+                      }}
+                      className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                      aria-label="Delete project"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <input className={inputCls} placeholder="Project name" value={p.name} onChange={(e) => {
@@ -1110,10 +1311,13 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             ))}
             <button
               type="button"
-              onClick={() => setData((d) => ({
-                ...d,
-                projects: [...d.projects, { id: uid('prj'), name: 'Project Name', role: 'Creator', link: 'https://', dates: '2025', description: '', bullets: ['Built ...'] }],
-              }))}
+              onClick={() => {
+                pushHistory();
+                setData((d) => ({
+                  ...d,
+                  projects: [...d.projects, { id: uid('prj'), name: 'Project Name', role: 'Creator', link: 'https://', dates: '2025', description: '', bullets: ['Built ...'] }],
+                }));
+              }}
               className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> Add Project
@@ -1128,12 +1332,29 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         {openAccordion === 'certifications' && (
           <div className="px-3 pb-4 pt-1 space-y-2.5">
             {data.certifications.map((c, idx) => (
-              <div key={c.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 space-y-2">
-                <div className="flex items-center gap-2">
+              <div key={c.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                <div className="flex items-center gap-1.5">
                   <input className={inputCls} placeholder="Certificate name" value={c.name} onChange={(e) => {
                     const next = [...data.certifications]; next[idx] = { ...c, name: e.target.value }; setData((d) => ({ ...d, certifications: next }));
                   }} />
-                  <button type="button" onClick={() => setData((d) => ({ ...d, certifications: d.certifications.filter((x) => x.id !== c.id) }))} className="text-slate-400 hover:text-rose-600 cursor-pointer">
+                  {renderMoveButtons(
+                    idx,
+                    data.certifications.length,
+                    (nextIdx) => {
+                      pushHistory();
+                      setData((d) => ({ ...d, certifications: moveItem(d.certifications, idx, nextIdx) }));
+                    },
+                    `certification ${idx + 1}`,
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushHistory();
+                      setData((d) => ({ ...d, certifications: d.certifications.filter((x) => x.id !== c.id) }));
+                    }}
+                    className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
+                    aria-label="Delete certification"
+                  >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -1152,7 +1373,10 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             ))}
             <button
               type="button"
-              onClick={() => setData((d) => ({ ...d, certifications: [...d.certifications, { id: uid('cert'), name: 'Certification', issuer: '', date: '2025', credentialId: '' }] }))}
+              onClick={() => {
+                pushHistory();
+                setData((d) => ({ ...d, certifications: [...d.certifications, { id: uid('cert'), name: 'Certification', issuer: '', date: '2025', credentialId: '' }] }));
+              }}
               className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> Add Certification
@@ -1167,19 +1391,36 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         {openAccordion === 'languages' && (
           <div className="px-3 pb-4 pt-1 space-y-2">
             {data.languages.map((l, idx) => (
-              <div key={l.id} className="flex items-center gap-2">
+              <div key={l.id} className="flex items-center gap-1.5">
                 <input className={inputCls} placeholder="Language" value={l.name} onChange={(e) => {
                   const next = [...data.languages]; next[idx] = { ...l, name: e.target.value }; setData((d) => ({ ...d, languages: next }));
                 }} />
                 <input className={inputCls} placeholder="Proficiency" value={l.proficiency} onChange={(e) => {
                   const next = [...data.languages]; next[idx] = { ...l, proficiency: e.target.value }; setData((d) => ({ ...d, languages: next }));
                 }} />
-                <button type="button" onClick={() => setData((d) => ({ ...d, languages: d.languages.filter((x) => x.id !== l.id) }))} className="text-slate-400 hover:text-rose-600 cursor-pointer">
+                {renderMoveButtons(
+                  idx,
+                  data.languages.length,
+                  (nextIdx) => {
+                    pushHistory();
+                    setData((d) => ({ ...d, languages: moveItem(d.languages, idx, nextIdx) }));
+                  },
+                  `language ${idx + 1}`,
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    pushHistory();
+                    setData((d) => ({ ...d, languages: d.languages.filter((x) => x.id !== l.id) }));
+                  }}
+                  className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
+                  aria-label="Delete language"
+                >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
             ))}
-            <button type="button" onClick={() => setData((d) => ({ ...d, languages: [...d.languages, { id: uid('lang'), name: 'Spanish', proficiency: 'Conversational', level: 3 }] }))} className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer">
+            <button type="button" onClick={() => { pushHistory(); setData((d) => ({ ...d, languages: [...d.languages, { id: uid('lang'), name: 'Spanish', proficiency: 'Conversational', level: 3 }] })); }} className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer">
               <Plus className="w-3.5 h-3.5" /> Add Language
             </button>
           </div>
@@ -1191,12 +1432,29 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         {openAccordion === 'awards' && (
           <div className="px-3 pb-4 pt-1 space-y-2">
             {data.awards.map((a, idx) => (
-              <div key={a.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 space-y-2">
-                <div className="flex items-center gap-2">
+              <div key={a.id} className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                <div className="flex items-center gap-1.5">
                   <input className={inputCls} placeholder="Award title" value={a.title} onChange={(e) => {
                     const next = [...data.awards]; next[idx] = { ...a, title: e.target.value }; setData((d) => ({ ...d, awards: next }));
                   }} />
-                  <button type="button" onClick={() => setData((d) => ({ ...d, awards: d.awards.filter((x) => x.id !== a.id) }))} className="text-slate-400 hover:text-rose-600 cursor-pointer">
+                  {renderMoveButtons(
+                    idx,
+                    data.awards.length,
+                    (nextIdx) => {
+                      pushHistory();
+                      setData((d) => ({ ...d, awards: moveItem(d.awards, idx, nextIdx) }));
+                    },
+                    `award ${idx + 1}`,
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushHistory();
+                      setData((d) => ({ ...d, awards: d.awards.filter((x) => x.id !== a.id) }));
+                    }}
+                    className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0"
+                    aria-label="Delete award"
+                  >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -1213,7 +1471,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 }} />
               </div>
             ))}
-            <button type="button" onClick={() => setData((d) => ({ ...d, awards: [...d.awards, { id: uid('awd'), title: 'Award', issuer: '', date: '2025', description: '' }] }))} className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer">
+            <button type="button" onClick={() => { pushHistory(); setData((d) => ({ ...d, awards: [...d.awards, { id: uid('awd'), title: 'Award', issuer: '', date: '2025', description: '' }] })); }} className="w-full py-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-500 hover:text-rose-600 inline-flex items-center justify-center gap-1 cursor-pointer">
               <Plus className="w-3.5 h-3.5" /> Add Award
             </button>
           </div>
@@ -1226,23 +1484,62 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
           {accordionHeader(cs.id, cs.title, cs.items.length)}
           {openAccordion === cs.id && (
             <div className="px-3 pb-4 pt-1 space-y-2.5">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <input className={inputCls} value={cs.title} onChange={(e) => {
                   const next = [...data.customSections]; next[csIdx] = { ...cs, title: e.target.value }; setData((d) => ({ ...d, customSections: next }));
                 }} />
+                {renderMoveButtons(
+                  csIdx,
+                  data.customSections.length,
+                  (nextIdx) => {
+                    pushHistory();
+                    setData((d) => ({ ...d, customSections: moveItem(d.customSections, csIdx, nextIdx) }));
+                  },
+                  `section ${cs.title}`,
+                )}
                 <button type="button" onClick={() => {
+                  pushHistory();
                   setData((d) => ({ ...d, customSections: d.customSections.filter((x) => x.id !== cs.id) }));
                   setLayout((l) => ({
                     mainOrder: l.mainOrder.filter((x) => x !== cs.id),
                     sidebarOrder: l.sidebarOrder.filter((x) => x !== cs.id),
                     hiddenSections: l.hiddenSections.filter((x) => x !== cs.id),
                   }));
-                }} className="text-slate-400 hover:text-rose-600 cursor-pointer">
+                }} className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0" aria-label="Delete custom section">
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
               {cs.items.map((it, iIdx) => (
-                <div key={it.id} className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 space-y-1.5">
+                <div key={it.id} className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-slate-500">Item #{iIdx + 1}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {renderMoveButtons(
+                        iIdx,
+                        cs.items.length,
+                        (nextIIdx) => {
+                          pushHistory();
+                          const next = [...data.customSections];
+                          next[csIdx] = { ...cs, items: moveItem(cs.items, iIdx, nextIIdx) };
+                          setData((d) => ({ ...d, customSections: next }));
+                        },
+                        `item ${iIdx + 1}`,
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          pushHistory();
+                          const next = [...data.customSections];
+                          next[csIdx] = { ...cs, items: cs.items.filter((x) => x.id !== it.id) };
+                          setData((d) => ({ ...d, customSections: next }));
+                        }}
+                        className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-rose-600 cursor-pointer"
+                        aria-label="Delete item"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
                   <input className={inputCls} placeholder="Title" value={it.title} onChange={(e) => {
                     const next = [...data.customSections];
                     const items = [...cs.items]; items[iIdx] = { ...it, title: e.target.value };
@@ -1268,6 +1565,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 </div>
               ))}
               <button type="button" onClick={() => {
+                pushHistory();
                 const next = [...data.customSections];
                 next[csIdx] = { ...cs, items: [...cs.items, { id: uid('ci'), title: 'New item', subtitle: '', date: '', details: '' }] };
                 setData((d) => ({ ...d, customSections: next }));
@@ -1559,7 +1857,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
 
         <div className="grid grid-cols-2 gap-2 pt-2 text-[11px] text-slate-700 dark:text-slate-300">
           <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={style.showPhoto} onChange={(e) => setStyle((s) => ({ ...s, showPhoto: e.target.checked }))} /> Show Photo
+            <input type="checkbox" checked={style.showPhoto} onChange={(e) => handleTogglePhoto(e.target.checked)} /> Show Photo
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={style.showIcons} onChange={(e) => setStyle((s) => ({ ...s, showIcons: e.target.checked }))} /> Show Icons
@@ -1573,30 +1871,53 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         </div>
       </div>
 
-      {/* Section visibility */}
+      {/* Section visibility & reorder */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2">
-        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">Show / Hide Sections</div>
-        <div className="space-y-1">
-          {([...layout.mainOrder, ...layout.sidebarOrder].filter((id, i, arr) => arr.indexOf(id) === i)).map((secId) => {
-            const hidden = layout.hiddenSections.includes(secId);
-            const label = secId.startsWith('custom_')
-              ? data.customSections.find((s) => s.id === secId)?.title || 'Custom Section'
-              : data.sectionTitles[secId as ResumeCoreSectionId] || secId;
-            return (
-              <button
-                key={secId}
-                type="button"
-                onClick={() => handleToggleSectionHidden(secId)}
-                className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-xs cursor-pointer"
-              >
-                <span className={hidden ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-slate-200 font-medium'}>
-                  {label}
-                </span>
-                {hidden ? <EyeOff className="w-3.5 h-3.5 text-slate-400" /> : <Eye className="w-3.5 h-3.5 text-emerald-600" />}
-              </button>
-            );
-          })}
+        <div className="flex items-center justify-between">
+          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">Reorder &amp; Show / Hide Sections</div>
+          <span className="text-[10px] text-slate-400">Use ↑ ↓ arrows</span>
         </div>
+        {([
+          { key: 'main', label: layout.sidebarOrder.length > 0 ? 'Main Column' : '', list: layout.mainOrder },
+          ...(layout.sidebarOrder.length > 0 ? [{ key: 'sidebar', label: 'Sidebar Column', list: layout.sidebarOrder }] : []),
+        ] as Array<{ key: string; label: string; list: ResumeSectionId[] }>).map((group) => (
+          <div key={group.key} className="space-y-1">
+            {group.label && (
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 pt-1">
+                {group.label}
+              </div>
+            )}
+            {group.list.map((secId, sIdx) => {
+              const hidden = layout.hiddenSections.includes(secId);
+              const label = secId.startsWith('custom_')
+                ? data.customSections.find((s) => s.id === secId)?.title || 'Custom Section'
+                : data.sectionTitles[secId as ResumeCoreSectionId] || secId;
+              return (
+                <div
+                  key={secId}
+                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSectionHidden(secId)}
+                    className="flex-1 flex items-center gap-2 text-left min-w-0 cursor-pointer"
+                  >
+                    {hidden ? <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" /> : <Eye className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                    <span className={`truncate ${hidden ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-slate-200 font-medium'}`}>
+                      {label}
+                    </span>
+                  </button>
+                  {renderMoveButtons(
+                    sIdx,
+                    group.list.length,
+                    (nextIdx) => handleMoveSectionOrder(secId, nextIdx < sIdx ? -1 : 1),
+                    `section ${label}`,
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ))}
       </div>
     </div>
   );
