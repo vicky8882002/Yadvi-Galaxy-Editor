@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   FileText,
   FileEdit,
@@ -9,11 +9,20 @@ import {
   ArrowRight,
   ChevronRight,
   UserCheck,
+  Upload,
+  CheckCircle2,
+  Globe,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import { getTabHref } from '../data/routes';
 import { FREE_CLOUD_DRIVES } from '../data/cloudDrives';
 import { GOOGLE_FONTS } from '../data/googleFonts';
+import { RESUME_FORMATS } from '../data/resumeFormats';
+import {
+  JOB_PLATFORMS,
+  JOB_PLATFORM_REGIONS,
+  type JobPlatformRegion,
+} from '../data/jobPlatforms';
 import { AdUnitSlot } from './AdUnitSlot';
 import { ThemeModeSwitcher, type ThemeMode } from './ThemeModeSwitcher';
 import { resolveSslUrl } from '../lib/ssl';
@@ -25,7 +34,7 @@ interface HomeHubViewProps {
   siteConfig: SiteConfig;
   onChangeTheme: (mode: ThemeMode) => void;
   onNavigate: (tab: AppTab, category?: ConverterCategoryId, toolId?: string | null) => void;
-  onOpenResume?: (mode: 'create' | 'import') => void;
+  onOpenResume?: (mode: 'create' | 'import' | 'ats') => void;
 }
 
 function handleNavLink(e: React.MouseEvent<HTMLAnchorElement>, fn: () => void) {
@@ -34,9 +43,8 @@ function handleNavLink(e: React.MouseEvent<HTMLAnchorElement>, fn: () => void) {
   fn();
 }
 
-import heroDeskUrl from '../assets/images/studio_hero_desk_1798136822958.jpg';
-
-const HERO_IMAGE = heroDeskUrl;
+import atsHeroUrl from '../assets/images/ats_resume_hero_1798730324282.jpg';
+import atsFlatlayUrl from '../assets/images/ats_career_flatlay_1798730325066.jpg';
 
 const PRIMARY_TOOLS = [
   {
@@ -57,8 +65,8 @@ const PRIMARY_TOOLS = [
     tab: 'resume-maker' as AppTab,
     icon: UserCheck,
     title: 'Resume Maker',
-    kicker: 'Unique layouts · Previews · Colors',
-    description: 'Import from PDF, Word, JSON, or websites, browse live previews of unique layouts, customize any color, add clickable links and portrait photos, and export PDF or DOCX.',
+    kicker: 'All job sites · Live ATS checker · Colors',
+    description: 'One unified ATS resume editor built for Naukri.com, Foundit, Shine.com, Workday, LinkedIn, Indeed, Greenhouse, Lever, Taleo, and global portals—with keyword matching, autofill preview, and clean PDF/DOCX exports.',
   },
   {
     tab: 'bg-remover' as AppTab,
@@ -90,6 +98,24 @@ const PRIMARY_TOOLS = [
   },
 ];
 
+const ATS_STEPS = [
+  {
+    number: '01.',
+    title: 'Start fresh or reupload any resume',
+    description: 'Bring an existing PDF, Word (.docx), HTML, TXT, Markdown, JSON Resume, or portfolio URL—reupload anytime without losing your layout preferences.',
+  },
+  {
+    number: '02.',
+    title: 'Preview ATS-ready layouts in real time',
+    description: 'Compare structured single- and two-column templates side by side, swap colors and Google Fonts, and frame a portrait photo with zero clutter.',
+  },
+  {
+    number: '03.',
+    title: 'Run the ATS check and export anywhere',
+    description: 'Verify headings, contact fields, and readable sections before downloading clean PDF, editable DOCX, plain text, or JSON backups with clickable links.',
+  },
+];
+
 export const HomeHubView: React.FC<HomeHubViewProps> = ({
   themeMode,
   siteConfig,
@@ -100,103 +126,92 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
   const heroImg =
     siteConfig.heroImageUrl && !siteConfig.heroImageUrl.startsWith('/src/assets/')
       ? resolveSslUrl(siteConfig.heroImageUrl, siteConfig)
-      : HERO_IMAGE;
+      : atsHeroUrl;
+
+  const [siteRegionFilter, setSiteRegionFilter] = useState<'all' | JobPlatformRegion>('all');
+  const visibleJobPlatforms =
+    siteRegionFilter === 'all'
+      ? JOB_PLATFORMS
+      : JOB_PLATFORMS.filter((p) => p.region === siteRegionFilter);
+
+  const openResumeCreate = () =>
+    onOpenResume ? onOpenResume('create') : onNavigate('resume-maker');
+  const openResumeImport = () =>
+    onOpenResume ? onOpenResume('import') : onNavigate('resume-maker');
+  const openResumeAts = () =>
+    onOpenResume ? onOpenResume('ats') : onNavigate('resume-maker');
+
+  const isLegacyDefaultHero =
+    !siteConfig.heroTitle ||
+    siteConfig.heroTitle.toLowerCase().startsWith('edit pdfs, convert every format');
+  const heroBadgeText = isLegacyDefaultHero
+    ? 'ATS Resume Studio · PDF & Word Editor · 72 File Converters'
+    : siteConfig.heroBadge;
+  const heroTitleText = isLegacyDefaultHero
+    ? 'Build resumes that pass ATS screens and stand out to recruiters.'
+    : siteConfig.heroTitle;
+  const heroSubtitleText = isLegacyDefaultHero
+    ? 'Create or reupload your resume from PDF, Word, JSON, or any portfolio URL. Switch live ATS-ready layouts, customize colors and Google Fonts, and export with clickable links—plus full PDF, Word, and image tools in one studio.'
+    : siteConfig.heroSubtitle;
+  const heroPrimaryLabel =
+    isLegacyDefaultHero || siteConfig.heroPrimaryCta === 'Open PDF Editor'
+      ? 'Create Free ATS Resume'
+      : siteConfig.heroPrimaryCta;
+  const heroSecondaryLabel =
+    isLegacyDefaultHero || siteConfig.heroSecondaryCta === 'Explore 10 Converter Menus'
+      ? 'Upload / Reupload Resume'
+      : siteConfig.heroSecondaryCta;
+
   return (
     <div className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Top 1x2 Resume Quick-Start Bar */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-1">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
-          <a
-            href="/resume-maker"
-            onClick={(e) =>
-              handleNavLink(e, () =>
-                onOpenResume ? onOpenResume('create') : onNavigate('resume-maker')
-              )
-            }
-            className="group rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-gradient-to-br from-rose-600 to-rose-700 p-4 sm:p-5 text-white shadow-sm hover:from-rose-700 hover:to-rose-800 active:scale-[0.99] transition-all flex items-center justify-between gap-4 cursor-pointer"
-          >
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-rose-100">
-                Unique ATS Layouts · Live Previews · Custom Colors
-              </div>
-              <h2 className="mt-1 text-lg sm:text-xl font-bold tracking-tight">
-                Create Free ATS Resume
-              </h2>
-              <p className="mt-0.5 text-xs text-rose-100/95">
-                Start fresh with clickable links, framed portrait photos, and live ATS preview.
-              </p>
-            </div>
-            <div className="shrink-0 w-10 h-10 rounded-xl bg-white/15 group-hover:bg-white/25 flex items-center justify-center transition-colors">
-              <UserCheck className="w-5 h-5 text-white" />
-            </div>
-          </a>
-
-          <a
-            href="/resume-maker?mode=import"
-            onClick={(e) =>
-              handleNavLink(e, () =>
-                onOpenResume ? onOpenResume('import') : onNavigate('resume-maker')
-              )
-            }
-            className="group rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 sm:p-5 text-slate-900 dark:text-slate-100 shadow-sm hover:border-rose-400 dark:hover:border-rose-500 active:scale-[0.99] transition-all flex items-center justify-between gap-4 cursor-pointer"
-          >
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
-                Import PDF · DOCX · HTML · JSON · Website URL
-              </div>
-              <h2 className="mt-1 text-lg sm:text-xl font-bold tracking-tight">
-                Resume Editor
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                Upload or import an existing resume to edit sections, switch layouts, and re-export.
-              </p>
-            </div>
-            <div className="shrink-0 w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 group-hover:bg-rose-50 dark:group-hover:bg-rose-500/15 flex items-center justify-center text-slate-700 dark:text-slate-200 group-hover:text-rose-600 dark:group-hover:text-rose-400 transition-colors">
-              <FileEdit className="w-5 h-5" />
-            </div>
-          </a>
-        </div>
-      </section>
-
-      {/* Balanced 2-Column Editorial Hero */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-8 sm:pb-12">
+      {/* Balanced 2-Column Editorial Hero Focused on ATS Resumes */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-8 sm:pt-12 pb-8 sm:pb-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-between py-2">
             <div>
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {siteConfig.heroBadge}
+                {heroBadgeText}
               </div>
               <h1
                 className="mt-4 text-4xl sm:text-5xl font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-[1.08]"
                 style={{ textWrap: 'balance' }}
               >
-                {siteConfig.heroTitle}
+                {heroTitleText}
               </h1>
               <p className="mt-5 text-base text-slate-600 dark:text-slate-400 max-w-xl leading-relaxed">
-                {siteConfig.heroSubtitle}
+                {heroSubtitleText}
               </p>
+
+              <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-medium text-slate-600 dark:text-slate-400">
+                <span>Parser-friendly structure</span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                <span>Preserves PDF &amp; Word hyperlinks</span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                <span>One-click resume reupload</span>
+              </div>
 
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <a
-                  href="/pdf-editor"
-                  onClick={(e) => handleNavLink(e, () => onNavigate('pdf-editor'))}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  href="/resume-maker"
+                  onClick={(e) => handleNavLink(e, openResumeCreate)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {siteConfig.heroPrimaryCta}
+                  {heroPrimaryLabel}
                   <ArrowRight className="w-4 h-4" />
                 </a>
                 <a
-                  href="/converters/pdf-office"
-                  onClick={(e) => handleNavLink(e, () => onNavigate('converter', 'pdf-office', null))}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  href="/resume-maker?mode=import"
+                  onClick={(e) => handleNavLink(e, openResumeImport)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {siteConfig.heroSecondaryCta}
+                  <Upload className="w-4 h-4 text-rose-600" />
+                  {heroSecondaryLabel}
                 </a>
               </div>
             </div>
 
             <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-              <span>Account required only when downloading or sharing</span>
+              <span>Free to build &amp; preview · Sign in only when downloading or sharing</span>
               <ThemeModeSwitcher mode={themeMode} onChange={onChangeTheme} size="xs" />
             </div>
           </div>
@@ -205,15 +220,17 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
             <div className="relative h-full min-h-[300px] lg:min-h-[420px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-200 to-slate-300 dark:from-slate-900 dark:to-slate-800">
               <img
                 src={heroImg}
-                alt="Editorial documents, ruler, and laptop workspace"
+                alt="Professional reviewing a clean ATS-friendly printed resume beside a laptop on a bright oak desk"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+                className="w-full h-full object-cover object-center"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent" />
               <div className="absolute bottom-5 left-5 right-5 text-white">
-                <div className="text-xs opacity-80">Supported free cloud destinations</div>
-                <div className="mt-1 text-sm font-medium leading-snug">
-                  {FREE_CLOUD_DRIVES.slice(0, 6).map((d) => d.name).join(' · ')} &amp; more
+                <div className="text-xs font-medium text-white/80">
+                  Built for modern hiring &amp; applicant tracking systems
+                </div>
+                <div className="mt-1 text-sm font-semibold leading-snug">
+                  Clean headings · Selectable text · Clickable portfolio &amp; LinkedIn links · PDF &amp; Word export
                 </div>
               </div>
             </div>
@@ -224,6 +241,14 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
         <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-6 border-y border-slate-200 dark:border-slate-800 py-6">
           <div>
             <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+              {RESUME_FORMATS.length} Layouts
+            </div>
+            <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+              Live ATS-ready resume previews
+            </div>
+          </div>
+          <div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
               {GOOGLE_FONTS.length.toLocaleString()}+
             </div>
             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
@@ -232,10 +257,10 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
           </div>
           <div>
             <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              10 Menus
+              {JOB_PLATFORMS.length} Portals
             </div>
             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Dedicated converter categories
+              Global job sites &amp; ATS supported
             </div>
           </div>
           <div>
@@ -243,15 +268,187 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
               {FREE_CLOUD_DRIVES.length} Drives
             </div>
             <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Free cloud sharing &amp; QR handoff
+              Free cloud sharing &amp; 30-day Wallet
             </div>
           </div>
-          <div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              30 Days
+        </div>
+      </section>
+
+      {/* Compatible Global Job Sites & ATS Advertisement Section */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 sm:pb-12">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-8 space-y-6">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-6">
+            <div className="max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span>Compatible with {JOB_PLATFORMS.length} job portals &amp; enterprise ATS worldwide</span>
+              </div>
+              <h2
+                className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-tight"
+                style={{ textWrap: 'balance' }}
+              >
+                Build once. Apply everywhere across India &amp; global job sites.
+              </h2>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Our single ATS Resume Editor checks parser rules, previews autofill fields, matches job description keywords, and exports table-free PDF, DOCX, and TXT files accepted by every major hiring platform.
+              </p>
             </div>
-            <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Wallet auto-delete retention
+            <a
+              href="/resume-maker?mode=ats"
+              onClick={(e) => handleNavLink(e, openResumeAts)}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white text-white dark:text-slate-900 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open ATS Resume Editor
+              <ArrowRight className="w-4 h-4" />
+            </a>
+          </div>
+
+          {/* Interactive Region Filter Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+              {JOB_PLATFORM_REGIONS.map((reg) => {
+                const active = siteRegionFilter === reg.id;
+                const count =
+                  reg.id === 'all'
+                    ? JOB_PLATFORMS.length
+                    : JOB_PLATFORMS.filter((p) => p.region === reg.id).length;
+                return (
+                  <button
+                    key={reg.id}
+                    type="button"
+                    onClick={() => setSiteRegionFilter(reg.id)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {reg.label}{' '}
+                    <span className="font-mono tabular-nums opacity-65 font-normal">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Single-column layout · Standard headings · Zero tables · Clean text layer
+            </div>
+          </div>
+
+          {/* Crisp Hairline Compatible Sites Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-3">
+            {visibleJobPlatforms.map((site) => (
+              <a
+                key={site.id}
+                href="/resume-maker?mode=ats"
+                onClick={(e) => handleNavLink(e, openResumeAts)}
+                className="group rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 hover:border-emerald-500/70 dark:hover:border-emerald-500/70 hover:bg-white dark:hover:bg-slate-900 p-3 transition-colors cursor-pointer flex flex-col justify-between min-h-[78px]"
+                title={`${site.name} (${site.domain}) — ${site.tip}`}
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 leading-tight truncate">
+                    {site.name}
+                  </span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                </div>
+                <div className="mt-2 space-y-0.5">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {site.domain}
+                  </div>
+                  <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                    {site.formerly ? `ex-${site.formerly}` : site.regionLabel}
+                  </div>
+                </div>
+              </a>
+            ))}
+          </div>
+
+          {/* Bottom Compatibility Promise Line */}
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <span>
+              Everything runs in one unified ATS Resume Editor—no separate tools needed for Naukri, Foundit, Shine, Workday, LinkedIn, or Indeed.
+            </span>
+            <a
+              href="/resume-maker?mode=ats"
+              onClick={(e) => handleNavLink(e, openResumeAts)}
+              className="font-semibold text-rose-600 dark:text-rose-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Run free ATS check now
+            </a>
+          </div>
+        </div>
+      </section>
+
+      {/* Editorial ATS Resume Showcase with Flat-Lay Visual */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 sm:pb-12">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+          <div className="lg:col-span-6">
+            <div className="relative h-full min-h-[280px] lg:min-h-[380px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-200 to-slate-300 dark:from-slate-900 dark:to-slate-800">
+              <img
+                src={atsFlatlayUrl}
+                alt="Overhead view of two printed minimalist ATS-ready resume layouts with clean typography on a stone desk"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-center"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
+              <div className="absolute bottom-5 left-5 right-5 text-white">
+                <div className="text-xs text-white/80">Recruiter-tested clarity</div>
+                <div className="mt-1 text-sm font-medium leading-snug">
+                  Switch between executive, modern, compact, and creative formats in one click
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 flex flex-col justify-between py-2">
+            <div>
+              <div className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                Why job seekers use our ATS resume studio
+              </div>
+              <h2
+                className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50 leading-tight"
+                style={{ textWrap: 'balance' }}
+              >
+                From old PDF to interview-ready resume in minutes.
+              </h2>
+
+              <div className="mt-6 divide-y divide-slate-200 dark:divide-slate-800">
+                {ATS_STEPS.map((step) => (
+                  <div key={step.number} className="py-4 first:pt-0 last:pb-0">
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400 mr-2">
+                        {step.number}
+                      </span>
+                      {step.title}
+                    </h3>
+                    <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {step.description}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-3">
+              <a
+                href="/resume-maker?mode=formats"
+                onClick={(e) =>
+                  handleNavLink(e, () => {
+                    window.history.pushState({}, '', '/resume-maker?mode=formats');
+                    onNavigate('resume-maker');
+                  })
+                }
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Browse {RESUME_FORMATS.length} Resume Layouts
+                <ArrowRight className="w-3.5 h-3.5" />
+              </a>
+              <a
+                href="/resume-maker?mode=import"
+                onClick={(e) => handleNavLink(e, openResumeImport)}
+                className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Already have a resume? Reupload it here
+              </a>
             </div>
           </div>
         </div>

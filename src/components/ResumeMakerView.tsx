@@ -50,6 +50,7 @@ import {
 } from '../data/resumeFormats';
 import { ResumeCanvas, type ResumeDropZone } from './ResumeCanvas';
 import { ResumeFormatGallery } from './ResumeFormatGallery';
+import { UniversalAtsPanel } from './UniversalAtsPanel';
 import {
   calculateAtsReport,
   exportResumeToDocx,
@@ -57,6 +58,13 @@ import {
   exportResumeToPdf,
   exportResumeToPlainText,
 } from '../lib/resumeExport';
+import {
+  applyWorkdayFixes,
+  calculateWorkdayReport,
+  exportWorkdayDocx,
+  exportWorkdayPdf,
+  exportWorkdayPlainText,
+} from '../lib/workdayCompat';
 import {
   compressPhotoToDataUrl,
   formatLinkLabel,
@@ -108,6 +116,7 @@ function writePhotoDisabledFlag(disabled: boolean) {
 }
 
 interface ResumeMakerViewProps {
+  initialMode?: 'content' | 'import' | 'ats';
   onProtectedExport: (
     blob: Blob,
     filename: string,
@@ -118,7 +127,7 @@ interface ResumeMakerViewProps {
 }
 
 type StudioTab = 'content' | 'import' | 'formats' | 'design' | 'ats';
-type MobileMode = 'edit' | 'import' | 'formats' | 'design' | 'preview';
+type MobileMode = 'edit' | 'import' | 'formats' | 'design' | 'ats' | 'preview';
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -133,7 +142,9 @@ function loadInitialSnapshot(): ResumeDocumentSnapshot {
     data: defaultData,
     layout: buildDefaultLayoutForType(defaultFmt.layoutType),
     formatId: defaultFmt.id,
-    style: buildStyleFromFormat(defaultFmt, { showPhoto: !photoDisabled }),
+    style: buildStyleFromFormat(defaultFmt, {
+      showPhoto: !photoDisabled,
+    }),
   };
   try {
     const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
@@ -171,7 +182,10 @@ function loadInitialSnapshot(): ResumeDocumentSnapshot {
   }
 }
 
-export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExport }) => {
+export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
+  initialMode,
+  onProtectedExport,
+}) => {
   const initial = useMemo(() => loadInitialSnapshot(), []);
   const [data, setData] = useState<ResumeData>(initial.data);
   const [layout, setLayout] = useState<ResumeLayoutState>(initial.layout);
@@ -181,26 +195,44 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
   const [history, setHistory] = useState<ResumeDocumentSnapshot[]>([]);
   const [future, setFuture] = useState<ResumeDocumentSnapshot[]>([]);
 
-  const [studioTab, setStudioTab] = useState<StudioTab>(() => {
-    if (typeof window === 'undefined') return 'content';
-    const params = new URLSearchParams(window.location.search);
-    const m = (params.get('mode') || params.get('tab') || '').toLowerCase();
-    if (m === 'import') return 'import';
-    if (m === 'formats') return 'formats';
-    if (m === 'design') return 'design';
-    if (m === 'ats') return 'ats';
+  const resolveInitialStudioTab = (): StudioTab => {
+    if (initialMode === 'ats') return 'ats';
+    if (initialMode === 'import') return 'import';
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const m = (params.get('mode') || params.get('tab') || '').toLowerCase();
+      if (m === 'import') return 'import';
+      if (m === 'formats') return 'formats';
+      if (m === 'design') return 'design';
+      if (m === 'ats' || m === 'workday') return 'ats';
+    }
     return 'content';
-  });
+  };
+
+  const [studioTab, setStudioTab] = useState<StudioTab>(resolveInitialStudioTab);
   const [mobileMode, setMobileMode] = useState<MobileMode>(() => {
+    if (initialMode === 'ats') return 'ats';
+    if (initialMode === 'import') return 'import';
     if (typeof window === 'undefined') return 'edit';
     const params = new URLSearchParams(window.location.search);
     const m = (params.get('mode') || params.get('tab') || '').toLowerCase();
     if (m === 'import') return 'import';
     if (m === 'formats') return 'formats';
     if (m === 'design') return 'design';
+    if (m === 'ats' || m === 'workday') return 'ats';
     if (m === 'preview') return 'preview';
     return 'edit';
   });
+
+  useEffect(() => {
+    if (initialMode === 'ats') {
+      setStudioTab('ats');
+      setMobileMode('ats');
+    } else if (initialMode === 'import') {
+      setStudioTab('import');
+      setMobileMode('import');
+    }
+  }, [initialMode]);
   const [exportSheetOpen, setExportSheetOpen] = useState(false);
 
   const [selectedSection, setSelectedSection] = useState<ResumeSectionId | null>('basics' as any);
@@ -216,6 +248,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<ImportedResumeResult | null>(null);
+  const [lastImportedFileName, setLastImportedFileName] = useState<string | null>(null);
   const [exportingKind, setExportingKind] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -287,6 +320,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
   };
 
   const atsReport = useMemo(() => calculateAtsReport(data, layout, style), [data, layout, style]);
+  const parserReport = useMemo(() => calculateWorkdayReport(data, layout, style), [data, layout, style]);
   const activeFormat = useMemo(() => getResumeFormatById(formatId), [formatId]);
 
   const handleSelectFormat = (
@@ -475,16 +509,110 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
     }
   };
 
+  const handleOptimizeUniversalAts = () => {
+    pushHistory();
+    const res = applyWorkdayFixes(data, layout, style, 'universal-ats-classic');
+    writePhotoDisabledFlag(true);
+    setData(res.data);
+    setLayout(res.layout);
+    setStyle(res.style);
+    setFormatId(res.formatId);
+    showToast(
+      res.changes.length > 0
+        ? `ATS ready for all job sites: ${res.changes.slice(0, 2).join(', ')}${res.changes.length > 2 ? ` +${res.changes.length - 2} more` : ''}`
+        : 'Applied Universal ATS Classic single-column format.'
+    );
+  };
+
+  const handleExportUniversalAts = async (kind: 'pdf' | 'docx' | 'txt') => {
+    setExportSheetOpen(false);
+    const baseName =
+      (data.basics.fullName || 'resume')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'resume';
+    setExportingKind(`ats-${kind}`);
+    try {
+      if (kind === 'pdf') {
+        const bytes = await exportWorkdayPdf(data, layout, style);
+        const blob = new Blob(
+          [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+          { type: 'application/pdf' }
+        );
+        await onProtectedExport(
+          blob,
+          `${baseName}-ats-resume.pdf`,
+          'application/pdf',
+          'resume-maker',
+          'download'
+        );
+        showToast('ATS-safe PDF exported (single-column, compatible with all job sites).');
+      } else if (kind === 'docx') {
+        const blob = await exportWorkdayDocx(data, layout, style);
+        await onProtectedExport(
+          blob,
+          `${baseName}-ats-resume.docx`,
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'resume-maker',
+          'download'
+        );
+        showToast('ATS-safe Word (.docx) exported (zero tables or images).');
+      } else {
+        const text = exportWorkdayPlainText(data, layout);
+        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+        await onProtectedExport(
+          blob,
+          `${baseName}-ats-resume.txt`,
+          'text/plain',
+          'resume-maker',
+          'download'
+        );
+        showToast('ATS plain text (.txt) exported.');
+      }
+    } catch (err: any) {
+      showToast(err?.message || 'ATS export failed. Please try again.');
+    } finally {
+      setExportingKind(null);
+    }
+  };
+
+  const handleAddSkillKeyword = (keyword: string) => {
+    const clean = keyword.trim();
+    if (!clean) return;
+    pushHistory();
+    setData((d) => {
+      const exists = d.skills.some((g) =>
+        g.items.some((item) => item.trim().toLowerCase() === clean.toLowerCase())
+      );
+      if (exists) return d;
+      if (d.skills.length === 0) {
+        return {
+          ...d,
+          skills: [{ id: uid('sk'), category: 'Core Skills', items: [clean], level: 4 }],
+        };
+      }
+      const nextSkills = [...d.skills];
+      nextSkills[0] = { ...nextSkills[0], items: [...nextSkills[0].items, clean] };
+      return { ...d, skills: nextSkills };
+    });
+    showToast(`Added "${clean}" to Skills.`);
+  };
+
   // --- Import Handlers ---
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setStudioTab('import');
+    setMobileMode('import');
+    setExportSheetOpen(false);
     setImporting(true);
     setImportError(null);
     try {
       const res = await importResumeFromFile(file);
+      setLastImportedFileName(file.name);
       setImportPreview(res);
+      showToast(`Parsed "${file.name}". Choose Replace or Merge below.`);
     } catch (err: any) {
       setImportError(err?.message || 'Could not parse the uploaded resume file.');
     } finally {
@@ -1631,13 +1759,6 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
           Upload a PDF, Word (.docx), HTML, TXT, Markdown, JSON Resume, or Yadvi export — or paste a public portfolio URL. All detected clickable links, skills, roles, and education map straight into our editor format.
         </p>
 
-        <input
-          ref={importFileRef}
-          type="file"
-          accept=".pdf,.docx,.json,.txt,.md,.html,.htm"
-          onChange={handleImportFile}
-          className="hidden"
-        />
         <button
           type="button"
           disabled={importing}
@@ -1650,12 +1771,31 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             <Upload className="w-6 h-6 text-rose-600" />
           )}
           <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-            Tap to upload PDF, DOCX, JSON, HTML or TXT
+            {lastImportedFileName
+              ? 'Reupload a different PDF, DOCX, JSON, HTML or TXT'
+              : 'Tap to upload PDF, DOCX, JSON, HTML or TXT'}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
             Preserves embedded PDF &amp; Word hyperlinks automatically
           </div>
         </button>
+
+        {lastImportedFileName && (
+          <div className="mt-2 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
+              Last uploaded: <span className="font-semibold text-slate-900 dark:text-slate-100">{lastImportedFileName}</span>
+            </div>
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => importFileRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-rose-500 text-[11px] font-semibold text-rose-600 dark:text-rose-400 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="w-3 h-3" />
+              Reupload Resume
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Import from another website URL */}
@@ -1759,6 +1899,15 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               Merge Into Current
             </button>
           </div>
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => importFileRef.current?.click()}
+            className="w-full py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-rose-400 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-rose-600" />
+            Choose Another File (Reupload)
+          </button>
         </div>
       )}
     </div>
@@ -1953,37 +2102,22 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
     </div>
   );
 
-  const renderAtsTab = () => (
-    <div className="space-y-3 pb-6">
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex items-center justify-between">
-        <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">ATS Readiness Score</div>
-          <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
-            {atsReport.score}/100
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-            {atsReport.wordCount} words · {atsReport.actionVerbCount} action verbs · {atsReport.quantifiedBulletCount} metrics
-          </div>
-        </div>
-        <ShieldCheck className={`w-10 h-10 ${atsReport.score >= 85 ? 'text-emerald-600' : atsReport.score >= 65 ? 'text-amber-500' : 'text-rose-600'}`} />
-      </div>
-
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
-        {atsReport.checks.map((ck) => (
-          <div key={ck.id} className="p-3 flex items-start gap-2.5">
-            {ck.passed ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-            )}
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">{ck.label}</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{ck.detail}</div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
+  const renderAtsTab = (isMobile = false) => (
+    <UniversalAtsPanel
+      data={data}
+      layout={layout}
+      style={style}
+      atsReport={atsReport}
+      exportingKind={exportingKind}
+      onOptimizeUniversalAts={handleOptimizeUniversalAts}
+      onExportUniversalAts={handleExportUniversalAts}
+      onAddSkillKeyword={handleAddSkillKeyword}
+      onJumpToSection={(sec) => {
+        setOpenAccordion(sec);
+        if (isMobile) setMobileMode('edit');
+        else setStudioTab('content');
+      }}
+    />
   );
 
   const activeLinksCount =
@@ -1999,12 +2133,19 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
 
   return (
     <div className="min-h-[calc(100dvh-56px)] lg:h-[calc(100dvh-64px)] flex flex-col bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Shared hidden profile photo input accessible from toolbar and Edit panel */}
+      {/* Shared hidden inputs accessible from toolbar, zoom strip, and all studio tabs */}
       <input
         ref={photoInputRef}
         type="file"
         accept="image/*"
         onChange={handleUploadPhoto}
+        className="hidden"
+      />
+      <input
+        ref={importFileRef}
+        type="file"
+        accept=".pdf,.docx,.json,.txt,.md,.html,.htm"
+        onChange={handleImportFile}
         className="hidden"
       />
       {/* Compact Workspace Toolbar */}
@@ -2018,6 +2159,39 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setStudioTab('ats');
+              setMobileMode('ats');
+            }}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+              studioTab === 'ats'
+                ? 'border-emerald-600 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700'
+                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:border-emerald-500'
+            }`}
+            title="Check compatibility across Workday, Naukri.com, Foundit, Shine.com, LinkedIn, Indeed & global ATS"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="tabular-nums">
+              ATS {atsReport.score}/100 · {parserReport.passedCount}/{parserReport.totalCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => importFileRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-rose-500 hover:text-rose-600 dark:hover:text-rose-400 text-slate-800 dark:text-slate-100 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50"
+            title="Upload or reupload a PDF, Word, JSON, HTML, or TXT resume"
+          >
+            {importing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-rose-600" />
+            ) : (
+              <Upload className="w-3.5 h-3.5 shrink-0 text-rose-600" />
+            )}
+            <span className="sm:hidden">Reupload</span>
+            <span className="hidden sm:inline">Reupload Resume</span>
+          </button>
           <button
             type="button"
             onClick={() => photoInputRef.current?.click()}
@@ -2091,7 +2265,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 { id: 'import', label: 'Import', icon: Import },
                 { id: 'formats', label: 'Layouts', icon: LayoutTemplate },
                 { id: 'design', label: 'Design', icon: Palette },
-                { id: 'ats', label: `ATS`, icon: ShieldCheck },
+                { id: 'ats', label: 'ATS', icon: ShieldCheck },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -2101,7 +2275,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                   key={t.id}
                   type="button"
                   onClick={() => setStudioTab(t.id)}
-                  className={`flex flex-col items-center justify-center py-2 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`flex flex-col items-center justify-center py-2 px-1 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -2130,7 +2304,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 />
               )}
               {studioTab === 'design' && renderDesignTab()}
-              {studioTab === 'ats' && renderAtsTab()}
+              {studioTab === 'ats' && renderAtsTab(false)}
             </div>
             <div className="lg:hidden">
               {mobileMode === 'edit' && renderContentTab()}
@@ -2145,6 +2319,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 />
               )}
               {mobileMode === 'design' && renderDesignTab()}
+              {mobileMode === 'ats' && renderAtsTab(true)}
             </div>
           </div>
         </aside>
@@ -2191,6 +2366,16 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
             <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
             <button
               type="button"
+              disabled={importing}
+              onClick={() => importFileRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              title="Reupload a resume file (PDF, DOCX, JSON, HTML, TXT)"
+            >
+              <Upload className="w-3.5 h-3.5 text-rose-600" />
+              <span>Reupload</span>
+            </button>
+            <button
+              type="button"
               onClick={() => photoInputRef.current?.click()}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer whitespace-nowrap"
               title="Upload or replace profile photo"
@@ -2224,14 +2409,15 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
       </div>
 
       {/* Mobile App Sub-Toolbar (above global bottom tab bar) */}
-      <div className="print:hidden lg:hidden fixed bottom-[60px] md:bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-2 py-1.5">
-        <div className="grid grid-cols-5 gap-1">
+      <div className="print:hidden lg:hidden fixed bottom-[60px] md:bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-1.5 py-1.5">
+        <div className="grid grid-cols-6 gap-1">
           {(
             [
               { id: 'edit', label: 'Edit', icon: Edit3 },
               { id: 'import', label: 'Import', icon: Import },
               { id: 'formats', label: 'Layouts', icon: LayoutTemplate },
               { id: 'design', label: 'Design', icon: Palette },
+              { id: 'ats', label: 'ATS', icon: ShieldCheck },
               { id: 'preview', label: 'Preview', icon: Eye },
             ] as const
           ).map((m) => {
@@ -2242,7 +2428,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
                 key={m.id}
                 type="button"
                 onClick={() => setMobileMode(m.id)}
-                className={`min-h-[42px] flex flex-col items-center justify-center rounded-xl text-[10px] font-semibold transition-colors cursor-pointer ${
+                className={`min-h-[42px] flex flex-col items-center justify-center rounded-xl text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-rose-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -2279,11 +2465,32 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               </button>
             </div>
             <div className="space-y-2">
+              <div className="pb-2 border-b border-slate-100 dark:border-slate-800 space-y-1.5">
+                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  ATS-safe for all job sites (Naukri, Foundit, Shine, Workday, LinkedIn &amp; Indeed)
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleExportUniversalAts('pdf')}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" /> ATS PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportUniversalAts('docx')}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-emerald-600 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 text-xs font-semibold cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" /> ATS DOCX
+                  </button>
+                </div>
+              </div>
               <button type="button" onClick={() => handleExport('pdf')} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer">
-                <FileText className="w-4 h-4" /> Download ATS PDF (clickable links + photo)
+                <FileText className="w-4 h-4" /> Download Designed PDF (with photo &amp; links)
               </button>
               <button type="button" onClick={() => handleExport('docx')} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer">
-                <FileSpreadsheet className="w-4 h-4 text-blue-600" /> Download Word (.docx)
+                <FileSpreadsheet className="w-4 h-4 text-blue-600" /> Download Designed Word (.docx)
               </button>
               <button type="button" onClick={() => handleExport('json')} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer">
                 <FileJson className="w-4 h-4 text-emerald-600" /> Save Editable JSON Backup
@@ -2294,6 +2501,16 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({ onProtectedExp
               <button type="button" onClick={() => handleExport('print')} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer">
                 <Printer className="w-4 h-4 text-slate-500" /> Print / Save via Browser
               </button>
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => importFileRef.current?.click()}
+                  className="w-full flex items-center gap-3 px-4 py-3 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/20 hover:bg-rose-100/70 dark:hover:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold cursor-pointer"
+                >
+                  <Upload className="w-4 h-4" /> Reupload Resume (PDF, DOCX, JSON, TXT)
+                </button>
+              </div>
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 text-center">
               Active links: {formatLinkLabel(data.basics.website || data.basics.linkedin || data.basics.email) || 'none'} ({activeLinksCount} total)

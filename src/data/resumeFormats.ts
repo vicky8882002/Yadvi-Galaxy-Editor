@@ -2458,7 +2458,43 @@ export const RESUME_FORMATS: ResumeFormatSpec[] = UNIQUE_FORMAT_SEEDS.map((seed,
   };
 });
 
+export const WORKDAY_CLASSIC_FORMAT: ResumeFormatSpec = {
+  id: 'universal-ats-classic',
+  index: RESUME_FORMATS.length + 1,
+  name: 'Universal ATS Classic',
+  archetypeTag: 'All Job Sites',
+  category: 'Classic',
+  description:
+    'Strict single-column linear layout with standard headings, Arial/Helvetica encoding, no photo, and zero tables — compatible with Workday, Naukri.com, Foundit, Shine.com, LinkedIn, Indeed, Taleo, and global ATS parsers.',
+  layoutType: 'single',
+  sidebarWidthPct: 0,
+  headerStyle: 'left',
+  sectionStyle: 'underline',
+  bulletStyle: 'disc',
+  skillStyle: 'comma',
+  fontKey: 'helvetica',
+  density: 'normal',
+  primaryColor: '#0F172A',
+  secondaryColor: '#334155',
+  headerBg: '#FFFFFF',
+  headerText: '#0F172A',
+  sidebarBg: '#FFFFFF',
+  sidebarText: '#0F172A',
+  pageBg: '#FFFFFF',
+  textColor: '#111827',
+  mutedColor: '#4B5563',
+  borderColor: '#CBD5E1',
+  accentTint: '#F8FAFC',
+  atsScore: 100,
+  defaultShowPhoto: false,
+  recommendedPhotoShape: 'square',
+  recommendedPhotoPosition: 'header-left',
+};
+
+RESUME_FORMATS.push(WORKDAY_CLASSIC_FORMAT);
+
 export function getResumeFormatById(id: string): ResumeFormatSpec {
+  if (id === 'workday-classic') return WORKDAY_CLASSIC_FORMAT;
   return RESUME_FORMATS.find((f) => f.id === id) || RESUME_FORMATS[0];
 }
 

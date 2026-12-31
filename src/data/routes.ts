@@ -74,10 +74,10 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
     defaultSlug: 'resume-maker',
     path: '/resume-maker',
     label: 'Resume Maker',
-    shortDesc: 'Unique resume layouts with live previews, custom colors, importer & clickable links.',
-    title: 'Free Online Resume Maker (Unique Layouts & Live Previews) | Yadvi Galaxy',
+    shortDesc: 'ATS-ready resume editor for Naukri, Foundit, Shine, Workday, LinkedIn, Indeed & global portals.',
+    title: 'Free ATS Resume Maker for All Job Sites | Yadvi Galaxy',
     description:
-      'Build ATS-ready resumes across unique layouts with live preview images, custom colors, PDF/DOCX/JSON/URL import, clickable links, and framed portrait photos.',
+      'Build ATS-ready resumes for Naukri.com, Foundit, Shine.com, Workday, LinkedIn, Indeed, Greenhouse, Lever, Taleo, and global job sites with live previews, keyword matching, and clean PDF/DOCX exports.',
   },
   {
     id: 'bg-remover',

@@ -2,6 +2,20 @@ import type { HeaderMenuItem, ToolOverride } from '../types.ts';
 
 export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
   {
+    id: 'nav-home',
+    label: 'Home',
+    url: '/',
+    icon: 'Home',
+    color: '',
+    activeColor: '',
+    fontFamily: '',
+    fontSize: 14,
+    fontWeight: 500,
+    openInNewTab: false,
+    visible: true,
+    children: [],
+  },
+  {
     id: 'nav-pdf-editor',
     label: 'PDF Editor',
     url: '/pdf-editor',

@@ -92,10 +92,23 @@ function interceptNavClick(e: React.MouseEvent<HTMLAnchorElement>, fn: () => voi
   fn();
 }
 
-function ensureResumeMenuInList(
+function ensureCoreMenusInList(
   rawMenu: typeof DEFAULT_HEADER_MENU
 ): typeof DEFAULT_HEADER_MENU {
-  const hasResume = rawMenu.some(
+  let next = [...rawMenu];
+  const hasHome = next.some(
+    (it) =>
+      it.id === 'nav-home' ||
+      String(it.url || '').trim().replace(/\/+$/, '') === '' ||
+      String(it.url || '').trim() === '/'
+  );
+  if (!hasHome) {
+    const homeEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-home');
+    if (homeEntry) {
+      next = [homeEntry, ...next];
+    }
+  }
+  const hasResume = next.some(
     (it) =>
       it.id === 'nav-resume-maker' ||
       String(it.url || '').replace(/\/+$/, '') === '/resume-maker' ||
@@ -105,19 +118,20 @@ function ensureResumeMenuInList(
           String(c.url || '').replace(/\/+$/, '') === '/resume-maker'
       )
   );
-  if (hasResume) return rawMenu;
-  const resumeEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-resume-maker');
-  if (!resumeEntry) return rawMenu;
-  const next = [...rawMenu];
-  const wordIdx = next.findIndex(
-    (it) =>
-      it.id === 'nav-word-studio' ||
-      String(it.url || '').replace(/\/+$/, '') === '/word-studio'
-  );
-  if (wordIdx >= 0) {
-    next.splice(wordIdx + 1, 0, resumeEntry);
-  } else {
-    next.unshift(resumeEntry);
+  if (!hasResume) {
+    const resumeEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-resume-maker');
+    if (resumeEntry) {
+      const wordIdx = next.findIndex(
+        (it) =>
+          it.id === 'nav-word-studio' ||
+          String(it.url || '').replace(/\/+$/, '') === '/word-studio'
+      );
+      if (wordIdx >= 0) {
+        next.splice(wordIdx + 1, 0, resumeEntry);
+      } else {
+        next.splice(1, 0, resumeEntry);
+      }
+    }
   }
   return next;
 }
@@ -139,6 +153,7 @@ export default function App() {
   const [tab, setTab] = useState<AppTab>(initialRoute.tab);
   const [converterCat, setConverterCat] = useState<ConverterCategoryId>(initialRoute.categoryId);
   const [converterToolId, setConverterToolId] = useState<string | null>(initialRoute.toolId);
+  const [resumeInitialMode, setResumeInitialMode] = useState<'content' | 'import' | 'ats' | undefined>(undefined);
   const [cmsSlug, setCmsSlug] = useState<string | null>(initialRoute.cmsSlug || null);
   const [cmsItems, setCmsItems] = useState<CmsContentItem[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -793,7 +808,7 @@ export default function App() {
                 Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
                   ? siteConfig.headerMenu
                   : DEFAULT_HEADER_MENU;
-              const menuList = ensureResumeMenuInList(baseMenuList);
+              const menuList = ensureCoreMenusInList(baseMenuList);
               const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
               const isUrlActive = (url: string) => {
                 if (!url || /^https?:\/\//i.test(url)) return false;
@@ -1027,7 +1042,7 @@ export default function App() {
         {/* Mobile Drawer */}
         {mobileMenuOpen && (
           <div className="md:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-4 space-y-1 shadow-xl rounded-b-3xl max-h-[75dvh] overflow-y-auto">
-            {ensureResumeMenuInList(
+            {ensureCoreMenusInList(
               Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
                 ? siteConfig.headerMenu
                 : DEFAULT_HEADER_MENU
@@ -1150,7 +1165,13 @@ export default function App() {
             onChangeTheme={setThemeMode}
             onNavigate={handleNavigate}
             onOpenResume={(mode) => {
-              const path = mode === 'import' ? '/resume-maker?mode=import' : '/resume-maker';
+              const path =
+                mode === 'import'
+                  ? '/resume-maker?mode=import'
+                  : mode === 'ats'
+                    ? '/resume-maker?mode=ats'
+                    : '/resume-maker';
+              setResumeInitialMode(mode === 'import' ? 'import' : mode === 'ats' ? 'ats' : 'content');
               window.history.pushState({}, '', path);
               setTab('resume-maker');
               setMobileMenuOpen(false);
@@ -1171,7 +1192,10 @@ export default function App() {
           <WordStudioView onProtectedExport={handleProtectedExport} />
         )}
         {tab === 'resume-maker' && (
-          <ResumeMakerView onProtectedExport={handleProtectedExport} />
+          <ResumeMakerView
+            initialMode={resumeInitialMode}
+            onProtectedExport={handleProtectedExport}
+          />
         )}
         {tab === 'converter' && (
           <ConverterHubView
