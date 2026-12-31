@@ -80,6 +80,17 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
       'Build ATS-ready resumes for Naukri.com, Foundit, Shine.com, Workday, LinkedIn, Indeed, Greenhouse, Lever, Taleo, and global job sites with live previews, keyword matching, and clean PDF/DOCX exports.',
   },
   {
+    id: 'ats-checker',
+    tab: 'ats-checker',
+    defaultSlug: 'ats-checker',
+    path: '/ats-checker',
+    label: 'ATS Checker',
+    shortDesc: 'Upload any PDF or DOCX to check ATS rank, boost score, and edit.',
+    title: 'Free ATS Resume Checker & Rank Booster | Yadvi Galaxy',
+    description:
+      'Upload your resume PDF or Word file to check ATS rank across 36 job sites including Naukri.com, Foundit, Shine.com, Workday, LinkedIn, and Indeed, increase your score, and edit instantly.',
+  },
+  {
     id: 'bg-remover',
     tab: 'bg-remover',
     defaultSlug: 'background-remover',
@@ -408,6 +419,25 @@ export function resolveRoute(
     };
   }
 
+  // Direct alias for /ats-resume-checker
+  if (clean === '/ats-resume-checker') {
+    return {
+      tab: 'ats-checker',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: '/ats-checker',
+      title: 'Free ATS Resume Checker & Rank Booster | Yadvi Galaxy',
+      description:
+        'Upload your resume PDF or Word file to check ATS rank across 36 job sites including Naukri.com, Foundit, Shine.com, Workday, LinkedIn, and Indeed, increase your score, and edit instantly.',
+      keywords: 'free ats resume checker, ats rank checker, naukri resume checker, workday ats checker',
+      heading: 'Free ATS Resume Checker',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'ATS Checker', path: '/ats-checker' },
+      ],
+    };
+  }
+
   // Core studio tools (matching either defaultSlug or custom override slug)
   for (const core of CORE_TOOL_ROUTES) {
     const ov = toolOverrides?.[core.id];
@@ -665,6 +695,7 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   'pdf-editor': ['pdf-to-docx', 'util-merge', 'util-split', 'util-compress', 'util-watermark', 'util-protect', 'pdf-to-jpg', 'ocr-searchable'],
   'word-studio': ['docx-to-pdf', 'pdf-to-docx', 'docx-to-html', 'docx-to-md', 'docx-to-odt', 'docx-to-epub', 'docx-to-rtf', 'docx-to-txt'],
   'resume-maker': ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable', 'jpg-to-pdf'],
+  'ats-checker': ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'ocr-searchable', 'util-merge', 'jpg-to-pdf'],
   'bg-remover': ['png-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-ico', 'svg-to-png', 'images-to-pptx'],
   resizer: ['jpg-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-avif', 'heic-to-jpg', 'img-to-ico'],
   converter: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'ocr-searchable', 'audio-to-mp3', 'video-to-gif', 'zip-targz', 'html-to-pdf'],

@@ -15,6 +15,7 @@ import {
   Crown,
   ShoppingBag,
   UserCheck,
+  ShieldCheck,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import {
@@ -38,6 +39,7 @@ const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = 
   'pdf-editor': FileText,
   'word-studio': FileEdit,
   'resume-maker': UserCheck,
+  'ats-checker': ShieldCheck,
   'bg-remover': Eraser,
   resizer: Maximize2,
   converter: Layers,

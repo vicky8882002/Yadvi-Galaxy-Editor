@@ -24,7 +24,7 @@ import {
   type JobPlatformRegion,
 } from '../data/jobPlatforms';
 import { AdUnitSlot } from './AdUnitSlot';
-import { ThemeModeSwitcher, type ThemeMode } from './ThemeModeSwitcher';
+import type { ThemeMode } from './ThemeModeSwitcher';
 import { resolveSslUrl } from '../lib/ssl';
 import { getEffectiveToolMeta } from '../data/defaultHeaderMenu';
 import type { AppTab, SiteConfig } from '../types';
@@ -117,9 +117,7 @@ const ATS_STEPS = [
 ];
 
 export const HomeHubView: React.FC<HomeHubViewProps> = ({
-  themeMode,
   siteConfig,
-  onChangeTheme,
   onNavigate,
   onOpenResume,
 }) => {
@@ -210,9 +208,8 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
               </div>
             </div>
 
-            <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
               <span>Free to build &amp; preview · Sign in only when downloading or sharing</span>
-              <ThemeModeSwitcher mode={themeMode} onChange={onChangeTheme} size="xs" />
             </div>
           </div>
 
@@ -368,8 +365,8 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
               Everything runs in one unified ATS Resume Editor—no separate tools needed for Naukri, Foundit, Shine, Workday, LinkedIn, or Indeed.
             </span>
             <a
-              href="/resume-maker?mode=ats"
-              onClick={(e) => handleNavLink(e, openResumeAts)}
+              href="/ats-checker"
+              onClick={(e) => handleNavLink(e, () => onNavigate('ats-checker'))}
               className="font-semibold text-rose-600 dark:text-rose-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               Run free ATS check now

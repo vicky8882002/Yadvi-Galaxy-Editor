@@ -17,6 +17,7 @@ import { HomeHubView } from './components/HomeHubView';
 import { PdfEditorView } from './components/PdfEditorView';
 import { WordStudioView } from './components/WordStudioView';
 import { ResumeMakerView } from './components/ResumeMakerView';
+import { AtsCheckerView } from './components/AtsCheckerView';
 import { ConverterHubView } from './components/ConverterHubView';
 import { BgRemoverView } from './components/BgRemoverView';
 import { ImageResizerView } from './components/ImageResizerView';
@@ -177,8 +178,9 @@ export default function App() {
   const [shareFile, setShareFile] = useState<VaultFile | null>(null);
   const [shareBlob, setShareBlob] = useState<Blob | null>(null);
 
-  // Cross-tool image handoff into PDF Editor
+  // Cross-tool image & PDF handoffs into PDF Editor
   const [incomingPdfImage, setIncomingPdfImage] = useState<{ dataUrl: string; name: string } | null>(null);
+  const [incomingPdf, setIncomingPdf] = useState<{ bytes: Uint8Array; name: string } | null>(null);
 
   // Live admin-editable site settings (branding, logo, homepage, footer, Google Ads)
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(DEFAULT_SITE_CONFIG);
@@ -1184,7 +1186,9 @@ export default function App() {
         {tab === 'pdf-editor' && (
           <PdfEditorView
             incomingImage={incomingPdfImage}
+            incomingPdf={incomingPdf}
             onConsumeIncomingImage={() => setIncomingPdfImage(null)}
+            onConsumeIncomingPdf={() => setIncomingPdf(null)}
             onProtectedExport={handleProtectedExport}
           />
         )}
@@ -1194,6 +1198,21 @@ export default function App() {
         {tab === 'resume-maker' && (
           <ResumeMakerView
             initialMode={resumeInitialMode}
+            onProtectedExport={handleProtectedExport}
+          />
+        )}
+        {tab === 'ats-checker' && (
+          <AtsCheckerView
+            onOpenResumeEditor={() => {
+              setResumeInitialMode('ats');
+              handleNavigate('resume-maker');
+            }}
+            onEditPdf={(pdf) => {
+              if (pdf.bytes.length > 0) {
+                setIncomingPdf(pdf);
+              }
+              handleNavigate('pdf-editor');
+            }}
             onProtectedExport={handleProtectedExport}
           />
         )}

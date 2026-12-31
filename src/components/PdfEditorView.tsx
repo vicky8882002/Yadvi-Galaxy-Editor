@@ -41,7 +41,16 @@ import {
   AArrowUp,
   AArrowDown,
   MoveVertical,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
+import {
+  buildDefaultLayoutForType,
+  buildStyleFromFormat,
+  getResumeFormatById,
+} from '../data/resumeFormats';
+import { importResumeFromFile } from '../lib/resumeImporter';
+import { loadPdfFromHandoff, saveAtsSnapshot } from '../lib/atsSnapshot';
 import { FontPicker } from './FontPicker';
 import {
   CaseMenuButton,
@@ -77,7 +86,9 @@ type ToolMode = 'select' | 'text' | 'rect' | 'circle' | 'line' | 'draw';
 
 interface PdfEditorViewProps {
   incomingImage?: { dataUrl: string; name: string } | null;
+  incomingPdf?: { bytes: Uint8Array; name: string } | null;
   onConsumeIncomingImage: () => void;
+  onConsumeIncomingPdf?: () => void;
   onProtectedExport: (
     blob: Blob,
     filename: string,
@@ -91,7 +102,9 @@ const MAX_HISTORY = 25;
 
 export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
   incomingImage,
+  incomingPdf,
   onConsumeIncomingImage,
+  onConsumeIncomingPdf,
   onProtectedExport,
 }) => {
   const [pdfName, setPdfName] = useState('Project_Brief.pdf');
@@ -115,6 +128,8 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
   const [signOpen, setSignOpen] = useState(false);
   const [iconOpen, setIconOpen] = useState(false);
   const [watermarkOpen, setWatermarkOpen] = useState(false);
+  const [exportAtsPromptOpen, setExportAtsPromptOpen] = useState(false);
+  const [checkingAts, setCheckingAts] = useState(false);
 
   // History stacks for undo/redo
   const [past, setPast] = useState<PdfOverlayElement[][]>([]);
@@ -235,6 +250,32 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
       mounted = false;
     };
   }, []);
+
+  // Consume PDF handed off from Free ATS Resume Checker (in-memory prop or IndexedDB)
+  useEffect(() => {
+    const consume = async (bytes: Uint8Array, name: string) => {
+      if (!bytes.length) return;
+      const safeName = name.toLowerCase().endsWith('.pdf') ? name : `${name}.pdf`;
+      const f = new File(
+        [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+        safeName,
+        { type: 'application/pdf' }
+      );
+      await handleLoadPdf(f);
+    };
+
+    if (incomingPdf && incomingPdf.bytes.length > 0) {
+      void consume(incomingPdf.bytes, incomingPdf.name);
+      onConsumeIncomingPdf?.();
+      return;
+    }
+
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('from') === 'ats') {
+      void loadPdfFromHandoff().then((rec) => {
+        if (rec) void consume(rec.bytes, rec.name);
+      });
+    }
+  }, [incomingPdf]);
 
   // Consume image passed in from Background Remover or Resizer
   useEffect(() => {
@@ -680,9 +721,8 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
     setSelectedId(null);
   };
 
-  const handleExport = async (mode: 'download' | 'share') => {
-    if (pages.length === 0) return;
-    setExporting(true);
+  const buildAndStorePdfAtsSnapshot = async (source: 'export' | 'pdf-editor') => {
+    setCheckingAts(true);
     try {
       const pdfBytes = await exportEditedPdf({
         basePdfBytes,
@@ -692,13 +732,56 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
         watermark,
       });
       const outName = pdfName.toLowerCase().endsWith('.pdf') ? pdfName : `${pdfName}.pdf`;
-      const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+      const file = new File([new Uint8Array(pdfBytes)], outName, { type: 'application/pdf' });
+      const imported = await importResumeFromFile(file);
+      const fmt = getResumeFormatById('universal-ats-classic');
+      saveAtsSnapshot({
+        data: imported.data,
+        layout: buildDefaultLayoutForType(fmt.layoutType),
+        formatId: fmt.id,
+        style: buildStyleFromFormat(fmt, { showPhoto: false, showIcons: false }),
+        source,
+        fileName: outName,
+      });
+      return new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+    } catch {
+      return null;
+    } finally {
+      setCheckingAts(false);
+    }
+  };
+
+  const executeDownload = async (mode: 'download' | 'share', prebuiltBlob?: Blob | null) => {
+    if (pages.length === 0) return;
+    setExporting(true);
+    try {
+      const outName = pdfName.toLowerCase().endsWith('.pdf') ? pdfName : `${pdfName}.pdf`;
+      let blob = prebuiltBlob || null;
+      if (!blob) {
+        const pdfBytes = await exportEditedPdf({
+          basePdfBytes,
+          pages,
+          elements,
+          erasedRects,
+          watermark,
+        });
+        blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+      }
       await onProtectedExport(blob, outName, 'application/pdf', 'pdf-editor', mode);
     } catch (err: any) {
       flashToast(err?.message || 'Could not export PDF.');
     } finally {
       setExporting(false);
     }
+  };
+
+  const handleExport = async (mode: 'download' | 'share') => {
+    if (pages.length === 0) return;
+    if (mode === 'share') {
+      await executeDownload('share');
+      return;
+    }
+    setExportAtsPromptOpen(true);
   };
 
   const handleInsertSignature = (dataUrl: string, label: string) => {
@@ -1043,6 +1126,20 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
               <Redo2 className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <a
+            href="/ats-checker?source=pdf-editor"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => {
+              void buildAndStorePdfAtsSnapshot('pdf-editor');
+            }}
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap"
+            title="Check this PDF's ATS rank in a new tab"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {checkingAts ? 'Checking...' : 'Check ATS Rank'}
+          </a>
 
           <button
             type="button"
@@ -2025,6 +2122,65 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
           flashToast(wm ? 'Watermark applied to your PDF.' : 'Watermark removed.');
         }}
       />
+
+      {exportAtsPromptOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setExportAtsPromptOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
+                  Check ATS rank before downloading?
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                  If this PDF is a resume, we can store it, open your ATS rank report in a new tab, and start your download together.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportAtsPromptOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                aria-label="Close dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              <a
+                href="/ats-checker?source=export"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  setExportAtsPromptOpen(false);
+                  void buildAndStorePdfAtsSnapshot('export').then((blob) =>
+                    executeDownload('download', blob)
+                  );
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                View ATS Rank &amp; Download PDF
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportAtsPromptOpen(false);
+                  void executeDownload('download');
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold cursor-pointer transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                Simply Download PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-2.5 text-xs font-medium shadow-lg">

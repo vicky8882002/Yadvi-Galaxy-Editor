@@ -66,6 +66,11 @@ import {
   exportWorkdayPlainText,
 } from '../lib/workdayCompat';
 import {
+  getAtsTierLabel,
+  saveAtsSnapshot,
+  saveResumeDraftSnapshot,
+} from '../lib/atsSnapshot';
+import {
   compressPhotoToDataUrl,
   formatLinkLabel,
   normalizeSafeHref,
@@ -234,6 +239,10 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
     }
   }, [initialMode]);
   const [exportSheetOpen, setExportSheetOpen] = useState(false);
+  const [pendingExportChoice, setPendingExportChoice] = useState<{
+    mode: 'standard' | 'ats';
+    kind: 'pdf' | 'docx' | 'txt';
+  } | null>(null);
 
   const [selectedSection, setSelectedSection] = useState<ResumeSectionId | null>('basics' as any);
   const [openAccordion, setOpenAccordion] = useState<string>('basics');
@@ -460,7 +469,19 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
     setSelectedSection(id);
   };
 
-  const handleExport = async (kind: 'pdf' | 'docx' | 'txt' | 'json' | 'print') => {
+  const persistCurrentForAtsChecker = (source: 'export' | 'editor') => {
+    saveResumeDraftSnapshot(data, layout, formatId, style, !style.showPhoto);
+    saveAtsSnapshot({
+      data,
+      layout,
+      formatId,
+      style,
+      source,
+      fileName: data.basics.fullName ? `${data.basics.fullName} Resume` : 'Resume',
+    });
+  };
+
+  const executeExport = async (kind: 'pdf' | 'docx' | 'txt' | 'json' | 'print') => {
     setExportSheetOpen(false);
     const baseName = (data.basics.fullName || 'resume')
       .toLowerCase()
@@ -509,6 +530,16 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
     }
   };
 
+  const handleExport = async (kind: 'pdf' | 'docx' | 'txt' | 'json' | 'print') => {
+    setExportSheetOpen(false);
+    if (kind === 'json' || kind === 'print') {
+      await executeExport(kind);
+      return;
+    }
+    persistCurrentForAtsChecker('export');
+    setPendingExportChoice({ mode: 'standard', kind });
+  };
+
   const handleOptimizeUniversalAts = () => {
     pushHistory();
     const res = applyWorkdayFixes(data, layout, style, 'universal-ats-classic');
@@ -524,7 +555,7 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
     );
   };
 
-  const handleExportUniversalAts = async (kind: 'pdf' | 'docx' | 'txt') => {
+  const executeExportUniversalAts = async (kind: 'pdf' | 'docx' | 'txt') => {
     setExportSheetOpen(false);
     const baseName =
       (data.basics.fullName || 'resume')
@@ -574,6 +605,12 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
     } finally {
       setExportingKind(null);
     }
+  };
+
+  const handleExportUniversalAts = async (kind: 'pdf' | 'docx' | 'txt') => {
+    setExportSheetOpen(false);
+    persistCurrentForAtsChecker('export');
+    setPendingExportChoice({ mode: 'ats', kind });
   };
 
   const handleAddSkillKeyword = (keyword: string) => {
@@ -2177,6 +2214,16 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
               ATS {atsReport.score}/100 · {parserReport.passedCount}/{parserReport.totalCount}
             </span>
           </button>
+          <a
+            href="/ats-checker?source=editor"
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => persistCurrentForAtsChecker('editor')}
+            className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap transition-colors"
+            title="Open full Free ATS Resume Checker in a new tab"
+          >
+            Check ATS Rank
+          </a>
           <button
             type="button"
             disabled={importing}
@@ -2512,12 +2559,113 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
                 </button>
               </div>
             </div>
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+              <a
+                href="/ats-checker?source=editor"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  persistCurrentForAtsChecker('editor');
+                  setExportSheetOpen(false);
+                }}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/25 hover:bg-emerald-100/70 text-emerald-800 dark:text-emerald-300 text-xs font-semibold"
+              >
+                <ShieldCheck className="w-4 h-4" /> Check ATS Rank in New Tab
+              </a>
+            </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 text-center">
               Active links: {formatLinkLabel(data.basics.website || data.basics.linkedin || data.basics.email) || 'none'} ({activeLinksCount} total)
             </div>
           </div>
         </div>
       )}
+
+      {/* Export-Time ATS Rank Choice Modal */}
+      {pendingExportChoice && (() => {
+        const parserPct =
+          parserReport.totalCount > 0
+            ? (parserReport.passedCount / parserReport.totalCount) * 100
+            : 100;
+        const previewRank = Math.round(atsReport.score * 0.55 + parserPct * 0.45);
+        const tier = getAtsTierLabel(previewRank);
+        const runChosenExport = () => {
+          const choice = pendingExportChoice;
+          setPendingExportChoice(null);
+          if (choice.mode === 'ats') {
+            void executeExportUniversalAts(choice.kind);
+          } else {
+            void executeExport(choice.kind);
+          }
+        };
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setPendingExportChoice(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
+                    Before you download your resume
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                    Your latest resume has been saved. Do you want to see your resume ATS rank in a new tab and download, or simply download your resume?
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingExportChoice(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  aria-label="Close dialog"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Current ATS Rank Estimate
+                  </div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {tier.label}
+                  </div>
+                </div>
+                <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-50">
+                  {previewRank}/100
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <a
+                  href="/ats-checker?source=export"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    persistCurrentForAtsChecker('export');
+                    runChosenExport();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  View ATS Rank &amp; Download {pendingExportChoice.kind.toUpperCase()}
+                </a>
+                <button
+                  type="button"
+                  onClick={runChosenExport}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  Simply Download Resume
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Subtle Toast */}
       {toast && (
