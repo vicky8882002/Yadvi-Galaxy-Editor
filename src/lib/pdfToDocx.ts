@@ -1684,8 +1684,8 @@ export async function convertPdfToDocxWithLayout(
   const mode: PdfToDocxMode = options?.mode || 'layout';
   const onProgress = options?.onProgress;
   const pdfjsLib = await import('pdfjs-dist');
-  const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
+  const { ensurePdfWorker } = await import('./pdfWorkerSetup');
+  await ensurePdfWorker(pdfjsLib);
 
   const { openPdfDocumentSafely } = await import('./pdfEngine');
   const pdf = await openPdfDocumentSafely(pdfBytes, pdfjsLib);

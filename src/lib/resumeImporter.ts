@@ -1,8 +1,8 @@
 import mammoth from 'mammoth';
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DEFAULT_SECTION_TITLES } from '../data/resumeFormats';
 import { openPdfDocumentSafely } from './pdfEngine';
+import { PDF_WORKER_URL } from './pdfWorkerSetup';
 import { formatLinkLabel, normalizeSafeHref } from './resumeHelpers';
 import type {
   ResumeAwardItem,
@@ -21,7 +21,7 @@ import type {
 } from '../types/resume';
 
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL;
 }
 
 export interface ImportedResumeResult {

@@ -25,6 +25,14 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const pdfWorkerSrc = path.resolve(
+            import.meta.dirname,
+            'node_modules/pdfjs-dist/build/pdf.worker.min.mjs',
+          );
+          const pdfWorkerDest = path.resolve(distDir, 'pdf.worker.min.js');
+          if (fs.existsSync(distDir) && fs.existsSync(pdfWorkerSrc)) {
+            fs.copyFileSync(pdfWorkerSrc, pdfWorkerDest);
+          }
         },
       },
     ],

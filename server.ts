@@ -7622,6 +7622,23 @@ async function startServer() {
   const serveProduction =
     isProduction || (process.env.DISABLE_HMR !== 'true' && fs.existsSync(distIndexPath));
 
+  // Dedicated same-origin .js endpoint for pdf.js worker in both dev and production
+  app.get('/pdf.worker.min.js', (_req, res) => {
+    const prodWorkerPath = path.resolve(distDir, 'pdf.worker.min.js');
+    const pkgWorkerPath = path.resolve(
+      ROOT_DIR,
+      'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'
+    );
+    const targetPath = fs.existsSync(prodWorkerPath) ? prodWorkerPath : pkgWorkerPath;
+    if (!fs.existsSync(targetPath)) {
+      res.status(404).type('text/plain; charset=utf-8').send('PDF worker not found');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(targetPath);
+  });
+
   if (!serveProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -7647,8 +7664,43 @@ async function startServer() {
   } else {
     if (fs.existsSync(distIndexPath)) {
       const distIndex = fs.readFileSync(distIndexPath, 'utf8');
-      app.use(express.static(distDir, { index: false }));
+      app.use(
+        express.static(distDir, {
+          index: false,
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.mjs') || filePath.endsWith('.js')) {
+              res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            }
+          },
+        })
+      );
       app.get('*', (req, res) => {
+        const ext = path.extname(req.path).toLowerCase();
+        if (
+          req.path.startsWith('/assets/') ||
+          (ext &&
+            [
+              '.js',
+              '.mjs',
+              '.css',
+              '.map',
+              '.wasm',
+              '.png',
+              '.jpg',
+              '.jpeg',
+              '.webp',
+              '.gif',
+              '.svg',
+              '.ico',
+              '.woff',
+              '.woff2',
+              '.ttf',
+              '.json',
+            ].includes(ext))
+        ) {
+          res.status(404).type('text/plain; charset=utf-8').send('Asset not found');
+          return;
+        }
         const withSeo = injectRouteSeo(distIndex, req.path, getBaseOrigin(req));
         res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(withSeo);
       });

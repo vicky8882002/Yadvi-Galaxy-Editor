@@ -1,11 +1,18 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
 import { loadGoogleFont } from '../data/googleFonts';
 import { matchDocumentFont } from './fontDetect';
 import { getPdfIconById } from '../data/pdfIcons';
+import {
+  activateBundledPdfWorker,
+  ensurePdfWorker,
+  isPdfWorkerLoadError,
+  PDF_WORKER_URL,
+} from './pdfWorkerSetup';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL;
+}
 
 /**
  * Strips any accidental leading junk bytes before the %PDF- header (common in some downloaded PDFs).
@@ -79,12 +86,22 @@ export async function openPdfDocumentSafely(
   if (!hasPdfSignature(normalized)) {
     throw new Error('This file does not appear to be a valid PDF document (missing %PDF- header).');
   }
+
+  await ensurePdfWorker(lib);
+
   try {
     return await lib.getDocument({
       data: normalized.slice(),
       stopAtErrors: false,
     }).promise;
   } catch (firstErr: any) {
+    if (isPdfWorkerLoadError(firstErr)) {
+      await activateBundledPdfWorker(lib);
+      return await lib.getDocument({
+        data: normalized.slice(),
+        stopAtErrors: false,
+      }).promise;
+    }
     const firstMsg = String(firstErr?.message || firstErr || '');
     if (/password/i.test(firstMsg) && !/root reference/i.test(firstMsg)) {
       throw new Error('This PDF is password-protected. Unlock it first before converting or editing.');

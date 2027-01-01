@@ -1,10 +1,11 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { InvoiceData, InvoiceItem, InvoiceTermItem } from '../types/invoice';
 import { INVOICE_CURRENCIES, INVOICE_TEMPLATES, createDefaultInvoice } from '../data/invoiceCatalog';
+import { openPdfDocumentSafely } from './pdfEngine';
+import { PDF_WORKER_URL } from './pdfWorkerSetup';
 
 if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDF_WORKER_URL;
 }
 
 interface BoundingBox {
@@ -104,8 +105,7 @@ export interface ImportedInvoiceOutcome {
 
 async function renderPdfPageToCanvas(file: File): Promise<HTMLCanvasElement> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const task = pdfjsLib.getDocument({ data: bytes });
-  const pdf = await task.promise;
+  const pdf = await openPdfDocumentSafely(bytes, pdfjsLib);
   const page = await pdf.getPage(1);
   const baseVp = page.getViewport({ scale: 1 });
   const targetWidth = 1400;
