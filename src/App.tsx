@@ -60,7 +60,7 @@ import { optimizeBlobForTier, type DownloadTier } from './lib/downloadOptimizer'
 import { resolveSslUrl } from './lib/ssl';
 import { DEFAULT_SITE_CONFIG } from './data/defaultSiteConfig';
 import { DEFAULT_CURRENCIES } from './data/currencies';
-import { DEFAULT_HEADER_MENU } from './data/defaultHeaderMenu';
+import { CONVERTER_CATEGORY_MENU_ITEMS, DEFAULT_HEADER_MENU } from './data/defaultHeaderMenu';
 import { DEFAULT_AUTH_METHODS } from './data/defaultAuthEmailConfig';
 import { getLoginDesignById } from './data/loginDesigns';
 import { getTabHref, resolveRoute } from './data/routes';
@@ -72,6 +72,7 @@ import type {
   CurrencyEntry,
   DownloadGateRules,
   EffectiveMemberStatus,
+  HeaderMenuItem,
   PendingAuthAction,
   PublicAuthConfig,
   SiteConfig,
@@ -100,216 +101,295 @@ function interceptNavClick(e: React.MouseEvent<HTMLAnchorElement>, fn: () => voi
   fn();
 }
 
-function ensureCoreMenusInList(
-  rawMenu: typeof DEFAULT_HEADER_MENU
-): typeof DEFAULT_HEADER_MENU {
-  const next = rawMenu.map((it) => ({
+function cloneMenuTree(items: HeaderMenuItem[]): HeaderMenuItem[] {
+  return items.map((it) => ({
     ...it,
-    children: it.children ? [...it.children] : [],
+    children: it.children ? cloneMenuTree(it.children) : [],
   }));
+}
 
+function menuHasUrlOrId(items: HeaderMenuItem[], id: string, url: string): boolean {
   const norm = (u: string | undefined) => String(u || '').trim().replace(/\/+$/, '') || '/';
-  const hasUrlOrId = (id: string, url: string) => {
-    const target = norm(url);
-    return next.some(
-      (it) =>
-        it.id === id ||
-        norm(it.url) === target ||
-        (it.children || []).some((c) => c.id === id || norm(c.url) === target)
-    );
-  };
+  const target = norm(url);
+  for (const it of items) {
+    if (it.id === id || norm(it.url) === target) return true;
+    if (it.children && menuHasUrlOrId(it.children, id, url)) return true;
+  }
+  return false;
+}
+
+function ensureCoreMenusInList(
+  rawMenu: HeaderMenuItem[],
+  cmsItems: CmsContentItem[] = []
+): HeaderMenuItem[] {
+  const next = cloneMenuTree(rawMenu);
+  const norm = (u: string | undefined) => String(u || '').trim().replace(/\/+$/, '') || '/';
+  const hasUrlOrId = (id: string, url: string) => menuHasUrlOrId(next, id, url);
 
   // Ensure Home is first if missing
   if (!hasUrlOrId('nav-home', '/')) {
     const homeEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-home');
-    if (homeEntry) next.unshift({ ...homeEntry, children: [] });
+    if (homeEntry) next.unshift(cloneMenuTree([homeEntry])[0]);
   }
 
-  // Gather missing core tool/page links cleanly
-  const requiredTools: Array<{
-    groupIds: string[];
-    groupLabel: string;
-    groupIcon: string;
-    groupUrl: string;
-    item: { id: string; label: string; url: string; icon: string; description: string; visible: boolean; openInNewTab: boolean };
-  }> = [
+  // Ensure Documents has PDF Editor, Word Studio, Invoice Generator
+  const docItems: HeaderMenuItem[] = [
     {
-      groupIds: ['nav-documents', 'nav-pdf-editor'],
-      groupLabel: 'Documents',
-      groupIcon: 'FileText',
-      groupUrl: '/pdf-editor',
-      item: {
-        id: 'nav-pdf-editor',
-        label: 'PDF Editor',
-        url: '/pdf-editor',
-        icon: 'FileEdit',
-        description: 'Edit text, images, signatures & export PDF',
-        visible: true,
-        openInNewTab: false,
-      },
+      id: 'nav-pdf-editor',
+      label: 'PDF Editor',
+      url: '/pdf-editor',
+      icon: 'FileEdit',
+      description: 'Edit text, images, signatures & export PDF',
+      visible: true,
+      openInNewTab: false,
     },
     {
-      groupIds: ['nav-documents'],
-      groupLabel: 'Documents',
-      groupIcon: 'FileText',
-      groupUrl: '/pdf-editor',
-      item: {
-        id: 'nav-word-studio',
-        label: 'Word Studio',
-        url: '/word-studio',
-        icon: 'FileText',
-        description: 'Edit .docx files with auto font matching',
-        visible: true,
-        openInNewTab: false,
-      },
+      id: 'nav-word-studio',
+      label: 'Word Studio',
+      url: '/word-studio',
+      icon: 'FileText',
+      description: 'Edit .docx files with auto font matching',
+      visible: true,
+      openInNewTab: false,
     },
     {
-      groupIds: ['nav-documents'],
-      groupLabel: 'Documents',
-      groupIcon: 'FileText',
-      groupUrl: '/pdf-editor',
-      item: {
-        id: 'nav-invoice',
-        label: 'Invoice Generator',
-        url: '/invoice',
-        icon: 'Receipt',
-        description: 'Create, import & export PDF, DOCX, PSD invoices',
-        visible: true,
-        openInNewTab: false,
-      },
-    },
-    {
-      groupIds: ['nav-documents'],
-      groupLabel: 'Documents',
-      groupIcon: 'FileText',
-      groupUrl: '/pdf-editor',
-      item: {
-        id: 'nav-converters',
-        label: 'All Converters',
-        url: '/converters',
-        icon: 'Layers',
-        description: '78 file, audio, image & OCR converters',
-        visible: true,
-        openInNewTab: false,
-      },
-    },
-    {
-      groupIds: ['nav-resume-group'],
-      groupLabel: 'Resume & ATS',
-      groupIcon: 'Sparkles',
-      groupUrl: '/resume-maker',
-      item: {
-        id: 'nav-resume-maker',
-        label: 'Resume Maker',
-        url: '/resume-maker',
-        icon: 'FileEdit',
-        description: 'Build ATS-ready resumes with live preview',
-        visible: true,
-        openInNewTab: false,
-      },
-    },
-    {
-      groupIds: ['nav-resume-group'],
-      groupLabel: 'Resume & ATS',
-      groupIcon: 'Sparkles',
-      groupUrl: '/resume-maker',
-      item: {
-        id: 'nav-ats-checker',
-        label: 'ATS Resume Checker',
-        url: '/ats-checker',
-        icon: 'ShieldCheck',
-        description: 'Check score across 36 job portals & boost',
-        visible: true,
-        openInNewTab: false,
-      },
-    },
-    {
-      groupIds: ['nav-image-tools'],
-      groupLabel: 'Image Tools',
-      groupIcon: 'Image',
-      groupUrl: '/background-remover',
-      item: {
-        id: 'nav-bg-remover',
-        label: 'Background Remover',
-        url: '/background-remover',
-        icon: 'Eraser',
-        description: 'Batch transparent PNG cutouts',
-        visible: true,
-        openInNewTab: false,
-      },
-    },
-    {
-      groupIds: ['nav-image-tools'],
-      groupLabel: 'Image Tools',
-      groupIcon: 'Image',
-      groupUrl: '/background-remover',
-      item: {
-        id: 'nav-image-resizer',
-        label: 'Image Resizer',
-        url: '/image-resizer',
-        icon: 'Maximize2',
-        description: 'Resize by px, cm, inch, mm, % & KB',
-        visible: true,
-        openInNewTab: false,
-      },
+      id: 'nav-invoice',
+      label: 'Invoice Generator',
+      url: '/invoice',
+      icon: 'Receipt',
+      description: 'Create, import & export PDF, DOCX, PSD invoices',
+      visible: true,
+      openInNewTab: false,
     },
   ];
-
-  // Append missing Invoice Generator directly into Documents (if present) or after PDF/Word
-  for (const entry of requiredTools) {
-    if (hasUrlOrId(entry.item.id, entry.item.url)) continue;
-    const parent = next.find((it) => entry.groupIds.includes(it.id) && (it.children?.length || 0) > 0);
-    if (parent) {
-      parent.children = [...(parent.children || []), entry.item];
-    } else if (entry.item.id === 'nav-invoice') {
-      const insertAfter = next.findIndex(
+  for (const docItem of docItems) {
+    if (hasUrlOrId(docItem.id, docItem.url)) continue;
+    const docsGroup = next.find(
+      (it) => it.id === 'nav-documents' && (it.children?.length || 0) > 0
+    );
+    if (docsGroup) {
+      docsGroup.children = [...(docsGroup.children || []), docItem];
+    } else if (docItem.id === 'nav-invoice') {
+      const idx = next.findIndex(
         (it) =>
           it.id === 'nav-resume-maker' ||
+          it.id === 'nav-resume-group' ||
           it.id === 'nav-word-studio' ||
           it.id === 'nav-pdf-editor'
       );
-      const topInvoice = {
-        id: 'nav-invoice',
-        label: 'Invoice Generator',
-        url: '/invoice',
-        icon: 'Receipt',
+      const topItem: HeaderMenuItem = {
+        ...docItem,
         color: '',
         activeColor: '',
         fontFamily: '',
         fontSize: 14,
         fontWeight: 500,
-        openInNewTab: false,
-        visible: true,
         children: [],
       };
-      if (insertAfter >= 0) next.splice(insertAfter + 1, 0, topInvoice);
-      else next.push(topInvoice);
+      if (idx >= 0) next.splice(idx + 1, 0, topItem);
+      else next.push(topItem);
     } else {
-      const moreGroup = next.find((it) => it.id === 'nav-more');
-      if (moreGroup) {
-        moreGroup.children = [...(moreGroup.children || []), entry.item];
+      next.push({
+        ...docItem,
+        color: '',
+        activeColor: '',
+        fontFamily: '',
+        fontSize: 14,
+        fontWeight: 500,
+        children: [],
+      });
+    }
+  }
+
+  // Ensure Converters is always present with ALL 10 categories & ALL individual converter pages
+  const buildConvertersChildren = (): HeaderMenuItem[] => [
+    {
+      id: 'nav-converters-all',
+      label: 'All 78 Converters Directory',
+      url: '/converters',
+      icon: 'LayoutGrid',
+      description: 'Browse every converter in one view',
+      visible: true,
+      openInNewTab: false,
+    },
+    ...cloneMenuTree(CONVERTER_CATEGORY_MENU_ITEMS),
+  ];
+
+  let convNode = next.find(
+    (it) => it.id === 'nav-converters' || norm(it.url) === '/converters'
+  );
+  if (!convNode) {
+    // Also check if nested inside Documents from older saved menus
+    for (const parent of next) {
+      const nested = (parent.children || []).find(
+        (c) => c.id === 'nav-converters' || norm(c.url) === '/converters'
+      );
+      if (nested) {
+        convNode = nested;
+        break;
+      }
+    }
+  }
+  if (!convNode) {
+    const newConv: HeaderMenuItem = {
+      id: 'nav-converters',
+      label: 'Converters',
+      url: '/converters',
+      icon: 'Layers',
+      color: '',
+      activeColor: '',
+      fontFamily: '',
+      fontSize: 14,
+      fontWeight: 500,
+      openInNewTab: false,
+      visible: true,
+      children: buildConvertersChildren(),
+    };
+    const afterIdx = next.findIndex((it) => it.id === 'nav-documents' || it.id === 'nav-invoice');
+    if (afterIdx >= 0) next.splice(afterIdx + 1, 0, newConv);
+    else next.push(newConv);
+  } else {
+    // Guarantee every single converter category & individual tool exists in the submenu
+    const existingCats = convNode.children || [];
+    const hasAllDir = existingCats.some((c) => norm(c.url) === '/converters');
+    const merged: HeaderMenuItem[] = hasAllDir
+      ? [...existingCats]
+      : [
+          {
+            id: 'nav-converters-all',
+            label: 'All 78 Converters Directory',
+            url: '/converters',
+            icon: 'LayoutGrid',
+            description: 'Browse every converter in one view',
+            visible: true,
+            openInNewTab: false,
+          },
+          ...existingCats,
+        ];
+    for (const catItem of cloneMenuTree(CONVERTER_CATEGORY_MENU_ITEMS)) {
+      const foundCat = merged.find(
+        (c) => c.id === catItem.id || norm(c.url) === norm(catItem.url)
+      );
+      if (!foundCat) {
+        merged.push(catItem);
       } else {
-        next.push({
-          ...entry.item,
-          color: '',
-          activeColor: '',
-          fontFamily: '',
-          fontSize: 14,
-          fontWeight: 500,
-          children: [],
-        });
+        const existingTools = foundCat.children || [];
+        for (const toolItem of catItem.children || []) {
+          if (
+            !existingTools.some(
+              (t) => t.id === toolItem.id || norm(t.url) === norm(toolItem.url)
+            )
+          ) {
+            existingTools.push(toolItem);
+          }
+        }
+        foundCat.children = existingTools;
+      }
+    }
+    convNode.children = merged;
+  }
+
+  // Ensure Resume Maker & ATS Resume Checker are both in menu
+  const resumeItems: HeaderMenuItem[] = [
+    {
+      id: 'nav-resume-maker',
+      label: 'Resume Maker',
+      url: '/resume-maker',
+      icon: 'FileEdit',
+      description: 'Build ATS-ready resumes with live preview',
+      visible: true,
+      openInNewTab: false,
+    },
+    {
+      id: 'nav-ats-checker',
+      label: 'ATS Resume Checker',
+      url: '/ats-checker',
+      icon: 'ShieldCheck',
+      description: 'Check score across 36 job portals & boost',
+      visible: true,
+      openInNewTab: false,
+    },
+  ];
+  for (const rItem of resumeItems) {
+    if (hasUrlOrId(rItem.id, rItem.url)) continue;
+    const resumeGroup = next.find(
+      (it) => it.id === 'nav-resume-group' && (it.children?.length || 0) > 0
+    );
+    if (resumeGroup) {
+      resumeGroup.children = [...(resumeGroup.children || []), rItem];
+    } else {
+      const resumeSingle = next.find((it) => it.id === 'nav-resume-maker');
+      if (resumeSingle) {
+        resumeSingle.label = 'Resume & ATS';
+        resumeSingle.children = [
+          {
+            id: 'nav-resume-maker-page',
+            label: 'Resume Maker',
+            url: '/resume-maker',
+            icon: 'FileEdit',
+            description: 'Build ATS-ready resumes with live preview',
+            visible: true,
+            openInNewTab: false,
+          },
+          rItem,
+        ];
+      } else {
+        const moreGroup = next.find((it) => it.id === 'nav-more');
+        if (moreGroup) moreGroup.children = [...(moreGroup.children || []), rItem];
+        else
+          next.push({
+            ...rItem,
+            color: '',
+            activeColor: '',
+            fontFamily: '',
+            fontSize: 14,
+            fontWeight: 500,
+            children: [],
+          });
       }
     }
   }
 
-  // Ensure Wallet is present
-  if (!hasUrlOrId('nav-vault', '/vault')) {
-    const vaultEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-vault');
-    if (vaultEntry) next.push({ ...vaultEntry, children: [] });
+  // Ensure Image Tools are present
+  const imageItems: HeaderMenuItem[] = [
+    {
+      id: 'nav-bg-remover',
+      label: 'Background Remover',
+      url: '/background-remover',
+      icon: 'Eraser',
+      description: 'Batch transparent PNG cutouts',
+      visible: true,
+      openInNewTab: false,
+    },
+    {
+      id: 'nav-image-resizer',
+      label: 'Image Resizer',
+      url: '/image-resizer',
+      icon: 'Maximize2',
+      description: 'Resize by px, cm, inch, mm, % & KB',
+      visible: true,
+      openInNewTab: false,
+    },
+  ];
+  for (const imgItem of imageItems) {
+    if (hasUrlOrId(imgItem.id, imgItem.url)) continue;
+    const imgGroup = next.find((it) => it.id === 'nav-image-tools');
+    if (imgGroup) imgGroup.children = [...(imgGroup.children || []), imgItem];
+    else
+      next.push({
+        ...imgItem,
+        color: '',
+        activeColor: '',
+        fontFamily: '',
+        fontSize: 14,
+        fontWeight: 500,
+        children: [],
+      });
   }
 
-  // Ensure secondary pages (Pricing, Store, Blog, Forum, Contact, Legal) live inside "More" submenu if missing
-  const secondaryPages = [
+  // Ensure all remaining pages live inside "More" submenu if not already in the menu
+  const secondaryPages: HeaderMenuItem[] = [
+    { id: 'nav-vault', label: 'Wallet & Files', url: '/vault', icon: 'Clock', description: 'Saved exports, QR links & cloud drives', visible: true, openInNewTab: false },
     { id: 'nav-blog', label: 'Blog & Tutorials', url: '/blog', icon: 'Newspaper', description: 'Guides, updates & document tips', visible: true, openInNewTab: false },
     { id: 'nav-pricing', label: 'Pricing & Plans', url: '/pricing', icon: 'Tag', description: 'Free & premium subscription plans', visible: true, openInNewTab: false },
     { id: 'nav-store', label: 'Store & Credit Packs', url: '/store', icon: 'Zap', description: 'Buy credit packs & single-file unlocks', visible: true, openInNewTab: false },
@@ -320,8 +400,22 @@ function ensureCoreMenusInList(
     { id: 'nav-refund-policy', label: 'Refund Policy', url: '/refund-policy', icon: 'Info', description: 'Billing & no-refund terms', visible: true, openInNewTab: false },
   ];
 
+  // Append any published custom CMS pages automatically too
+  const publishedPages: HeaderMenuItem[] = cmsItems
+    .filter((c) => c.type === 'page' && c.status === 'published' && c.slug)
+    .map((p) => ({
+      id: `nav-cms-page-${p.slug}`,
+      label: p.title,
+      url: `/${p.slug}`,
+      icon: 'FileText',
+      description: p.excerpt ? p.excerpt.slice(0, 60) : 'Custom page',
+      visible: true,
+      openInNewTab: false,
+    }))
+    .filter((p) => !hasUrlOrId(p.id, p.url));
+
   const missingSecondary = secondaryPages.filter((sp) => !hasUrlOrId(sp.id, sp.url));
-  if (missingSecondary.length > 0) {
+  if (missingSecondary.length > 0 || publishedPages.length > 0) {
     let moreGroup = next.find((it) => it.id === 'nav-more');
     if (!moreGroup) {
       moreGroup = {
@@ -340,7 +434,20 @@ function ensureCoreMenusInList(
       };
       next.push(moreGroup);
     }
-    moreGroup.children = [...(moreGroup.children || []), ...missingSecondary];
+    const extraChildren = [...missingSecondary];
+    if (publishedPages.length > 0) {
+      extraChildren.push({
+        id: 'nav-more-cms-pages',
+        label: 'Pages',
+        url: publishedPages[0].url,
+        icon: 'Folder',
+        description: `${publishedPages.length} published pages`,
+        visible: true,
+        openInNewTab: false,
+        children: publishedPages,
+      });
+    }
+    moreGroup.children = [...(moreGroup.children || []), ...extraChildren];
   }
 
   return next;
@@ -370,6 +477,7 @@ export default function App() {
   const [adminSlug, setAdminSlug] = useState<string>('admin');
   const adminRouteVerifiedRef = useRef<string | null>(null);
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const [expandedDesktopMenus, setExpandedDesktopMenus] = useState<Record<string, boolean>>({});
   const [expandedMobileMenus, setExpandedMobileMenus] = useState<Record<string, boolean>>({});
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
@@ -1139,7 +1247,7 @@ export default function App() {
                 Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
                   ? siteConfig.headerMenu
                   : DEFAULT_HEADER_MENU;
-              const menuList = ensureCoreMenusInList(baseMenuList);
+              const menuList = ensureCoreMenusInList(baseMenuList, cmsItems);
               const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
               const isUrlActive = (url: string) => {
                 if (!url || /^https?:\/\//i.test(url)) return false;
@@ -1184,11 +1292,130 @@ export default function App() {
                           <ChevronDown className="w-3.5 h-3.5" />
                         </button>
                         {isOpen && (
-                          <div className="absolute left-0 top-full mt-2 w-72 max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50">
+                          <div className="absolute left-0 top-full mt-2 w-80 max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50 space-y-0.5">
                             {visibleChildren.map((child) => {
+                              const grandKids = (child.children || []).filter(
+                                (g) =>
+                                  g.visible !== false &&
+                                  g.id !== 'nav-admin' &&
+                                  String(g.url || '').replace(/\/+$/, '') !== '/admin'
+                              );
                               const childUrl = resolveSslUrl(child.url, siteConfig);
                               const childExt =
                                 /^https?:\/\//i.test(childUrl) || Boolean(child.openInNewTab);
+
+                              if (grandKids.length > 0) {
+                                const isSubOpen = Boolean(expandedDesktopMenus[child.id]);
+                                return (
+                                  <div key={child.id} className="rounded-lg overflow-hidden">
+                                    <button
+                                      type="button"
+                                      aria-expanded={isSubOpen}
+                                      onClick={() =>
+                                        setExpandedDesktopMenus((prev) => ({
+                                          ...prev,
+                                          [child.id]: !isSubOpen,
+                                        }))
+                                      }
+                                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer ${
+                                        isSubOpen ? 'bg-slate-50 dark:bg-slate-800/70' : ''
+                                      }`}
+                                    >
+                                      <span className="flex items-start gap-2.5 min-w-0">
+                                        {child.icon && (
+                                          <MenuIcon
+                                            name={child.icon}
+                                            className="w-4 h-4 mt-0.5 text-rose-600 dark:text-rose-400 shrink-0"
+                                          />
+                                        )}
+                                        <span className="min-w-0">
+                                          <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                            <span className="truncate">{child.label}</span>
+                                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500">
+                                              {grandKids.length}
+                                            </span>
+                                          </span>
+                                          {child.description && (
+                                            <span className="block text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                              {child.description}
+                                            </span>
+                                          )}
+                                        </span>
+                                      </span>
+                                      <ChevronDown
+                                        className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
+                                          isSubOpen ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    </button>
+                                    {isSubOpen && (
+                                      <div className="ml-4 my-1 pl-2 border-l-2 border-slate-200 dark:border-slate-700 space-y-0.5">
+                                        <a
+                                          href={childUrl}
+                                          onClick={(e) => {
+                                            if (!childExt && childUrl.startsWith('/')) {
+                                              interceptNavClick(e, () => {
+                                                const r = resolveRoute(
+                                                  childUrl,
+                                                  siteConfig.toolOverrides,
+                                                  cmsItems
+                                                );
+                                                handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
+                                              });
+                                            }
+                                            setOpenDropdownId(null);
+                                          }}
+                                          className="block px-2.5 py-1.5 rounded-md text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                                        >
+                                          View all in {child.label} →
+                                        </a>
+                                        {grandKids.map((gk) => {
+                                          const gkUrl = resolveSslUrl(gk.url, siteConfig);
+                                          const gkExt =
+                                            /^https?:\/\//i.test(gkUrl) || Boolean(gk.openInNewTab);
+                                          return (
+                                            <a
+                                              key={gk.id}
+                                              href={gkUrl}
+                                              target={gkExt ? '_blank' : undefined}
+                                              rel={gkExt ? 'noopener noreferrer' : undefined}
+                                              onClick={(e) => {
+                                                if (!gkExt && gkUrl.startsWith('/')) {
+                                                  interceptNavClick(e, () => {
+                                                    const r = resolveRoute(
+                                                      gkUrl,
+                                                      siteConfig.toolOverrides,
+                                                      cmsItems
+                                                    );
+                                                    handleNavigate(
+                                                      r.tab,
+                                                      r.categoryId,
+                                                      r.toolId,
+                                                      r.cmsSlug
+                                                    );
+                                                  });
+                                                }
+                                                setOpenDropdownId(null);
+                                              }}
+                                              className="block px-2.5 py-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                            >
+                                              <div className="text-[11px] font-medium text-slate-800 dark:text-slate-100 truncate">
+                                                {gk.label}
+                                              </div>
+                                              {gk.description && (
+                                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                                  {gk.description}
+                                                </div>
+                                              )}
+                                            </a>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              }
+
                               return (
                                 <a
                                   key={child.id}
@@ -1208,7 +1435,7 @@ export default function App() {
                                     }
                                     setOpenDropdownId(null);
                                   }}
-                                  className="w-full flex items-start gap-3 px-3 py-2.5 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                  className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                                 >
                                   {child.icon && (
                                     <MenuIcon
@@ -1216,12 +1443,12 @@ export default function App() {
                                       className="w-4 h-4 mt-0.5 text-rose-600 dark:text-rose-400 shrink-0"
                                     />
                                   )}
-                                  <div>
-                                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                                       {child.label}
                                     </div>
                                     {child.description && (
-                                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                                         {child.description}
                                       </div>
                                     )}
@@ -1422,48 +1649,41 @@ export default function App() {
             </div>
 
             <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1" aria-label="Mobile navigation">
-              {ensureCoreMenusInList(
-                Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
-                  ? siteConfig.headerMenu
-                  : DEFAULT_HEADER_MENU
-              )
-                .filter(
-                  (it) =>
-                    it.visible !== false &&
-                    it.id !== 'nav-admin' &&
-                    String(it.url || '').replace(/\/+$/, '') !== '/admin'
-                )
-                .map((it) => {
+              {(() => {
+                const cleanCur =
+                  (typeof window !== 'undefined' ? window.location.pathname : '/').replace(
+                    /\/+$/,
+                    ''
+                  ) || '/';
+                const isNodeUrlActive = (node: HeaderMenuItem): boolean => {
+                  const u = resolveSslUrl(node.url, siteConfig);
+                  const isExt = /^https?:\/\//i.test(u) || Boolean(node.openInNewTab);
+                  if (isExt) return false;
+                  const cleanUrl = u.replace(/\/+$/, '') || '/';
+                  return cleanUrl === '/'
+                    ? cleanCur === '/'
+                    : cleanCur === cleanUrl || cleanCur.startsWith(`${cleanUrl}/`);
+                };
+                const hasActiveDescendant = (node: HeaderMenuItem): boolean =>
+                  (node.children || []).some(
+                    (c) =>
+                      c.visible !== false && (isNodeUrlActive(c) || hasActiveDescendant(c))
+                  );
+                const renderMobileNode = (it: HeaderMenuItem, depth = 0): React.ReactNode => {
                   const kids = (it.children || []).filter(
                     (c) =>
                       c.visible !== false &&
                       c.id !== 'nav-admin' &&
                       String(c.url || '').replace(/\/+$/, '') !== '/admin'
                   );
-                  const cleanCur =
-                    (typeof window !== 'undefined' ? window.location.pathname : '/').replace(
-                      /\/+$/,
-                      ''
-                    ) || '/';
-                  const isUrlActive = (rawUrl: string) => {
-                    const itemUrl = resolveSslUrl(rawUrl, siteConfig);
-                    const isExt = /^https?:\/\//i.test(itemUrl) || Boolean(it.openInNewTab);
-                    if (isExt) return false;
-                    const cleanUrl = itemUrl.replace(/\/+$/, '') || '/';
-                    return cleanUrl === '/'
-                      ? cleanCur === '/'
-                      : cleanCur === cleanUrl || cleanCur.startsWith(`${cleanUrl}/`);
-                  };
-
-                  // Expandable submenu group on mobile
                   if (kids.length > 0) {
-                    const hasActiveChild = kids.some((c) => isUrlActive(c.url));
+                    const activeBranch = hasActiveDescendant(it);
                     const isExpanded =
                       expandedMobileMenus[it.id] !== undefined
                         ? expandedMobileMenus[it.id]
-                        : hasActiveChild;
+                        : activeBranch;
                     return (
-                      <div key={it.id} className="space-y-1">
+                      <div key={it.id} className="space-y-0.5">
                         <button
                           type="button"
                           aria-expanded={isExpanded}
@@ -1474,20 +1694,27 @@ export default function App() {
                             }))
                           }
                           style={{
-                            color: !hasActiveChild && it.color ? it.color : undefined,
+                            color: !activeBranch && it.color ? it.color : undefined,
                             fontFamily: it.fontFamily ? `"${it.fontFamily}", sans-serif` : undefined,
                             fontWeight: it.fontWeight || undefined,
                           }}
-                          className={`flex items-center justify-between gap-2 w-full min-h-[44px] px-3 py-2.5 text-left rounded-xl text-sm transition-colors cursor-pointer ${
-                            hasActiveChild
+                          className={`flex items-center justify-between gap-2 w-full ${
+                            depth === 0 ? 'min-h-[44px] text-sm px-3 py-2.5' : 'min-h-[40px] text-[13px] px-2.5 py-2'
+                          } text-left rounded-xl transition-colors cursor-pointer ${
+                            activeBranch
                               ? 'bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 font-semibold'
                               : 'font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
                           }`}
                         >
                           <span className="inline-flex items-center gap-2.5 min-w-0">
-                            {it.icon && <MenuIcon name={it.icon} className="w-4 h-4 shrink-0" />}
+                            {it.icon && (
+                              <MenuIcon
+                                name={it.icon}
+                                className={`${depth === 0 ? 'w-4 h-4' : 'w-3.5 h-3.5 text-rose-600 dark:text-rose-400'} shrink-0`}
+                              />
+                            )}
                             <span className="truncate">{it.label}</span>
-                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
                               {kids.length}
                             </span>
                           </span>
@@ -1498,66 +1725,8 @@ export default function App() {
                           />
                         </button>
                         {isExpanded && (
-                          <div className="ml-4 pl-2.5 border-l-2 border-slate-200 dark:border-slate-700 space-y-0.5 pb-1">
-                            {kids.map((child) => {
-                              const childUrl = resolveSslUrl(child.url, siteConfig);
-                              const childExt =
-                                /^https?:\/\//i.test(childUrl) || Boolean(child.openInNewTab);
-                              const cleanChildUrl = childUrl.replace(/\/+$/, '') || '/';
-                              const childActive =
-                                !childExt &&
-                                (cleanChildUrl === '/'
-                                  ? cleanCur === '/'
-                                  : cleanCur === cleanChildUrl ||
-                                    cleanCur.startsWith(`${cleanChildUrl}/`));
-                              return (
-                                <a
-                                  key={child.id}
-                                  href={childUrl}
-                                  target={childExt ? '_blank' : undefined}
-                                  rel={childExt ? 'noopener noreferrer' : undefined}
-                                  onClick={(e) => {
-                                    if (!childExt && childUrl.startsWith('/')) {
-                                      interceptNavClick(e, () => {
-                                        const r = resolveRoute(
-                                          childUrl,
-                                          siteConfig.toolOverrides,
-                                          cmsItems
-                                        );
-                                        handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
-                                      });
-                                    } else {
-                                      setMobileMenuOpen(false);
-                                    }
-                                  }}
-                                  className={`flex items-start justify-between gap-2 w-full min-h-[42px] px-3 py-2 text-left rounded-xl transition-colors cursor-pointer ${
-                                    childActive
-                                      ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold'
-                                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                  }`}
-                                >
-                                  <span className="inline-flex items-start gap-2.5 min-w-0">
-                                    {child.icon && (
-                                      <MenuIcon
-                                        name={child.icon}
-                                        className="w-4 h-4 mt-0.5 shrink-0 text-rose-600 dark:text-rose-400"
-                                      />
-                                    )}
-                                    <span className="min-w-0">
-                                      <span className="block text-[13px] leading-snug truncate">
-                                        {child.label}
-                                      </span>
-                                      {child.description && (
-                                        <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400 truncate">
-                                          {child.description}
-                                        </span>
-                                      )}
-                                    </span>
-                                  </span>
-                                  <ChevronRight className="w-3.5 h-3.5 mt-1 opacity-40 shrink-0" />
-                                </a>
-                              );
-                            })}
+                          <div className="ml-3.5 pl-2.5 border-l-2 border-slate-200 dark:border-slate-700 space-y-0.5 pb-1">
+                            {kids.map((child) => renderMobileNode(child, depth + 1))}
                           </div>
                         )}
                       </div>
@@ -1566,7 +1735,7 @@ export default function App() {
 
                   const itemUrl = resolveSslUrl(it.url, siteConfig);
                   const isExt = /^https?:\/\//i.test(itemUrl) || Boolean(it.openInNewTab);
-                  const isActive = isUrlActive(it.url);
+                  const isActive = isNodeUrlActive(it);
                   return (
                     <a
                       key={it.id}
@@ -1588,20 +1757,49 @@ export default function App() {
                           setMobileMenuOpen(false);
                         }
                       }}
-                      className={`flex items-center justify-between gap-2 w-full min-h-[44px] px-3 py-2.5 text-left rounded-xl text-sm transition-colors cursor-pointer ${
+                      className={`flex items-start justify-between gap-2 w-full ${
+                        depth === 0 ? 'min-h-[44px] px-3 py-2.5 text-sm' : 'min-h-[40px] px-2.5 py-2 text-[13px]'
+                      } text-left rounded-xl transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold'
                           : 'font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200/70'
                       }`}
                     >
-                      <span className="inline-flex items-center gap-2.5 min-w-0">
-                        {it.icon && <MenuIcon name={it.icon} className="w-4 h-4 shrink-0" />}
-                        <span className="truncate">{it.label}</span>
+                      <span className="inline-flex items-start gap-2.5 min-w-0">
+                        {it.icon && (
+                          <MenuIcon
+                            name={it.icon}
+                            className={`${depth > 0 ? 'w-3.5 h-3.5 mt-0.5 text-rose-600 dark:text-rose-400' : 'w-4 h-4 mt-0.5'} shrink-0`}
+                          />
+                        )}
+                        <span className="min-w-0">
+                          <span className="block leading-snug truncate">{it.label}</span>
+                          {depth > 0 && it.description && (
+                            <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400 truncate">
+                              {it.description}
+                            </span>
+                          )}
+                        </span>
                       </span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-40 shrink-0" />
+                      <ChevronRight className="w-3.5 h-3.5 mt-1 opacity-40 shrink-0" />
                     </a>
                   );
-                })}
+                };
+
+                return ensureCoreMenusInList(
+                  Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
+                    ? siteConfig.headerMenu
+                    : DEFAULT_HEADER_MENU,
+                  cmsItems
+                )
+                  .filter(
+                    (it) =>
+                      it.visible !== false &&
+                      it.id !== 'nav-admin' &&
+                      String(it.url || '').replace(/\/+$/, '') !== '/admin'
+                  )
+                  .map((it) => renderMobileNode(it, 0));
+              })()}
 
               {monetizationRules?.enableStorePage !== false && (
                 <a

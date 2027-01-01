@@ -1,4 +1,51 @@
 import type { HeaderMenuItem, ToolOverride } from '../types.ts';
+import { CONVERTER_CATEGORIES } from './converterCatalog.ts';
+
+function categoryIconName(catId: string): string {
+  switch (catId) {
+    case 'pdf-office':
+      return 'FileText';
+    case 'pdf-image':
+      return 'Image';
+    case 'doc-doc':
+      return 'FileEdit';
+    case 'spreadsheet-data':
+      return 'LayoutGrid';
+    case 'presentation':
+      return 'Sparkles';
+    case 'image-image':
+      return 'Image';
+    case 'ebook':
+      return 'BookOpen';
+    case 'audio':
+      return 'Zap';
+    case 'video':
+      return 'Video';
+    case 'archive-utility':
+      return 'Wrench';
+    default:
+      return 'Layers';
+  }
+}
+
+export const CONVERTER_CATEGORY_MENU_ITEMS: HeaderMenuItem[] = CONVERTER_CATEGORIES.map((cat) => ({
+  id: `nav-conv-cat-${cat.id}`,
+  label: cat.shortLabel,
+  url: `/converters/${cat.id}`,
+  icon: categoryIconName(cat.id),
+  description: `${cat.items.length} tools · ${cat.label}`,
+  visible: true,
+  openInNewTab: false,
+  children: cat.items.map((tool) => ({
+    id: `nav-conv-tool-${tool.id}`,
+    label: tool.title,
+    url: `/convert/${tool.id}`,
+    icon: 'Link2',
+    description: `${tool.from} → ${tool.to}`,
+    visible: true,
+    openInNewTab: false,
+  })),
+}));
 
 export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
   {
@@ -55,15 +102,31 @@ export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
         visible: true,
         openInNewTab: false,
       },
+    ],
+  },
+  {
+    id: 'nav-converters',
+    label: 'Converters',
+    url: '/converters',
+    icon: 'Layers',
+    color: '',
+    activeColor: '',
+    fontFamily: '',
+    fontSize: 14,
+    fontWeight: 500,
+    openInNewTab: false,
+    visible: true,
+    children: [
       {
-        id: 'nav-converters',
-        label: 'All Converters',
+        id: 'nav-converters-all',
+        label: 'All 78 Converters Directory',
         url: '/converters',
-        icon: 'Layers',
-        description: '78 file, audio, image & OCR converters',
+        icon: 'LayoutGrid',
+        description: 'Browse every converter in one view',
         visible: true,
         openInNewTab: false,
       },
+      ...CONVERTER_CATEGORY_MENU_ITEMS,
     ],
   },
   {
@@ -133,20 +196,6 @@ export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
     ],
   },
   {
-    id: 'nav-vault',
-    label: 'Wallet',
-    url: '/vault',
-    icon: 'Clock',
-    color: '',
-    activeColor: '',
-    fontFamily: '',
-    fontSize: 14,
-    fontWeight: 500,
-    openInNewTab: false,
-    visible: true,
-    children: [],
-  },
-  {
     id: 'nav-pricing',
     label: 'Pricing',
     url: '/pricing',
@@ -173,6 +222,15 @@ export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
     openInNewTab: false,
     visible: true,
     children: [
+      {
+        id: 'nav-vault',
+        label: 'Wallet & Files',
+        url: '/vault',
+        icon: 'Clock',
+        description: 'Saved exports, QR links & cloud drives',
+        visible: true,
+        openInNewTab: false,
+      },
       {
         id: 'nav-blog',
         label: 'Blog & Tutorials',
