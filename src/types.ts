@@ -156,6 +156,10 @@ export interface SiteConfig {
   brandAccent: string;
   accentColor: 'rose' | 'indigo' | 'emerald' | 'amber' | 'slate';
   logoUrl: string;
+  logoTextEnabled?: boolean;
+  logoTextPosition?: 'left' | 'right' | 'top' | 'bottom';
+  logoTextFirstColor?: string;
+  logoTextAccentColor?: string;
   faviconUrl?: string;
   announcementEnabled: boolean;
   announcementText: string;

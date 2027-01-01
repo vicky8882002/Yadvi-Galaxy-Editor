@@ -10,7 +10,13 @@ interface AuthModalProps {
   reason?: string;
   authConfig?: PublicAuthConfig;
   brandName?: string;
+  brandFirst?: string;
+  brandAccent?: string;
   logoUrl?: string;
+  logoTextEnabled?: boolean;
+  logoTextPosition?: 'left' | 'right' | 'top' | 'bottom';
+  logoTextFirstColor?: string;
+  logoTextAccentColor?: string;
   onClose: () => void;
   onAuthenticated: (token: string, user: AuthUser) => void;
 }
@@ -32,7 +38,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   reason,
   authConfig = FALLBACK_PUBLIC_AUTH,
   brandName = 'Yadvi Galaxy',
+  brandFirst,
+  brandAccent,
   logoUrl,
+  logoTextEnabled = true,
+  logoTextPosition = 'right',
+  logoTextFirstColor,
+  logoTextAccentColor,
   onClose,
   onAuthenticated,
 }) => {
@@ -81,7 +93,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             design={activeDesign}
             authConfig={authConfig}
             brandName={brandName}
+            brandFirst={brandFirst}
+            brandAccent={brandAccent}
             logoUrl={logoUrl}
+            logoTextEnabled={logoTextEnabled}
+            logoTextPosition={logoTextPosition}
+            logoTextFirstColor={logoTextFirstColor}
+            logoTextAccentColor={logoTextAccentColor}
             subtitle={reason}
             compactModal
             onAuthenticated={onAuthenticated}

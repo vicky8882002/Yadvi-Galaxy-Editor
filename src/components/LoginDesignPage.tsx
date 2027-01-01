@@ -146,7 +146,13 @@ interface LoginDesignPageProps {
   design: LoginDesignSpec;
   authConfig: PublicAuthConfig;
   brandName: string;
+  brandFirst?: string;
+  brandAccent?: string;
   logoUrl?: string;
+  logoTextEnabled?: boolean;
+  logoTextPosition?: 'left' | 'right' | 'top' | 'bottom';
+  logoTextFirstColor?: string;
+  logoTextAccentColor?: string;
   initialMode?: AuthViewMode;
   resetToken?: string;
   compactModal?: boolean;
@@ -160,7 +166,13 @@ export function LoginDesignPage({
   design,
   authConfig,
   brandName,
+  brandFirst,
+  brandAccent,
   logoUrl,
+  logoTextEnabled = true,
+  logoTextPosition = 'right',
+  logoTextFirstColor,
+  logoTextAccentColor,
   initialMode = 'login',
   resetToken: initialResetToken = '',
   compactModal = false,
@@ -328,9 +340,19 @@ export function LoginDesignPage({
     <div className={`w-full ${compactModal ? '' : 'p-6 sm:p-9'}`}>
       <div className="mb-5">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+          <div
+            className={`flex items-center justify-center ${
+              logoTextPosition === 'top'
+                ? 'flex-col-reverse gap-1'
+                : logoTextPosition === 'bottom'
+                ? 'flex-col gap-1'
+                : logoTextPosition === 'left'
+                ? 'flex-row-reverse gap-2.5'
+                : 'flex-row gap-2.5'
+            }`}
+          >
             {logoUrl ? (
-              <img src={logoUrl} alt={brandName} className="h-7 w-auto object-contain" />
+              <img src={logoUrl} alt={brandName} className="h-7 w-auto object-contain rounded" />
             ) : (
               <span
                 className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-xs font-extrabold"
@@ -339,9 +361,27 @@ export function LoginDesignPage({
                 YG
               </span>
             )}
-            <span className="text-sm font-bold tracking-tight" style={{ color: design.textColor }}>
-              {brandName}
-            </span>
+            {(logoTextEnabled !== false || !logoUrl) && (
+              <span className="text-sm font-bold tracking-tight" style={{ color: design.textColor }}>
+                {brandFirst || brandAccent ? (
+                  <>
+                    <span style={logoTextFirstColor ? { color: logoTextFirstColor } : undefined}>
+                      {brandFirst}
+                    </span>
+                    {brandFirst && brandAccent ? ' ' : ''}
+                    {brandAccent && (
+                      <span style={logoTextAccentColor ? { color: logoTextAccentColor } : undefined}>
+                        {brandAccent}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span style={logoTextFirstColor ? { color: logoTextFirstColor } : undefined}>
+                    {brandName}
+                  </span>
+                )}
+              </span>
+            )}
           </div>
           {!compactModal && (
             <span

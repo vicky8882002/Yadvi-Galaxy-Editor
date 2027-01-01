@@ -47,6 +47,8 @@ import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { AdminPhpExportPanel } from './AdminPhpExportPanel';
 import { AdminBackupRestoreFailoverPanel } from './AdminBackupRestoreFailoverPanel';
 import { LogoCropModal } from './LogoCropModal';
+import { BrandLogo, type LogoTextPosition } from './BrandLogo';
+import { optimizeLogoFile, formatBytesCompact } from '../lib/logoOptimizer';
 import { AdminContactPanel } from './AdminContactPanel';
 import { AdminForumPanel } from './AdminForumPanel';
 import { getAllSeoRoutes } from '../data/routes';
@@ -204,6 +206,9 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [adminLeftDrawerOpen, setAdminLeftDrawerOpen] = useState(false);
   const [adminRightDrawerOpen, setAdminRightDrawerOpen] = useState(false);
   const [logoCropSrc, setLogoCropSrc] = useState<{ src: string; name: string } | null>(null);
+  const [logoOptimizing, setLogoOptimizing] = useState(false);
+  const [logoMeta, setLogoMeta] = useState<string>('');
+  const [logoPreviewDark, setLogoPreviewDark] = useState(false);
   const [selectedSeoPath, setSelectedSeoPath] = useState('/');
   const faviconInputRef = useRef<HTMLInputElement>(null);
   const [adminSlugCurrent, setAdminSlugCurrent] = useState('admin');
@@ -510,29 +515,44 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
-  const handleImageUpload = (file: File, target: 'logoUrl' | 'heroImageUrl') => {
+  const handleImageUpload = async (file: File, target: 'logoUrl' | 'heroImageUrl') => {
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
       flash('Upload a PNG, JPG, WEBP, or GIF raster image.', 'err');
       return;
     }
-    const maxBytes = target === 'logoUrl' ? 2 * 1024 * 1024 : 320 * 1024;
+    if (target === 'logoUrl') {
+      if (file.size > 10 * 1024 * 1024) {
+        flash('Logo image must be under 10 MB.', 'err');
+        return;
+      }
+      setLogoOptimizing(true);
+      try {
+        const result = await optimizeLogoFile(file);
+        setDraft((d) => ({ ...d, logoUrl: result.dataUrl }));
+        const savedNote =
+          result.savedPercent > 0 ? `, saved ${result.savedPercent}%` : '';
+        const summary = `${result.width}×${result.height}px · ${result.format.toUpperCase()} · ${formatBytesCompact(result.outputBytes)}${savedNote}`;
+        setLogoMeta(summary);
+        flash(`Logo auto-resized & compressed (${summary}). Click Save Changes to publish.`);
+      } catch (err) {
+        flash(
+          err instanceof Error ? err.message : 'Failed to optimize logo image.',
+          'err'
+        );
+      } finally {
+        setLogoOptimizing(false);
+      }
+      return;
+    }
+    const maxBytes = 320 * 1024;
     if (file.size > maxBytes) {
-      flash(
-        target === 'logoUrl'
-          ? 'Logo image must be under 2 MB.'
-          : 'Image must be under 320 KB. Resize it first in Image Resizer.',
-        'err'
-      );
+      flash('Image must be under 320 KB. Resize it first in Image Resizer.', 'err');
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        if (target === 'logoUrl') {
-          setLogoCropSrc({ src: reader.result, name: file.name });
-        } else {
-          setDraft((d) => ({ ...d, [target]: reader.result as string }));
-        }
+        setDraft((d) => ({ ...d, [target]: reader.result as string }));
       }
     };
     reader.readAsDataURL(file);
@@ -1393,8 +1413,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                <div className="space-y-2">
-                  <span className="font-medium text-slate-700 dark:text-slate-300 block">Custom Logo Image (PNG / JPG / WEBP, max 320 KB)</span>
+                <div className="space-y-2.5">
+                  <span className="font-medium text-slate-700 dark:text-slate-300 block">
+                    Custom Logo Image (Auto-resized &amp; compressed for crisp quality)
+                  </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
                       ref={logoInputRef}
@@ -1403,46 +1425,219 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       className="hidden"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
-                        if (f) handleImageUpload(f, 'logoUrl');
+                        if (f) void handleImageUpload(f, 'logoUrl');
                         e.target.value = '';
                       }}
                     />
                     <button
                       type="button"
+                      disabled={logoOptimizing}
                       onClick={() => logoInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-60"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      Upload Logo
+                      {logoOptimizing ? 'Optimizing...' : 'Upload Logo'}
                     </button>
                     {draft.logoUrl && (
                       <button
                         type="button"
-                        onClick={() => setDraft((d) => ({ ...d, logoUrl: '' }))}
+                        onClick={() => {
+                          setDraft((d) => ({ ...d, logoUrl: '' }));
+                          setLogoMeta('');
+                        }}
                         className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        Reset to text
+                        Remove Logo
                       </button>
                     )}
                   </div>
+                  {logoMeta && draft.logoUrl && (
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                      Auto-optimized: {logoMeta}
+                    </div>
+                  )}
                   <input
                     type="text"
                     value={draft.logoUrl.startsWith('data:') ? '' : draft.logoUrl}
-                    onChange={(e) => setDraft((d) => ({ ...d, logoUrl: e.target.value }))}
+                    onChange={(e) => {
+                      setLogoMeta('');
+                      setDraft((d) => ({ ...d, logoUrl: e.target.value }));
+                    }}
                     placeholder="Or paste https://... logo URL"
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
                   />
                 </div>
-                <div className="flex items-center justify-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-4 min-h-[90px]">
-                  <div className="flex items-center gap-2.5">
-                    {draft.logoUrl && (
-                      <img src={draft.logoUrl} alt="Logo preview" className="h-9 w-auto max-w-[140px] object-contain rounded" />
-                    )}
-                    <span className="text-xl font-bold tracking-tight">
-                      {draft.brandFirst}{' '}
-                      <span className="text-rose-600">{draft.brandAccent}</span>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">Live Header Preview</span>
+                    <button
+                      type="button"
+                      onClick={() => setLogoPreviewDark((v) => !v)}
+                      className="text-[11px] px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      {logoPreviewDark ? 'Light Bg' : 'Dark Bg'}
+                    </button>
+                  </div>
+                  <div
+                    className={`flex items-center justify-center rounded-xl border border-dashed p-4 min-h-[96px] transition-colors ${
+                      logoPreviewDark
+                        ? 'bg-slate-950 border-slate-700 text-white'
+                        : 'bg-slate-50 dark:bg-slate-950 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    <BrandLogo
+                      logoUrl={draft.logoUrl}
+                      brandName={draft.brandName}
+                      brandFirst={draft.brandFirst}
+                      brandAccent={draft.brandAccent}
+                      accentColor={draft.accentColor}
+                      logoTextEnabled={draft.logoTextEnabled}
+                      logoTextPosition={draft.logoTextPosition}
+                      logoTextFirstColor={draft.logoTextFirstColor}
+                      logoTextAccentColor={draft.logoTextAccentColor}
+                      variant="preview"
+                      forceLightText={logoPreviewDark}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Logo Text Position, Disable & Custom Colors */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Text Around Logo
                     </span>
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.logoTextEnabled !== false}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, logoTextEnabled: e.target.checked }))
+                        }
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                        {draft.logoTextEnabled === false ? 'Text Disabled (Logo only)' : 'Show Brand Text'}
+                      </span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { id: 'left', label: 'Left' },
+                        { id: 'right', label: 'Right' },
+                        { id: 'top', label: 'Top' },
+                        { id: 'bottom', label: 'Bottom' },
+                      ] as { id: LogoTextPosition; label: string }[]
+                    ).map((pos) => {
+                      const active = (draft.logoTextPosition || 'right') === pos.id;
+                      const disabled = draft.logoTextEnabled === false;
+                      return (
+                        <button
+                          key={pos.id}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => setDraft((d) => ({ ...d, logoTextPosition: pos.id }))}
+                          className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                            active && !disabled
+                              ? 'bg-rose-600 text-white border-rose-600'
+                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {pos.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {draft.logoTextEnabled === false && !draft.logoUrl && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                      Upload a logo image to display logo-only mode (text stays visible until a logo is uploaded).
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  <span className="font-medium text-slate-700 dark:text-slate-300 block">
+                    Custom Brand Text Colors
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-500">Word 1 Color</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={
+                            /^#[0-9a-fA-F]{6}$/.test(draft.logoTextFirstColor || '')
+                              ? draft.logoTextFirstColor
+                              : '#0f172a'
+                          }
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, logoTextFirstColor: e.target.value }))
+                          }
+                          className="w-8 h-8 rounded border border-slate-200 dark:border-slate-700 bg-transparent cursor-pointer p-0.5 shrink-0"
+                          aria-label="Brand Word 1 custom color"
+                        />
+                        <input
+                          type="text"
+                          value={draft.logoTextFirstColor || ''}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, logoTextFirstColor: e.target.value }))
+                          }
+                          placeholder="Default"
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-[11px]"
+                        />
+                        {draft.logoTextFirstColor && (
+                          <button
+                            type="button"
+                            onClick={() => setDraft((d) => ({ ...d, logoTextFirstColor: '' }))}
+                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
+                            title="Reset Word 1 color to default"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-500">Accent Word Color</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={
+                            /^#[0-9a-fA-F]{6}$/.test(draft.logoTextAccentColor || '')
+                              ? draft.logoTextAccentColor
+                              : '#e11d48'
+                          }
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, logoTextAccentColor: e.target.value }))
+                          }
+                          className="w-8 h-8 rounded border border-slate-200 dark:border-slate-700 bg-transparent cursor-pointer p-0.5 shrink-0"
+                          aria-label="Brand Accent Word custom color"
+                        />
+                        <input
+                          type="text"
+                          value={draft.logoTextAccentColor || ''}
+                          onChange={(e) =>
+                            setDraft((d) => ({ ...d, logoTextAccentColor: e.target.value }))
+                          }
+                          placeholder="Default"
+                          className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-[11px]"
+                        />
+                        {draft.logoTextAccentColor && (
+                          <button
+                            type="button"
+                            onClick={() => setDraft((d) => ({ ...d, logoTextAccentColor: '' }))}
+                            className="p-1.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
+                            title="Reset Accent Word color to default"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>

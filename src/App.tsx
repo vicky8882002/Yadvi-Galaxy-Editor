@@ -40,6 +40,7 @@ import { PopupBoxModal } from './components/PopupBoxModal';
 import { LegalPageView } from './components/LegalPageView';
 import { ContactPageView } from './components/ContactPageView';
 import { ForumView } from './components/ForumView';
+import { BrandLogo } from './components/BrandLogo';
 import {
   apiFetchPublicAuthConfig,
   apiFetchVaultFiles,
@@ -1206,34 +1207,22 @@ export default function App() {
             <a
               href="/"
               onClick={(e) => interceptNavClick(e, () => handleNavigate('home'))}
-              className="inline-flex items-center gap-2 text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={siteConfig.brandName}
             >
-              {siteConfig.logoUrl && (
-                <img
-                  src={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
-                  alt={siteConfig.brandName}
-                  className="h-7 w-auto max-w-[120px] object-contain rounded"
-                />
-              )}
-            <span>
-              {siteConfig.brandFirst}{' '}
-              <span
-                className={
-                  siteConfig.accentColor === 'indigo'
-                    ? 'text-indigo-600'
-                    : siteConfig.accentColor === 'emerald'
-                    ? 'text-emerald-600'
-                    : siteConfig.accentColor === 'amber'
-                    ? 'text-amber-600'
-                    : siteConfig.accentColor === 'slate'
-                    ? 'text-slate-600 dark:text-slate-400'
-                    : 'text-rose-600'
-                }
-              >
-                {siteConfig.brandAccent}
-              </span>
-            </span>
-          </a>
+              <BrandLogo
+                logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+                brandName={siteConfig.brandName}
+                brandFirst={siteConfig.brandFirst}
+                brandAccent={siteConfig.brandAccent}
+                accentColor={siteConfig.accentColor}
+                logoTextEnabled={siteConfig.logoTextEnabled}
+                logoTextPosition={siteConfig.logoTextPosition}
+                logoTextFirstColor={siteConfig.logoTextFirstColor}
+                logoTextAccentColor={siteConfig.logoTextAccentColor}
+                variant="header"
+              />
+            </a>
           </div>
 
           {/* Zone 2: Dynamic Admin-Editable Header Menu (drag/drop, icons, colors, fonts, custom links) */}
@@ -1625,18 +1614,19 @@ export default function App() {
           />
           <aside className="app-drawer-left relative z-10 w-[min(84vw,320px)] h-[100dvh] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col pt-safe">
             <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-              <div className="inline-flex items-center gap-2 min-w-0 font-bold text-slate-900 dark:text-slate-50">
-                {siteConfig.logoUrl && (
-                  <img
-                    src={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
-                    alt={siteConfig.brandName}
-                    className="h-6 w-auto max-w-[96px] object-contain rounded"
-                  />
-                )}
-                <span className="truncate text-base">
-                  {siteConfig.brandFirst}{' '}
-                  <span className="text-rose-600">{siteConfig.brandAccent}</span>
-                </span>
+              <div className="inline-flex items-center min-w-0">
+                <BrandLogo
+                  logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+                  brandName={siteConfig.brandName}
+                  brandFirst={siteConfig.brandFirst}
+                  brandAccent={siteConfig.brandAccent}
+                  accentColor={siteConfig.accentColor}
+                  logoTextEnabled={siteConfig.logoTextEnabled}
+                  logoTextPosition={siteConfig.logoTextPosition}
+                  logoTextFirstColor={siteConfig.logoTextFirstColor}
+                  logoTextAccentColor={siteConfig.logoTextAccentColor}
+                  variant="mobile"
+                />
               </div>
               <button
                 type="button"
@@ -2187,7 +2177,13 @@ export default function App() {
               design={getLoginDesignById(authConfig.loginDesignId)}
               authConfig={authConfig}
               brandName={siteConfig.brandName}
+              brandFirst={siteConfig.brandFirst}
+              brandAccent={siteConfig.brandAccent}
               logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+              logoTextEnabled={siteConfig.logoTextEnabled}
+              logoTextPosition={siteConfig.logoTextPosition}
+              logoTextFirstColor={siteConfig.logoTextFirstColor}
+              logoTextAccentColor={siteConfig.logoTextAccentColor}
               initialMode={initialMode}
               resetToken={resetTok}
               onAuthenticated={(nextToken, nextUser) => {
@@ -2385,7 +2381,13 @@ export default function App() {
         reason={authReason}
         authConfig={authConfig}
         brandName={siteConfig.brandName}
+        brandFirst={siteConfig.brandFirst}
+        brandAccent={siteConfig.brandAccent}
         logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+        logoTextEnabled={siteConfig.logoTextEnabled}
+        logoTextPosition={siteConfig.logoTextPosition}
+        logoTextFirstColor={siteConfig.logoTextFirstColor}
+        logoTextAccentColor={siteConfig.logoTextAccentColor}
         onClose={() => {
           setAuthModalOpen(false);
           setPendingAction(null);

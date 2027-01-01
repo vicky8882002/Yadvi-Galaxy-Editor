@@ -1556,6 +1556,22 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     brandAccent,
     accentColor,
     logoUrl: raw?.logoUrl !== undefined ? sanitizeSafeUrl(raw.logoUrl, true) : base.logoUrl,
+    logoTextEnabled:
+      raw?.logoTextEnabled !== undefined
+        ? Boolean(raw.logoTextEnabled)
+        : base.logoTextEnabled !== false,
+    logoTextPosition: (() => {
+      const p = raw?.logoTextPosition !== undefined ? raw.logoTextPosition : base.logoTextPosition;
+      return p === 'left' || p === 'top' || p === 'bottom' || p === 'right' ? p : 'right';
+    })(),
+    logoTextFirstColor:
+      raw?.logoTextFirstColor !== undefined
+        ? sanitizeHexOrEmpty(raw.logoTextFirstColor, '')
+        : sanitizeHexOrEmpty(base.logoTextFirstColor, ''),
+    logoTextAccentColor:
+      raw?.logoTextAccentColor !== undefined
+        ? sanitizeHexOrEmpty(raw.logoTextAccentColor, '')
+        : sanitizeHexOrEmpty(base.logoTextAccentColor, ''),
     announcementEnabled:
       raw?.announcementEnabled !== undefined ? Boolean(raw.announcementEnabled) : base.announcementEnabled,
     announcementText: cleanStr(raw?.announcementText, base.announcementText, 180),
