@@ -131,6 +131,17 @@ export async function apiAdminCreateCustomer(
     phone?: string;
     company?: string;
     notes?: string;
+    jobTitle?: string;
+    website?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+    taxId?: string;
+    bio?: string;
+    avatarUrl?: string;
+    customFields?: Record<string, string>;
   }
 ): Promise<AdminCustomerRecord> {
   const data = await reqJson<{ customer: AdminCustomerRecord }>('/api/admin/customers', {
@@ -154,6 +165,17 @@ export async function apiAdminUpdateCustomer(
     phone?: string;
     company?: string;
     notes?: string;
+    jobTitle?: string;
+    website?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+    taxId?: string;
+    bio?: string;
+    avatarUrl?: string;
+    customFields?: Record<string, string>;
     newPassword?: string;
   }
 ): Promise<AdminCustomerRecord> {

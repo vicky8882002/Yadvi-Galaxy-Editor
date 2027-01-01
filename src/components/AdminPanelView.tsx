@@ -368,6 +368,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     phone: '',
     company: '',
     notes: '',
+    jobTitle: '',
+    website: '',
+    address: '',
+    city: '',
+    state: '',
+    country: '',
+    postalCode: '',
+    taxId: '',
+    bio: '',
+    avatarUrl: '',
+    customFieldsRows: [] as Array<{ key: string; value: string }>,
   });
   const [confirmAction, setConfirmAction] = useState<{
     title: string;
@@ -617,6 +628,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       phone: '',
       company: '',
       notes: '',
+      jobTitle: '',
+      website: '',
+      address: '',
+      city: '',
+      state: '',
+      country: '',
+      postalCode: '',
+      taxId: '',
+      bio: '',
+      avatarUrl: '',
+      customFieldsRows: [],
     });
     setCustomerModalOpen(true);
   };
@@ -631,6 +653,20 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       phone: c.phone || '',
       company: c.company || '',
       notes: c.notes || '',
+      jobTitle: c.jobTitle || '',
+      website: c.website || '',
+      address: c.address || '',
+      city: c.city || '',
+      state: c.state || '',
+      country: c.country || '',
+      postalCode: c.postalCode || '',
+      taxId: c.taxId || '',
+      bio: c.bio || '',
+      avatarUrl: c.avatarUrl || '',
+      customFieldsRows: Object.entries(c.customFields || {}).map(([key, value]) => ({
+        key,
+        value: String(value ?? ''),
+      })),
     });
     setCustomerModalOpen(true);
   };
@@ -639,6 +675,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     e.preventDefault();
     if (!token) return;
     setBusy(true);
+    const customFields: Record<string, string> = {};
+    for (const row of custForm.customFieldsRows) {
+      const k = row.key.trim();
+      if (k) customFields[k] = row.value.trim();
+    }
     try {
       if (editingCustomer) {
         await apiAdminUpdateCustomer(token, editingCustomer.id, {
@@ -648,11 +689,41 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           phone: custForm.phone,
           company: custForm.company,
           notes: custForm.notes,
+          jobTitle: custForm.jobTitle,
+          website: custForm.website,
+          address: custForm.address,
+          city: custForm.city,
+          state: custForm.state,
+          country: custForm.country,
+          postalCode: custForm.postalCode,
+          taxId: custForm.taxId,
+          bio: custForm.bio,
+          avatarUrl: custForm.avatarUrl,
+          customFields,
           newPassword: custForm.password || undefined,
         });
         flash('Customer profile updated.');
       } else {
-        await apiAdminCreateCustomer(token, custForm);
+        await apiAdminCreateCustomer(token, {
+          name: custForm.name,
+          email: custForm.email,
+          password: custForm.password,
+          role: custForm.role,
+          phone: custForm.phone,
+          company: custForm.company,
+          notes: custForm.notes,
+          jobTitle: custForm.jobTitle,
+          website: custForm.website,
+          address: custForm.address,
+          city: custForm.city,
+          state: custForm.state,
+          country: custForm.country,
+          postalCode: custForm.postalCode,
+          taxId: custForm.taxId,
+          bio: custForm.bio,
+          avatarUrl: custForm.avatarUrl,
+          customFields,
+        });
         flash('Customer account created.');
       }
       setCustomerModalOpen(false);
@@ -2738,6 +2809,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <td className="py-3 px-4">
                           <div className="font-semibold text-slate-900 dark:text-slate-100">{c.name}</div>
                           <div className="text-slate-500">{c.email}</div>
+                          {(c.jobTitle || c.city || c.country) && (
+                            <div className="text-[11px] text-slate-400">
+                              {[c.jobTitle, [c.city, c.country].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <span
@@ -3144,7 +3220,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4" role="dialog" aria-modal="true">
           <form
             onSubmit={handleSubmitCustomer}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold">
@@ -3181,32 +3257,34 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </select>
               </label>
             </div>
-            <label className="block space-y-1">
-              <span className="font-medium">Email Address</span>
-              <input
-                type="email"
-                required
-                value={custForm.email}
-                onChange={(e) => setCustForm((f) => ({ ...f, email: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-medium">
-                {editingCustomer ? 'Reset Password (leave blank to keep)' : 'Password (min 8 chars)'}
-              </span>
-              <input
-                type="password"
-                required={!editingCustomer}
-                minLength={editingCustomer ? undefined : 8}
-                value={custForm.password}
-                onChange={(e) => setCustForm((f) => ({ ...f, password: e.target.value }))}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-              />
-            </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="space-y-1">
-                <span className="font-medium">Phone (optional)</span>
+                <span className="font-medium">Email Address</span>
+                <input
+                  type="email"
+                  required
+                  value={custForm.email}
+                  onChange={(e) => setCustForm((f) => ({ ...f, email: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">
+                  {editingCustomer ? 'Reset Password (leave blank to keep)' : 'Password (min 8 chars)'}
+                </span>
+                <input
+                  type="password"
+                  required={!editingCustomer}
+                  minLength={editingCustomer ? undefined : 8}
+                  value={custForm.password}
+                  onChange={(e) => setCustForm((f) => ({ ...f, password: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium">Phone</span>
                 <input
                   type="text"
                   value={custForm.phone}
@@ -3215,7 +3293,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 />
               </label>
               <label className="space-y-1">
-                <span className="font-medium">Company (optional)</span>
+                <span className="font-medium">Company</span>
                 <input
                   type="text"
                   value={custForm.company}
@@ -3223,16 +3301,176 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                 />
               </label>
+              <label className="space-y-1">
+                <span className="font-medium">Job Title</span>
+                <input
+                  type="text"
+                  value={custForm.jobTitle}
+                  onChange={(e) => setCustForm((f) => ({ ...f, jobTitle: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium">Website</span>
+                <input
+                  type="text"
+                  placeholder="https://..."
+                  value={custForm.website}
+                  onChange={(e) => setCustForm((f) => ({ ...f, website: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Tax / GST / VAT ID</span>
+                <input
+                  type="text"
+                  value={custForm.taxId}
+                  onChange={(e) => setCustForm((f) => ({ ...f, taxId: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
             </div>
             <label className="block space-y-1">
-              <span className="font-medium">Internal Notes</span>
-              <textarea
-                rows={2}
-                value={custForm.notes}
-                onChange={(e) => setCustForm((f) => ({ ...f, notes: e.target.value }))}
+              <span className="font-medium">Street Address</span>
+              <input
+                type="text"
+                value={custForm.address}
+                onChange={(e) => setCustForm((f) => ({ ...f, address: e.target.value }))}
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
               />
             </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <label className="space-y-1">
+                <span className="font-medium">City</span>
+                <input
+                  type="text"
+                  value={custForm.city}
+                  onChange={(e) => setCustForm((f) => ({ ...f, city: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">State / Region</span>
+                <input
+                  type="text"
+                  value={custForm.state}
+                  onChange={(e) => setCustForm((f) => ({ ...f, state: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Country</span>
+                <input
+                  type="text"
+                  value={custForm.country}
+                  onChange={(e) => setCustForm((f) => ({ ...f, country: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Postal Code</span>
+                <input
+                  type="text"
+                  value={custForm.postalCode}
+                  onChange={(e) => setCustForm((f) => ({ ...f, postalCode: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium">Bio / Profile Summary</span>
+                <textarea
+                  rows={2}
+                  value={custForm.bio}
+                  onChange={(e) => setCustForm((f) => ({ ...f, bio: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Internal Notes</span>
+                <textarea
+                  rows={2}
+                  value={custForm.notes}
+                  onChange={(e) => setCustForm((f) => ({ ...f, notes: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  Custom Profile Fields (Saved to Database)
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCustForm((f) => ({
+                      ...f,
+                      customFieldsRows: [...f.customFieldsRows, { key: '', value: '' }],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" /> Add Field
+                </button>
+              </div>
+              {custForm.customFieldsRows.length === 0 ? (
+                <div className="text-[11px] text-slate-500">
+                  Add any extra profile fields (e.g., PAN, License No, Plan Tier, Preferred Currency).
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {custForm.customFieldsRows.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="Field label"
+                        value={row.key}
+                        onChange={(e) =>
+                          setCustForm((f) => ({
+                            ...f,
+                            customFieldsRows: f.customFieldsRows.map((r, i) =>
+                              i === idx ? { ...r, key: e.target.value } : r
+                            ),
+                          }))
+                        }
+                        className="w-2/5 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Value"
+                        value={row.value}
+                        onChange={(e) =>
+                          setCustForm((f) => ({
+                            ...f,
+                            customFieldsRows: f.customFieldsRows.map((r, i) =>
+                              i === idx ? { ...r, value: e.target.value } : r
+                            ),
+                          }))
+                        }
+                        className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustForm((f) => ({
+                            ...f,
+                            customFieldsRows: f.customFieldsRows.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="Remove field"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             {editingCustomer && (
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-1.5">
                 <div className="font-medium text-slate-700 dark:text-slate-300">

@@ -32,7 +32,19 @@ export interface AuthUser {
   phone?: string;
   company?: string;
   notes?: string;
+  jobTitle?: string;
+  website?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
+  taxId?: string;
+  bio?: string;
+  avatarUrl?: string;
+  customFields?: Record<string, string>;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface VaultFile {
@@ -61,7 +73,19 @@ export interface AdminCustomerRecord {
   phone: string;
   company: string;
   notes: string;
+  jobTitle?: string;
+  website?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
+  taxId?: string;
+  bio?: string;
+  avatarUrl?: string;
+  customFields?: Record<string, string>;
   createdAt: number;
+  updatedAt?: number;
   activeFiles: number;
   activeBytes: number;
 }

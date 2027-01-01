@@ -2128,6 +2128,7 @@ export default function App() {
             files={vaultFiles}
             loading={vaultLoading}
             onRefresh={() => refreshVault()}
+            onUserUpdated={(updatedUser) => setUser(updatedUser)}
             onRequireLogin={() => {
               setAuthReason('Sign in to access your Wallet and share files.');
               setAuthModalOpen(true);

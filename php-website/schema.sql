@@ -123,3 +123,117 @@ CREATE TABLE IF NOT EXISTS `inquiries` (
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `site_logo_settings` (
+  `id` VARCHAR(32) NOT NULL PRIMARY KEY,
+  `brand_name` VARCHAR(120) NOT NULL DEFAULT '',
+  `brand_first` VARCHAR(80) NOT NULL DEFAULT '',
+  `brand_accent` VARCHAR(80) NOT NULL DEFAULT '',
+  `accent_color` VARCHAR(32) NOT NULL DEFAULT 'rose',
+  `logo_url` LONGTEXT NULL,
+  `favicon_url` LONGTEXT NULL,
+  `logo_image_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `logo_text_enabled` TINYINT(1) NOT NULL DEFAULT 1,
+  `logo_text_position` VARCHAR(16) NOT NULL DEFAULT 'right',
+  `logo_text_first_color` VARCHAR(32) NOT NULL DEFAULT '',
+  `logo_text_accent_color` VARCHAR(32) NOT NULL DEFAULT '',
+  `logo_font_family` VARCHAR(120) NOT NULL DEFAULT '',
+  `logo_font_size` INT NOT NULL DEFAULT 20,
+  `logo_font_weight` VARCHAR(16) NOT NULL DEFAULT '800',
+  `logo_tagline_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+  `logo_tagline_text` VARCHAR(160) NOT NULL DEFAULT '',
+  `logo_tagline_color` VARCHAR(32) NOT NULL DEFAULT '',
+  `updated_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `customer_profiles` (
+  `user_id` VARCHAR(128) NOT NULL PRIMARY KEY,
+  `email` VARCHAR(190) NOT NULL DEFAULT '',
+  `full_name` VARCHAR(190) NOT NULL DEFAULT '',
+  `phone` VARCHAR(64) NOT NULL DEFAULT '',
+  `company` VARCHAR(190) NOT NULL DEFAULT '',
+  `job_title` VARCHAR(120) NOT NULL DEFAULT '',
+  `website` VARCHAR(255) NOT NULL DEFAULT '',
+  `address` VARCHAR(255) NOT NULL DEFAULT '',
+  `city` VARCHAR(100) NOT NULL DEFAULT '',
+  `state` VARCHAR(100) NOT NULL DEFAULT '',
+  `country` VARCHAR(100) NOT NULL DEFAULT '',
+  `postal_code` VARCHAR(32) NOT NULL DEFAULT '',
+  `tax_id` VARCHAR(80) NOT NULL DEFAULT '',
+  `bio` TEXT NULL,
+  `notes` TEXT NULL,
+  `avatar_url` LONGTEXT NULL,
+  `custom_fields_json` LONGTEXT NULL,
+  `updated_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `vault_files` (
+  `id` VARCHAR(128) NOT NULL PRIMARY KEY,
+  `owner_id` VARCHAR(128) NOT NULL DEFAULT '',
+  `owner_email` VARCHAR(190) NOT NULL DEFAULT '',
+  `original_name` VARCHAR(255) NOT NULL DEFAULT '',
+  `safe_download_name` VARCHAR(255) NOT NULL DEFAULT '',
+  `mime_type` VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+  `size_bytes` BIGINT NOT NULL DEFAULT 0,
+  `tool` VARCHAR(64) NOT NULL DEFAULT 'wallet',
+  `created_at` BIGINT NOT NULL DEFAULT 0,
+  `expires_at` BIGINT NOT NULL DEFAULT 0,
+  `share_nonce` VARCHAR(128) NOT NULL DEFAULT '',
+  `share_active` TINYINT(1) NOT NULL DEFAULT 0,
+  `file_base64` LONGTEXT NULL,
+  `updated_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `forum_categories` (
+  `id` VARCHAR(128) NOT NULL PRIMARY KEY,
+  `name` VARCHAR(120) NOT NULL DEFAULT '',
+  `slug` VARCHAR(128) NOT NULL DEFAULT '',
+  `description` TEXT NULL,
+  `color` VARCHAR(32) NOT NULL DEFAULT 'indigo',
+  `sort_order` INT NOT NULL DEFAULT 0,
+  `updated_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `forum_tickets` (
+  `id` VARCHAR(128) NOT NULL PRIMARY KEY,
+  `ticket_number` VARCHAR(64) NOT NULL DEFAULT '',
+  `category_id` VARCHAR(128) NOT NULL DEFAULT '',
+  `title` VARCHAR(255) NOT NULL DEFAULT '',
+  `status` VARCHAR(32) NOT NULL DEFAULT 'open',
+  `priority` VARCHAR(32) NOT NULL DEFAULT 'normal',
+  `visibility` VARCHAR(32) NOT NULL DEFAULT 'public',
+  `pinned` TINYINT(1) NOT NULL DEFAULT 0,
+  `author_id` VARCHAR(128) NOT NULL DEFAULT '',
+  `author_name` VARCHAR(190) NOT NULL DEFAULT '',
+  `author_email` VARCHAR(190) NOT NULL DEFAULT '',
+  `data_json` LONGTEXT NOT NULL,
+  `created_at` BIGINT NOT NULL DEFAULT 0,
+  `updated_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `forum_attachments` (
+  `id` VARCHAR(128) NOT NULL PRIMARY KEY,
+  `ticket_id` VARCHAR(128) NOT NULL DEFAULT '',
+  `reply_id` VARCHAR(128) NOT NULL DEFAULT '',
+  `original_name` VARCHAR(255) NOT NULL DEFAULT '',
+  `stored_file_name` VARCHAR(255) NOT NULL DEFAULT '',
+  `mime_type` VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+  `size_bytes` BIGINT NOT NULL DEFAULT 0,
+  `sha256` VARCHAR(128) NOT NULL DEFAULT '',
+  `scan_status` VARCHAR(32) NOT NULL DEFAULT 'clean',
+  `is_image` TINYINT(1) NOT NULL DEFAULT 0,
+  `file_base64` LONGTEXT NULL,
+  `created_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `contact_submissions` (
+  `id` VARCHAR(128) NOT NULL PRIMARY KEY,
+  `name` VARCHAR(190) NOT NULL DEFAULT '',
+  `email` VARCHAR(190) NOT NULL DEFAULT '',
+  `phone` VARCHAR(64) NOT NULL DEFAULT '',
+  `subject` VARCHAR(255) NOT NULL DEFAULT '',
+  `message` TEXT NULL,
+  `status` VARCHAR(32) NOT NULL DEFAULT 'new',
+  `created_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+

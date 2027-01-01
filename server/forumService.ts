@@ -715,6 +715,174 @@ export function createForumService(dataDir: string) {
     return contactSubmissions;
   }
 
+  function exportForDbSync() {
+    const attachmentPayloads: Array<{
+      id: string;
+      ticketId: string;
+      replyId: string;
+      name: string;
+      storedFileName: string;
+      mimeType: string;
+      size: number;
+      sha256: string;
+      scanStatus: string;
+      isImage: boolean;
+      base64Data?: string;
+      createdAt: number;
+    }> = [];
+
+    const collectAtt = (att: StoredForumAttachment, ticketId: string, replyId: string) => {
+      let base64Data: string | undefined;
+      try {
+        const resolved = path.resolve(uploadsDir, path.basename(att.storedFileName || ''));
+        if (resolved.startsWith(uploadsDir + path.sep) && fs.existsSync(resolved)) {
+          const stat = fs.statSync(resolved);
+          if (stat.size <= 12 * 1024 * 1024) {
+            base64Data = fs.readFileSync(resolved).toString('base64');
+          }
+        }
+      } catch {
+        // non-fatal if single file cannot be read
+      }
+      attachmentPayloads.push({
+        id: att.id,
+        ticketId,
+        replyId,
+        name: att.name,
+        storedFileName: att.storedFileName,
+        mimeType: att.mimeType,
+        size: att.size,
+        sha256: att.sha256,
+        scanStatus: att.scanStatus,
+        isImage: Boolean(att.isImage),
+        base64Data,
+        createdAt: att.scannedAt || Date.now(),
+      });
+    };
+
+    for (const t of tickets) {
+      for (const a of t.attachments || []) {
+        collectAtt(a, t.id, '');
+      }
+      for (const r of t.replies || []) {
+        for (const a of r.attachments || []) {
+          collectAtt(a, t.id, r.id);
+        }
+      }
+    }
+
+    return {
+      categories: structuredClone(categories),
+      tickets: structuredClone(tickets),
+      attachments: attachmentPayloads,
+      contactSubmissions: structuredClone(contactSubmissions),
+    };
+  }
+
+  function restoreFromDbSync(state: {
+    categories?: Array<ForumCategoryOption | Record<string, any>>;
+    tickets?: Array<Record<string, any>>;
+    attachments?: Array<{
+      id: string;
+      ticketId?: string;
+      replyId?: string;
+      name?: string;
+      storedFileName?: string;
+      mimeType?: string;
+      size?: number;
+      sha256?: string;
+      scanStatus?: string;
+      isImage?: boolean;
+      base64Data?: string;
+      createdAt?: number;
+    }>;
+    contactSubmissions?: Array<Record<string, any>>;
+  }): { restoredTickets: number; restoredAttachments: number; restoredContacts: number } {
+    let restoredTickets = 0;
+    let restoredAttachments = 0;
+    let restoredContacts = 0;
+
+    if (Array.isArray(state.categories) && state.categories.length > 0) {
+      const hasCustomLocal = fs.existsSync(categoriesFile);
+      if (!hasCustomLocal || categories.length <= DEFAULT_FORUM_CATEGORIES.length) {
+        setCategories(state.categories);
+      }
+    }
+
+    if (Array.isArray(state.attachments)) {
+      try {
+        fs.mkdirSync(uploadsDir, { recursive: true });
+      } catch {
+        // ignore
+      }
+      for (const att of state.attachments) {
+        if (!att?.storedFileName || !att?.base64Data) continue;
+        const safeBase = path.basename(String(att.storedFileName));
+        if (!safeBase || safeBase === '.' || safeBase === '..') continue;
+        const resolved = path.resolve(uploadsDir, safeBase);
+        if (!resolved.startsWith(uploadsDir + path.sep)) continue;
+        if (!fs.existsSync(resolved)) {
+          try {
+            const buf = Buffer.from(String(att.base64Data), 'base64');
+            if (buf.length > 0) {
+              fs.writeFileSync(resolved, buf);
+              restoredAttachments += 1;
+            }
+          } catch {
+            // ignore corrupted base64 row
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(state.tickets) && state.tickets.length > 0) {
+      const onlySeededWelcome =
+        tickets.length === 1 && tickets[0]?.id === 'tkt-welcome' && !fs.existsSync(forumFile);
+      const byId = new Map<string, StoredForumTicket>();
+      if (!onlySeededWelcome) {
+        for (const t of tickets) {
+          byId.set(t.id, t);
+        }
+      }
+      for (const raw of state.tickets) {
+        if (!raw?.id || !raw?.title) continue;
+        const id = String(raw.id);
+        const existing = byId.get(id);
+        const candidate = raw as StoredForumTicket;
+        if (!existing || Number(candidate.updatedAt || 0) > Number(existing.updatedAt || 0)) {
+          byId.set(id, {
+            ...candidate,
+            replies: Array.isArray(candidate.replies) ? candidate.replies : [],
+            attachments: Array.isArray(candidate.attachments) ? candidate.attachments : [],
+            repliesCount: Array.isArray(candidate.replies) ? candidate.replies.length : Number(candidate.repliesCount || 0),
+          });
+          restoredTickets += 1;
+        }
+      }
+      if (restoredTickets > 0) {
+        tickets = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+        saveJson(forumFile, tickets);
+      }
+    }
+
+    if (Array.isArray(state.contactSubmissions) && state.contactSubmissions.length > 0) {
+      const existingIds = new Set(contactSubmissions.map((c) => c.id));
+      for (const raw of state.contactSubmissions) {
+        if (!raw?.id || existingIds.has(String(raw.id))) continue;
+        contactSubmissions.push(raw as unknown as ContactSubmissionRecord);
+        existingIds.add(String(raw.id));
+        restoredContacts += 1;
+      }
+      if (restoredContacts > 0) {
+        contactSubmissions.sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+        if (contactSubmissions.length > 200) contactSubmissions.length = 200;
+        saveJson(contactsFile, contactSubmissions);
+      }
+    }
+
+    return { restoredTickets, restoredAttachments, restoredContacts };
+  }
+
   return {
     listTickets,
     getTicketDetail,
@@ -730,5 +898,7 @@ export function createForumService(dataDir: string) {
     consumeAdminMagicToken,
     recordContactSubmission,
     listContactSubmissions,
+    exportForDbSync,
+    restoreFromDbSync,
   };
 }

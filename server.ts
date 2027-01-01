@@ -676,9 +676,21 @@ interface StoredUser {
   phone?: string;
   company?: string;
   notes?: string;
+  jobTitle?: string;
+  website?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
+  taxId?: string;
+  bio?: string;
+  avatarUrl?: string;
+  customFields?: Record<string, string>;
   passwordSalt: string;
   passwordHash: string;
   createdAt: number;
+  updatedAt?: number;
 }
 
 interface VaultFileMeta {
@@ -1310,6 +1322,46 @@ function hasAnyAdmin(): boolean {
   return false;
 }
 
+function sanitizeCustomFieldsMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 25) break;
+    const key = cleanStr(k, '', 80);
+    if (!key) continue;
+    const val = cleanStr(typeof v === 'string' ? v : String(v ?? ''), '', 500);
+    out[key] = val;
+    count += 1;
+  }
+  return out;
+}
+
+function sanitizeProfileFieldsPatch(body: any) {
+  const patch: Partial<StoredUser> = {};
+  if (typeof body?.phone === 'string') patch.phone = cleanStr(body.phone, '', 40);
+  if (typeof body?.company === 'string') patch.company = cleanStr(body.company, '', 80);
+  if (typeof body?.jobTitle === 'string') patch.jobTitle = cleanStr(body.jobTitle, '', 120);
+  if (typeof body?.website === 'string') {
+    const rawSite = body.website.trim();
+    patch.website = rawSite ? sanitizeSafeUrl(rawSite, false) || cleanStr(rawSite, '', 240) : '';
+  }
+  if (typeof body?.address === 'string') patch.address = cleanStr(body.address, '', 300);
+  if (typeof body?.city === 'string') patch.city = cleanStr(body.city, '', 120);
+  if (typeof body?.state === 'string') patch.state = cleanStr(body.state, '', 120);
+  if (typeof body?.country === 'string') patch.country = cleanStr(body.country, '', 120);
+  if (typeof body?.postalCode === 'string') patch.postalCode = cleanStr(body.postalCode, '', 40);
+  if (typeof body?.taxId === 'string') patch.taxId = cleanStr(body.taxId, '', 80);
+  if (typeof body?.bio === 'string') patch.bio = cleanStr(body.bio, '', 1000);
+  if (typeof body?.avatarUrl === 'string') {
+    patch.avatarUrl = body.avatarUrl.trim() ? sanitizeSafeUrl(body.avatarUrl, true) : '';
+  }
+  if (body?.customFields !== undefined) {
+    patch.customFields = sanitizeCustomFieldsMap(body.customFields);
+  }
+  return patch;
+}
+
 function serializePublicUser(u: StoredUser) {
   return {
     id: u.id,
@@ -1319,7 +1371,19 @@ function serializePublicUser(u: StoredUser) {
     phone: u.phone || '',
     company: u.company || '',
     notes: u.notes || '',
+    jobTitle: u.jobTitle || '',
+    website: u.website || '',
+    address: u.address || '',
+    city: u.city || '',
+    state: u.state || '',
+    country: u.country || '',
+    postalCode: u.postalCode || '',
+    taxId: u.taxId || '',
+    bio: u.bio || '',
+    avatarUrl: u.avatarUrl || '',
+    customFields: u.customFields && typeof u.customFields === 'object' ? u.customFields : {},
     createdAt: u.createdAt,
+    updatedAt: u.updatedAt || u.createdAt,
   };
 }
 
@@ -1994,8 +2058,26 @@ function loadUsers() {
     if (Array.isArray(parsed)) {
       for (const u of parsed) {
         if (u && typeof u.id === 'string' && typeof u.email === 'string') {
-          usersByEmail.set(u.email.toLowerCase(), u);
-          usersById.set(u.id, u);
+          const normalized: StoredUser = {
+            ...u,
+            phone: u.phone || '',
+            company: u.company || '',
+            notes: u.notes || '',
+            jobTitle: u.jobTitle || '',
+            website: u.website || '',
+            address: u.address || '',
+            city: u.city || '',
+            state: u.state || '',
+            country: u.country || '',
+            postalCode: u.postalCode || '',
+            taxId: u.taxId || '',
+            bio: u.bio || '',
+            avatarUrl: u.avatarUrl || '',
+            customFields: sanitizeCustomFieldsMap(u.customFields),
+            updatedAt: Number(u.updatedAt) || Number(u.createdAt) || Date.now(),
+          };
+          usersByEmail.set(normalized.email.toLowerCase(), normalized);
+          usersById.set(normalized.id, normalized);
         }
       }
     }
@@ -2535,6 +2617,7 @@ async function startServer() {
   const hadEcoFileAtBoot = fs.existsSync(path.resolve(DATA_DIR, 'ecommerce.json'));
   const hadDbSyncAtBoot = fs.existsSync(path.resolve(DATA_DIR, 'db_sync_config.json'));
   const hadFailoverAtBoot = fs.existsSync(path.resolve(DATA_DIR, 'db_failover.json'));
+  let triggerDbSyncSafe: () => void = () => {};
   const app = express();
   app.set('trust proxy', 1);
   app.use(cookieParser());
@@ -2733,10 +2816,12 @@ async function startServer() {
       passwordSalt: salt,
       passwordHash: hash,
       createdAt: Date.now(),
+      updatedAt: Date.now(),
     };
     usersByEmail.set(rawEmail, user);
     usersById.set(user.id, user);
     saveUsers();
+    triggerDbSyncSafe();
 
     void sendAuthEmailSafe('signup_welcome', user.email, user.name, {
       actionUrl: `${getExpectedOrigin(req)}/pdf-editor`,
@@ -2870,10 +2955,12 @@ async function startServer() {
         passwordSalt: salt,
         passwordHash: hash,
         createdAt: Date.now(),
+        updatedAt: Date.now(),
       };
       usersByEmail.set(rawEmail, user);
       usersById.set(user.id, user);
       saveUsers();
+      triggerDbSyncSafe();
     }
     const rememberMe = req.body?.rememberMe !== false;
     res.json(issueUserSession(req, res, user, rememberMe));
@@ -2947,7 +3034,9 @@ async function startServer() {
     const { salt, hash: pwHash } = hashPassword(newPassword);
     user.passwordSalt = salt;
     user.passwordHash = pwHash;
+    user.updatedAt = Date.now();
     saveUsers();
+    triggerDbSyncSafe();
 
     await sendAuthEmailSafe('password_changed', user.email, user.name, {
       actionUrl: `${getExpectedOrigin(req)}/login`,
@@ -3032,10 +3121,12 @@ async function startServer() {
           passwordSalt: salt,
           passwordHash: hash,
           createdAt: Date.now(),
+          updatedAt: Date.now(),
         };
         usersByEmail.set(user.email, user);
         usersById.set(user.id, user);
         saveUsers();
+        triggerDbSyncSafe();
         void sendAuthEmailSafe('signup_welcome', user.email, user.name, {
           actionUrl: `${expectedOrigin}/pdf-editor`,
         });
@@ -3176,6 +3267,33 @@ async function startServer() {
       rememberMe: session.rememberMe,
       user: serializePublicUser(user),
     });
+  });
+
+  app.put('/api/auth/profile', requireAuth, jsonParser, (req: AuthenticatedRequest, res) => {
+    const session = req.user!;
+    if (session.id === ENV_ADMIN_ID) {
+      res.status(400).json({ error: 'Passcode-only session cannot edit stored user profile fields. Sign in with an account email.' });
+      return;
+    }
+    const user = usersById.get(session.id);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    if (typeof req.body?.name === 'string') {
+      const n = cleanStr(req.body.name, '', 80);
+      if (n.length < 2) {
+        res.status(400).json({ error: 'Name must be at least 2 characters.' });
+        return;
+      }
+      user.name = n;
+    }
+    const profilePatch = sanitizeProfileFieldsPatch(req.body || {});
+    Object.assign(user, profilePatch);
+    user.updatedAt = Date.now();
+    saveUsers();
+    triggerDbSyncSafe();
+    res.json({ user: serializePublicUser(user) });
   });
 
   // --- Public Site Config, CMS Posts/Pages & Client Error Telemetry ---
@@ -3445,6 +3563,7 @@ async function startServer() {
     }
 
     const rec = forumService.recordContactSubmission(sanitizedFields, recipients, emailed, emailNote);
+    triggerDbSyncSafe();
     res.json({ ok: true, id: rec.id, message: cfg.successMessage, emailed, emailNote });
   });
 
@@ -3461,6 +3580,7 @@ async function startServer() {
 
   app.put('/api/admin/forum/categories', requireAdmin, jsonParser, (req, res) => {
     const updated = forumService.setCategories(req.body?.categories);
+    triggerDbSyncSafe();
     res.json({ categories: updated });
   });
 
@@ -3531,6 +3651,7 @@ async function startServer() {
       });
     }
 
+    triggerDbSyncSafe();
     res.status(201).json({ ticket: created.ticket });
   });
 
@@ -3559,6 +3680,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    triggerDbSyncSafe();
     res.json({ ticket: result.ticket });
   });
 
@@ -3579,6 +3701,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    triggerDbSyncSafe();
     res.json({ ticket: result.ticket });
   });
 
@@ -3588,6 +3711,7 @@ async function startServer() {
       res.status(404).json({ error: 'Ticket not found.' });
       return;
     }
+    triggerDbSyncSafe();
     res.json({ ticket: updated });
   });
 
@@ -3597,6 +3721,7 @@ async function startServer() {
       res.status(404).json({ error: 'Ticket not found.' });
       return;
     }
+    triggerDbSyncSafe();
     res.json({ ok: true });
   });
 
@@ -3813,6 +3938,7 @@ async function startServer() {
       adminUser.name = rawName;
       adminUser.passwordSalt = salt;
       adminUser.passwordHash = hash;
+      adminUser.updatedAt = Date.now();
     } else {
       adminUser = {
         id: crypto.randomUUID(),
@@ -3825,11 +3951,13 @@ async function startServer() {
         passwordSalt: salt,
         passwordHash: hash,
         createdAt: Date.now(),
+        updatedAt: Date.now(),
       };
       usersByEmail.set(rawEmail, adminUser);
       usersById.set(adminUser.id, adminUser);
     }
     saveUsers();
+    triggerDbSyncSafe();
     logSystemError('info', 'admin', `Initial admin account claimed by ${rawEmail}`, '/api/admin/bootstrap');
 
     const rememberMe = req.body?.rememberMe !== false;
@@ -4051,6 +4179,7 @@ async function startServer() {
     }
 
     const { salt, hash } = hashPassword(rawPassword);
+    const extraPatch = sanitizeProfileFieldsPatch(req.body || {});
     const user: StoredUser = {
       id: crypto.randomUUID(),
       name: rawName,
@@ -4059,13 +4188,16 @@ async function startServer() {
       phone: cleanStr(req.body?.phone, '', 40),
       company: cleanStr(req.body?.company, '', 80),
       notes: cleanStr(req.body?.notes, '', 500),
+      ...extraPatch,
       passwordSalt: salt,
       passwordHash: hash,
       createdAt: Date.now(),
+      updatedAt: Date.now(),
     };
     usersByEmail.set(rawEmail, user);
     usersById.set(user.id, user);
     saveUsers();
+    triggerDbSyncSafe();
     logSystemError('info', 'admin', `Customer ${rawEmail} added manually by ${req.user!.email}`, '/api/admin/customers');
     res.status(201).json({
       customer: { ...serializePublicUser(user), activeFiles: 0, activeBytes: 0 },
@@ -4111,9 +4243,8 @@ async function startServer() {
       }
       user.role = req.body.role;
     }
-    if (typeof req.body?.phone === 'string') user.phone = cleanStr(req.body.phone, '', 40);
-    if (typeof req.body?.company === 'string') user.company = cleanStr(req.body.company, '', 80);
     if (typeof req.body?.notes === 'string') user.notes = cleanStr(req.body.notes, '', 500);
+    Object.assign(user, sanitizeProfileFieldsPatch(req.body || {}));
     if (typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0) {
       if (req.body.newPassword.length < 8 || req.body.newPassword.length > 128) {
         res.status(400).json({ error: 'New password must be at least 8 characters.' });
@@ -4123,7 +4254,9 @@ async function startServer() {
       user.passwordSalt = salt;
       user.passwordHash = hash;
     }
+    user.updatedAt = Date.now();
     saveUsers();
+    triggerDbSyncSafe();
 
     const userFiles = Array.from(vaultFiles.values()).filter((f) => f.ownerId === user.id);
     res.json({
@@ -4158,6 +4291,7 @@ async function startServer() {
     usersByEmail.delete(user.email.toLowerCase());
     usersById.delete(id);
     saveUsers();
+    triggerDbSyncSafe();
     logSystemError(
       'info',
       'admin',
@@ -4213,6 +4347,7 @@ async function startServer() {
     }
     deleteVaultFileFromDisk(id);
     saveVaultIndex();
+    triggerDbSyncSafe();
     logSystemError(
       'info',
       'admin',
@@ -4235,6 +4370,9 @@ async function startServer() {
       logSystemError('warn', 'admin', `Admin purged ALL ${deleted} customer files`, '/api/admin/files/purge');
     } else {
       deleted = purgeExpiredFiles();
+    }
+    if (deleted > 0) {
+      triggerDbSyncSafe();
     }
     res.json({ deleted });
   });
@@ -4391,11 +4529,81 @@ async function startServer() {
       name: u.name,
       email: u.email,
       role: getUserRole(u),
-      phone: u.phone,
-      company: u.company,
-      notes: u.notes,
+      phone: u.phone || '',
+      company: u.company || '',
+      notes: u.notes || '',
+      jobTitle: u.jobTitle || '',
+      website: u.website || '',
+      address: u.address || '',
+      city: u.city || '',
+      state: u.state || '',
+      country: u.country || '',
+      postalCode: u.postalCode || '',
+      taxId: u.taxId || '',
+      bio: u.bio || '',
+      avatarUrl: u.avatarUrl || '',
+      customFields: u.customFields || {},
       createdAt: u.createdAt,
+      updatedAt: u.updatedAt || u.createdAt,
     }));
+    const fullDbUsers = Array.from(usersById.values()).map((u) => ({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: getUserRole(u),
+      phone: u.phone || '',
+      company: u.company || '',
+      notes: u.notes || '',
+      jobTitle: u.jobTitle || '',
+      website: u.website || '',
+      address: u.address || '',
+      city: u.city || '',
+      state: u.state || '',
+      country: u.country || '',
+      postalCode: u.postalCode || '',
+      taxId: u.taxId || '',
+      bio: u.bio || '',
+      avatarUrl: u.avatarUrl || '',
+      customFields: u.customFields || {},
+      passwordSalt: u.passwordSalt,
+      passwordHash: u.passwordHash,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt || u.createdAt,
+    }));
+    const MAX_VAULT_DB_BYTES = 12 * 1024 * 1024;
+    const nowForVault = Date.now();
+    const vaultFilesForDb = Array.from(vaultFiles.values())
+      .filter((meta) => meta.expiresAt > nowForVault)
+      .map((meta) => {
+        let fileBase64: string | undefined;
+        try {
+          const fp = safeVaultPath(meta.id);
+          if (fp && fs.existsSync(fp)) {
+            const stat = fs.statSync(fp);
+            if (stat.size <= MAX_VAULT_DB_BYTES) {
+              fileBase64 = fs.readFileSync(fp).toString('base64');
+            }
+          }
+        } catch {
+          fileBase64 = undefined;
+        }
+        return {
+          id: meta.id,
+          ownerId: meta.ownerId,
+          ownerEmail: meta.ownerEmail,
+          originalName: meta.originalName,
+          safeDownloadName: meta.safeDownloadName,
+          mimeType: meta.mimeType,
+          size: meta.size,
+          tool: meta.tool,
+          createdAt: meta.createdAt,
+          expiresAt: meta.expiresAt,
+          shareNonce: meta.shareNonce,
+          shareActive: meta.shareActive,
+          fileBase64,
+        };
+      });
+    const forumDataSnapshot = forumService.exportForDbSync();
     let backups: ReturnType<typeof listBackupSnapshots> = [];
     try {
       backups = listBackupSnapshots(DATA_DIR);
@@ -4441,7 +4649,10 @@ async function startServer() {
       fullDbData: {
         siteConfig,
         defaultHeaderMenu: DEFAULT_HEADER_MENU,
-        users: customers,
+        users: fullDbUsers,
+        vaultSyncComplete: externalDbBootRestoreDone,
+        vaultFiles: vaultFilesForDb,
+        forumData: forumDataSnapshot,
         cmsItems: Array.from(cmsItems.values()).map((it) => ({
           id: it.id,
           type: it.type,
@@ -4573,6 +4784,7 @@ async function startServer() {
     }, 2000);
     externalSyncDebounce.unref?.();
   };
+  triggerDbSyncSafe = () => scheduleExternalDbSync();
 
   const flushExternalDbSyncNow = async (
     targetIds?: string[]
@@ -5742,6 +5954,7 @@ async function startServer() {
       };
       vaultFiles.set(id, meta);
       saveVaultIndex();
+      triggerDbSyncSafe();
 
       res.status(201).json({
         file: serializeFileMeta(meta),
@@ -5789,6 +6002,7 @@ async function startServer() {
     }
     meta.shareActive = true;
     saveVaultIndex();
+    triggerDbSyncSafe();
 
     const shareToken = createShareToken(meta);
     const relativePath = `/api/vault/share/${encodeURIComponent(shareToken)}`;
@@ -5816,6 +6030,7 @@ async function startServer() {
     meta.shareNonce = crypto.randomBytes(12).toString('hex');
     meta.shareActive = false;
     saveVaultIndex();
+    triggerDbSyncSafe();
     res.json({ ok: true });
   });
 
@@ -5856,6 +6071,7 @@ async function startServer() {
     }
     deleteVaultFileFromDisk(meta.id);
     saveVaultIndex();
+    triggerDbSyncSafe();
     res.json({ ok: true });
   });
 
@@ -7541,20 +7757,50 @@ async function startServer() {
             if (dbSiteUpdated > 0) siteConfig.updatedAt = dbSiteUpdated;
             saveSiteConfig();
             console.log(`[DB Restore] Restored site config, AdSense & ads.txt from ${engine.toUpperCase()}`);
-          } else if (dbHasAds && localHasAds) {
-            // Preserve ads.txt if local accidentally cleared only one field while DB has both
+          } else {
+            // Preserve ads.txt and logo/favicon images if local hydrated .env defaults without DB images
             let patched = false;
-            if (!siteConfig.adsenseClientId && (dbAds?.adsenseClientId || dbSite.adsenseClientId)) {
-              siteConfig.adsenseClientId = String(dbAds?.adsenseClientId || dbSite.adsenseClientId);
-              patched = true;
+            if (dbHasAds && localHasAds) {
+              if (!siteConfig.adsenseClientId && (dbAds?.adsenseClientId || dbSite.adsenseClientId)) {
+                siteConfig.adsenseClientId = String(dbAds?.adsenseClientId || dbSite.adsenseClientId);
+                patched = true;
+              }
+              if (!siteConfig.adsTxtContent?.trim() && (dbAds?.adsTxtContent?.trim() || dbSite.adsTxtContent?.trim())) {
+                siteConfig.adsTxtContent = sanitizeAdsTxtContent(dbAds?.adsTxtContent || dbSite.adsTxtContent || '');
+                patched = true;
+              }
             }
-            if (!siteConfig.adsTxtContent?.trim() && (dbAds?.adsTxtContent?.trim() || dbSite.adsTxtContent?.trim())) {
-              siteConfig.adsTxtContent = sanitizeAdsTxtContent(dbAds?.adsTxtContent || dbSite.adsTxtContent || '');
+            const logoFields: Array<keyof SiteConfig> = [
+              'logoUrl',
+              'faviconUrl',
+              'logoImageEnabled',
+              'logoTextEnabled',
+              'logoTextPosition',
+              'logoTextFirstColor',
+              'logoTextAccentColor',
+              'logoFontFamily',
+              'logoFontSize',
+              'logoFontWeight',
+              'logoTaglineEnabled',
+              'logoTaglineText',
+              'logoTaglineColor',
+            ];
+            const needLogoBackfill =
+              (!siteConfig.logoUrl && Boolean(dbSite.logoUrl)) ||
+              (!siteConfig.faviconUrl && Boolean(dbSite.faviconUrl));
+            if (needLogoBackfill) {
+              const logoPatch: Record<string, any> = {};
+              for (const k of logoFields) {
+                if (dbSite[k] !== undefined) {
+                  logoPatch[k] = dbSite[k];
+                }
+              }
+              siteConfig = mergeAndSanitizeSiteConfig(logoPatch, siteConfig);
               patched = true;
             }
             if (patched) {
               saveSiteConfig();
-              console.log(`[DB Restore] Backfilled missing AdSense/ads.txt fields from ${engine.toUpperCase()}`);
+              console.log(`[DB Restore] Backfilled missing AdSense/logo fields from ${engine.toUpperCase()}`);
             }
           }
         }
@@ -7744,6 +7990,127 @@ async function startServer() {
         ) {
           replaceAnalyticsEvents(DATA_DIR, loaded.analyticsEvents as any);
           console.log(`[DB Restore] Restored ${loaded.analyticsEvents.length} analytics events from ${engine.toUpperCase()}`);
+        }
+
+        // 1h. Customer accounts & custom profile details (preserve credentials and custom profile fields across GitHub upgrades)
+        if (Array.isArray(loaded.users) && loaded.users.length > 0) {
+          let usersRestored = 0;
+          for (const dbUser of loaded.users) {
+            if (!dbUser || typeof dbUser.id !== 'string' || typeof dbUser.email !== 'string') continue;
+            const emailKey = dbUser.email.trim().toLowerCase();
+            if (!emailKey) continue;
+            const existing = usersById.get(dbUser.id) || usersByEmail.get(emailKey);
+            const dbUpdatedAt = Number(dbUser.updatedAt || dbUser.createdAt || 0);
+            const localUpdatedAt = Number(existing?.updatedAt || existing?.createdAt || 0);
+            if (!existing) {
+              const restoredUser: StoredUser = {
+                id: dbUser.id,
+                name: String(dbUser.name || emailKey.split('@')[0]).slice(0, 80),
+                email: emailKey,
+                role: dbUser.role === 'admin' ? 'admin' : 'customer',
+                phone: dbUser.phone || '',
+                company: dbUser.company || '',
+                notes: dbUser.notes || '',
+                jobTitle: dbUser.jobTitle || '',
+                website: dbUser.website || '',
+                address: dbUser.address || '',
+                city: dbUser.city || '',
+                state: dbUser.state || '',
+                country: dbUser.country || '',
+                postalCode: dbUser.postalCode || '',
+                taxId: dbUser.taxId || '',
+                bio: dbUser.bio || '',
+                avatarUrl: dbUser.avatarUrl || '',
+                customFields: sanitizeCustomFieldsMap(dbUser.customFields),
+                passwordSalt: dbUser.passwordSalt || '',
+                passwordHash: dbUser.passwordHash || '',
+                createdAt: Number(dbUser.createdAt) || Date.now(),
+                updatedAt: dbUpdatedAt || Date.now(),
+              };
+              usersById.set(restoredUser.id, restoredUser);
+              usersByEmail.set(emailKey, restoredUser);
+              usersRestored += 1;
+            } else if (dbUpdatedAt > localUpdatedAt || (!existing.passwordHash && dbUser.passwordHash)) {
+              existing.name = String(dbUser.name || existing.name).slice(0, 80);
+              existing.role = dbUser.role === 'admin' ? 'admin' : 'customer';
+              existing.phone = dbUser.phone ?? existing.phone ?? '';
+              existing.company = dbUser.company ?? existing.company ?? '';
+              existing.notes = dbUser.notes ?? existing.notes ?? '';
+              existing.jobTitle = dbUser.jobTitle ?? existing.jobTitle ?? '';
+              existing.website = dbUser.website ?? existing.website ?? '';
+              existing.address = dbUser.address ?? existing.address ?? '';
+              existing.city = dbUser.city ?? existing.city ?? '';
+              existing.state = dbUser.state ?? existing.state ?? '';
+              existing.country = dbUser.country ?? existing.country ?? '';
+              existing.postalCode = dbUser.postalCode ?? existing.postalCode ?? '';
+              existing.taxId = dbUser.taxId ?? existing.taxId ?? '';
+              existing.bio = dbUser.bio ?? existing.bio ?? '';
+              existing.avatarUrl = dbUser.avatarUrl ?? existing.avatarUrl ?? '';
+              if (dbUser.customFields && Object.keys(dbUser.customFields).length > 0) {
+                existing.customFields = sanitizeCustomFieldsMap(dbUser.customFields);
+              }
+              if (dbUser.passwordSalt && dbUser.passwordHash) {
+                existing.passwordSalt = dbUser.passwordSalt;
+                existing.passwordHash = dbUser.passwordHash;
+              }
+              existing.updatedAt = Math.max(dbUpdatedAt, localUpdatedAt);
+              usersRestored += 1;
+            }
+          }
+          if (usersRestored > 0) {
+            saveUsers();
+            console.log(`[DB Restore] Restored/merged ${usersRestored} customer profile(s) from ${engine.toUpperCase()}`);
+          }
+        }
+
+        // 1i. Customer Wallet files & binary attachments
+        if (Array.isArray(loaded.vaultFiles) && loaded.vaultFiles.length > 0) {
+          fs.mkdirSync(VAULT_DIR, { recursive: true });
+          const nowMs = Date.now();
+          let restoredVaultCount = 0;
+          for (const vf of loaded.vaultFiles) {
+            if (!vf || typeof vf.id !== 'string' || Number(vf.expiresAt || 0) <= nowMs) continue;
+            const targetPath = safeVaultPath(vf.id);
+            if (!targetPath || !targetPath.startsWith(VAULT_DIR + path.sep)) continue;
+            if (vf.fileBase64 && !fs.existsSync(targetPath)) {
+              try {
+                fs.writeFileSync(targetPath, Buffer.from(vf.fileBase64, 'base64'));
+              } catch {
+                continue;
+              }
+            }
+            if (!vaultFiles.has(vf.id) && fs.existsSync(targetPath)) {
+              vaultFiles.set(vf.id, {
+                id: vf.id,
+                ownerId: vf.ownerId,
+                ownerEmail: vf.ownerEmail || '',
+                originalName: vf.originalName || 'document.bin',
+                safeDownloadName: vf.safeDownloadName || vf.originalName || 'document.bin',
+                mimeType: vf.mimeType || 'application/octet-stream',
+                size: Number(vf.size) || fs.statSync(targetPath).size,
+                tool: vf.tool || 'studio',
+                createdAt: Number(vf.createdAt) || nowMs,
+                expiresAt: Number(vf.expiresAt),
+                shareNonce: vf.shareNonce || crypto.randomBytes(12).toString('hex'),
+                shareActive: Boolean(vf.shareActive),
+              });
+              restoredVaultCount += 1;
+            }
+          }
+          if (restoredVaultCount > 0) {
+            saveVaultIndex();
+            console.log(`[DB Restore] Restored ${restoredVaultCount} customer Wallet file(s) from ${engine.toUpperCase()}`);
+          }
+        }
+
+        // 1j. Forum tickets, replies, binary attachments & contact submissions
+        if (loaded.forumData) {
+          const restoredForum = forumService.restoreFromDbSync(loaded.forumData);
+          if (restoredForum.restoredTickets > 0 || restoredForum.restoredAttachments > 0 || restoredForum.restoredContacts > 0) {
+            console.log(
+              `[DB Restore] Restored ${restoredForum.restoredTickets} forum ticket(s), ${restoredForum.restoredAttachments} attachment(s), and ${restoredForum.restoredContacts} contact submission(s) from ${engine.toUpperCase()}`
+            );
+          }
         }
       } catch (restoreErr: any) {
         console.warn(`[DB Restore] Non-fatal restore warning: ${restoreErr?.message || restoreErr}`);

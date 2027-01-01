@@ -37,8 +37,57 @@ export interface FullDbSyncDataset {
     phone?: string;
     company?: string;
     notes?: string;
+    passwordSalt?: string;
+    passwordHash?: string;
+    jobTitle?: string;
+    website?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+    taxId?: string;
+    bio?: string;
+    avatarUrl?: string;
+    customFields?: Record<string, string>;
     createdAt: number;
+    updatedAt?: number;
   }>;
+  vaultSyncComplete?: boolean;
+  vaultFiles?: Array<{
+    id: string;
+    ownerId: string;
+    ownerEmail?: string;
+    originalName: string;
+    safeDownloadName: string;
+    mimeType: string;
+    size: number;
+    tool: string;
+    createdAt: number;
+    expiresAt: number;
+    shareNonce: string;
+    shareActive: boolean;
+    fileBase64?: string;
+  }>;
+  forumData?: {
+    categories?: Array<Record<string, any>>;
+    tickets?: Array<Record<string, any>>;
+    attachments?: Array<{
+      id: string;
+      ticketId: string;
+      replyId: string;
+      name: string;
+      storedFileName: string;
+      mimeType: string;
+      size: number;
+      sha256: string;
+      scanStatus: string;
+      isImage: boolean;
+      base64Data?: string;
+      createdAt: number;
+    }>;
+    contactSubmissions?: Array<Record<string, any>>;
+  };
   cmsItems: Array<{
     id: string;
     type: string;
@@ -298,6 +347,10 @@ function summarize(rowCounts: Record<string, number>): FullDbSyncResult {
   if (rowCounts.tool_seo_overrides) parts.push(`${rowCounts.tool_seo_overrides} tool SEO rows`);
   if (rowCounts.ad_slots) parts.push(`${rowCounts.ad_slots} ad slots`);
   if (rowCounts.users) parts.push(`${rowCounts.users} users`);
+  if (rowCounts.customer_profiles) parts.push(`${rowCounts.customer_profiles} profiles`);
+  if (rowCounts.vault_files) parts.push(`${rowCounts.vault_files} wallet files`);
+  if (rowCounts.forum_tickets) parts.push(`${rowCounts.forum_tickets} tickets`);
+  if (rowCounts.forum_attachments) parts.push(`${rowCounts.forum_attachments} attachments`);
   if (rowCounts.ecommerce_plans) parts.push(`${rowCounts.ecommerce_plans} plans`);
   if (rowCounts.ecommerce_products) parts.push(`${rowCounts.ecommerce_products} products`);
   if (rowCounts.ecommerce_currencies) parts.push(`${rowCounts.ecommerce_currencies} currencies`);
@@ -321,6 +374,20 @@ async function ensureMysqlColumn(
     await conn.execute(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
   } catch {
     // Column already exists or older privilege restriction — safe to ignore
+  }
+}
+
+/** Safely widens an existing MySQL/MariaDB column (e.g. TEXT -> LONGTEXT for base64 logos/images). */
+async function tryModifyMysqlColumn(
+  conn: mysql.Connection,
+  table: string,
+  column: string,
+  definition: string
+): Promise<void> {
+  try {
+    await conn.execute(`ALTER TABLE \`${table}\` MODIFY COLUMN \`${column}\` ${definition}`);
+  } catch {
+    // Safe to ignore on fresh tables or restricted privileges
   }
 }
 
@@ -357,7 +424,7 @@ export async function syncFullSchemaToMysql(
       brand_accent VARCHAR(80) NOT NULL DEFAULT '',
       contact_email VARCHAR(190) NOT NULL DEFAULT '',
       accent_color VARCHAR(32) NOT NULL DEFAULT 'rose',
-      logo_url TEXT NULL,
+      logo_url LONGTEXT NULL,
       login_design_id VARCHAR(64) NOT NULL DEFAULT 'design-001',
       popup_design_id VARCHAR(64) NOT NULL DEFAULT 'popup-001',
       announcement_enabled TINYINT(1) NOT NULL DEFAULT 0,
@@ -368,7 +435,7 @@ export async function syncFullSchemaToMysql(
       hero_subtitle TEXT NULL,
       hero_primary_cta VARCHAR(120) NOT NULL DEFAULT '',
       hero_secondary_cta VARCHAR(120) NOT NULL DEFAULT '',
-      hero_image_url TEXT NULL,
+      hero_image_url LONGTEXT NULL,
       footer_tagline TEXT NULL,
       footer_copyright VARCHAR(255) NOT NULL DEFAULT '',
       seo_default_title VARCHAR(255) NOT NULL DEFAULT '',
@@ -389,7 +456,7 @@ export async function syncFullSchemaToMysql(
       brand_name VARCHAR(120) NOT NULL DEFAULT '',
       brand_first VARCHAR(80) NOT NULL DEFAULT '',
       brand_accent VARCHAR(80) NOT NULL DEFAULT '',
-      logo_url TEXT NULL,
+      logo_url LONGTEXT NULL,
       login_design_id VARCHAR(64) NOT NULL DEFAULT 'design-001',
       popup_design_id VARCHAR(64) NOT NULL DEFAULT 'popup-001',
       announcement_enabled TINYINT(1) NOT NULL DEFAULT 0,
@@ -400,7 +467,7 @@ export async function syncFullSchemaToMysql(
       hero_subtitle TEXT NULL,
       hero_primary_cta VARCHAR(120) NOT NULL DEFAULT '',
       hero_secondary_cta VARCHAR(120) NOT NULL DEFAULT '',
-      hero_image_url TEXT NULL,
+      hero_image_url LONGTEXT NULL,
       footer_tagline TEXT NULL,
       footer_copyright VARCHAR(255) NOT NULL DEFAULT '',
       contact_email VARCHAR(190) NOT NULL DEFAULT '',
@@ -409,6 +476,28 @@ export async function syncFullSchemaToMysql(
       force_ssl TINYINT(1) NOT NULL DEFAULT 0,
       ssl_upgrade_assets TINYINT(1) NOT NULL DEFAULT 0,
       ssl_hsts_enabled TINYINT(1) NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS site_logo_settings (
+      id VARCHAR(32) NOT NULL PRIMARY KEY,
+      brand_name VARCHAR(120) NOT NULL DEFAULT '',
+      brand_first VARCHAR(80) NOT NULL DEFAULT '',
+      brand_accent VARCHAR(80) NOT NULL DEFAULT '',
+      accent_color VARCHAR(32) NOT NULL DEFAULT 'rose',
+      logo_url LONGTEXT NULL,
+      favicon_url LONGTEXT NULL,
+      logo_image_enabled TINYINT(1) NOT NULL DEFAULT 1,
+      logo_text_enabled TINYINT(1) NOT NULL DEFAULT 1,
+      logo_text_position VARCHAR(16) NOT NULL DEFAULT 'right',
+      logo_text_first_color VARCHAR(32) NOT NULL DEFAULT '',
+      logo_text_accent_color VARCHAR(32) NOT NULL DEFAULT '',
+      logo_font_family VARCHAR(120) NOT NULL DEFAULT '',
+      logo_font_size INT NOT NULL DEFAULT 20,
+      logo_font_weight VARCHAR(16) NOT NULL DEFAULT '800',
+      logo_tagline_enabled TINYINT(1) NOT NULL DEFAULT 0,
+      logo_tagline_text VARCHAR(160) NOT NULL DEFAULT '',
+      logo_tagline_color VARCHAR(32) NOT NULL DEFAULT '',
       updated_at BIGINT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
@@ -550,7 +639,7 @@ export async function syncFullSchemaToMysql(
       card_bg_color VARCHAR(32) NOT NULL DEFAULT '#ffffff',
       text_color VARCHAR(32) NOT NULL DEFAULT '#0f172a',
       button_text_color VARCHAR(32) NOT NULL DEFAULT '#ffffff',
-      logo_url TEXT NULL,
+      logo_url LONGTEXT NULL,
       border_radius INT NOT NULL DEFAULT 14,
       show_code_box TINYINT(1) NOT NULL DEFAULT 0,
       font_family VARCHAR(64) NOT NULL DEFAULT 'system',
@@ -576,6 +665,111 @@ export async function syncFullSchemaToMysql(
       phone VARCHAR(64) NOT NULL DEFAULT '',
       company VARCHAR(190) NOT NULL DEFAULT '',
       notes TEXT NULL,
+      password_salt VARCHAR(128) NOT NULL DEFAULT '',
+      password_hash VARCHAR(256) NOT NULL DEFAULT '',
+      job_title VARCHAR(120) NOT NULL DEFAULT '',
+      website VARCHAR(255) NOT NULL DEFAULT '',
+      address VARCHAR(255) NOT NULL DEFAULT '',
+      city VARCHAR(100) NOT NULL DEFAULT '',
+      state VARCHAR(100) NOT NULL DEFAULT '',
+      country VARCHAR(100) NOT NULL DEFAULT '',
+      postal_code VARCHAR(32) NOT NULL DEFAULT '',
+      tax_id VARCHAR(80) NOT NULL DEFAULT '',
+      bio TEXT NULL,
+      avatar_url LONGTEXT NULL,
+      custom_fields_json LONGTEXT NULL,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL DEFAULT 0
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS customer_profiles (
+      user_id VARCHAR(128) NOT NULL PRIMARY KEY,
+      email VARCHAR(190) NOT NULL DEFAULT '',
+      full_name VARCHAR(190) NOT NULL DEFAULT '',
+      phone VARCHAR(64) NOT NULL DEFAULT '',
+      company VARCHAR(190) NOT NULL DEFAULT '',
+      job_title VARCHAR(120) NOT NULL DEFAULT '',
+      website VARCHAR(255) NOT NULL DEFAULT '',
+      address VARCHAR(255) NOT NULL DEFAULT '',
+      city VARCHAR(100) NOT NULL DEFAULT '',
+      state VARCHAR(100) NOT NULL DEFAULT '',
+      country VARCHAR(100) NOT NULL DEFAULT '',
+      postal_code VARCHAR(32) NOT NULL DEFAULT '',
+      tax_id VARCHAR(80) NOT NULL DEFAULT '',
+      bio TEXT NULL,
+      notes TEXT NULL,
+      avatar_url LONGTEXT NULL,
+      custom_fields_json LONGTEXT NULL,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS vault_files (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      owner_id VARCHAR(128) NOT NULL DEFAULT '',
+      owner_email VARCHAR(190) NOT NULL DEFAULT '',
+      original_name VARCHAR(255) NOT NULL DEFAULT '',
+      safe_download_name VARCHAR(255) NOT NULL DEFAULT '',
+      mime_type VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+      size_bytes BIGINT NOT NULL DEFAULT 0,
+      tool VARCHAR(64) NOT NULL DEFAULT 'wallet',
+      created_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      share_nonce VARCHAR(128) NOT NULL DEFAULT '',
+      share_active TINYINT(1) NOT NULL DEFAULT 0,
+      file_base64 LONGTEXT NULL,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS forum_categories (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      name VARCHAR(120) NOT NULL DEFAULT '',
+      slug VARCHAR(128) NOT NULL DEFAULT '',
+      description TEXT NULL,
+      color VARCHAR(32) NOT NULL DEFAULT 'indigo',
+      sort_order INT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS forum_tickets (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      ticket_number VARCHAR(64) NOT NULL DEFAULT '',
+      category_id VARCHAR(128) NOT NULL DEFAULT '',
+      title VARCHAR(255) NOT NULL DEFAULT '',
+      status VARCHAR(32) NOT NULL DEFAULT 'open',
+      priority VARCHAR(32) NOT NULL DEFAULT 'normal',
+      visibility VARCHAR(32) NOT NULL DEFAULT 'public',
+      pinned TINYINT(1) NOT NULL DEFAULT 0,
+      author_id VARCHAR(128) NOT NULL DEFAULT '',
+      author_name VARCHAR(190) NOT NULL DEFAULT '',
+      author_email VARCHAR(190) NOT NULL DEFAULT '',
+      data_json LONGTEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS forum_attachments (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      ticket_id VARCHAR(128) NOT NULL DEFAULT '',
+      reply_id VARCHAR(128) NOT NULL DEFAULT '',
+      original_name VARCHAR(255) NOT NULL DEFAULT '',
+      stored_file_name VARCHAR(255) NOT NULL DEFAULT '',
+      mime_type VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+      size_bytes BIGINT NOT NULL DEFAULT 0,
+      sha256 VARCHAR(128) NOT NULL DEFAULT '',
+      scan_status VARCHAR(32) NOT NULL DEFAULT 'clean',
+      is_image TINYINT(1) NOT NULL DEFAULT 0,
+      file_base64 LONGTEXT NULL,
+      created_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS contact_submissions (
+      id VARCHAR(128) NOT NULL PRIMARY KEY,
+      name VARCHAR(190) NOT NULL DEFAULT '',
+      email VARCHAR(190) NOT NULL DEFAULT '',
+      phone VARCHAR(64) NOT NULL DEFAULT '',
+      subject VARCHAR(255) NOT NULL DEFAULT '',
+      message TEXT NULL,
+      status VARCHAR(32) NOT NULL DEFAULT 'new',
       created_at BIGINT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
@@ -746,7 +940,7 @@ export async function syncFullSchemaToMysql(
   const siteConfigCols: Array<[string, string]> = [
     ['brand_first', "VARCHAR(80) NOT NULL DEFAULT ''"],
     ['brand_accent', "VARCHAR(80) NOT NULL DEFAULT ''"],
-    ['logo_url', 'TEXT NULL'],
+    ['logo_url', 'LONGTEXT NULL'],
     ['login_design_id', "VARCHAR(64) NOT NULL DEFAULT 'design-001'"],
     ['popup_design_id', "VARCHAR(64) NOT NULL DEFAULT 'popup-001'"],
     ['announcement_enabled', 'TINYINT(1) NOT NULL DEFAULT 0'],
@@ -757,7 +951,7 @@ export async function syncFullSchemaToMysql(
     ['hero_subtitle', 'TEXT NULL'],
     ['hero_primary_cta', "VARCHAR(120) NOT NULL DEFAULT ''"],
     ['hero_secondary_cta', "VARCHAR(120) NOT NULL DEFAULT ''"],
-    ['hero_image_url', 'TEXT NULL'],
+    ['hero_image_url', 'LONGTEXT NULL'],
     ['footer_tagline', 'TEXT NULL'],
     ['footer_copyright', "VARCHAR(255) NOT NULL DEFAULT ''"],
     ['seo_default_title', "VARCHAR(255) NOT NULL DEFAULT ''"],
@@ -769,6 +963,32 @@ export async function syncFullSchemaToMysql(
   for (const [col, def] of siteConfigCols) {
     await ensureMysqlColumn(conn, 'site_config', col, def);
   }
+  await tryModifyMysqlColumn(conn, 'site_config', 'logo_url', 'LONGTEXT NULL');
+  await tryModifyMysqlColumn(conn, 'site_config', 'hero_image_url', 'LONGTEXT NULL');
+  await tryModifyMysqlColumn(conn, 'site_theme_design', 'logo_url', 'LONGTEXT NULL');
+  await tryModifyMysqlColumn(conn, 'site_theme_design', 'hero_image_url', 'LONGTEXT NULL');
+  await tryModifyMysqlColumn(conn, 'email_templates', 'logo_url', 'LONGTEXT NULL');
+
+  const usersCols: Array<[string, string]> = [
+    ['password_salt', "VARCHAR(128) NOT NULL DEFAULT ''"],
+    ['password_hash', "VARCHAR(256) NOT NULL DEFAULT ''"],
+    ['job_title', "VARCHAR(120) NOT NULL DEFAULT ''"],
+    ['website', "VARCHAR(255) NOT NULL DEFAULT ''"],
+    ['address', "VARCHAR(255) NOT NULL DEFAULT ''"],
+    ['city', "VARCHAR(100) NOT NULL DEFAULT ''"],
+    ['state', "VARCHAR(100) NOT NULL DEFAULT ''"],
+    ['country', "VARCHAR(100) NOT NULL DEFAULT ''"],
+    ['postal_code', "VARCHAR(32) NOT NULL DEFAULT ''"],
+    ['tax_id', "VARCHAR(80) NOT NULL DEFAULT ''"],
+    ['bio', 'TEXT NULL'],
+    ['avatar_url', 'LONGTEXT NULL'],
+    ['custom_fields_json', 'LONGTEXT NULL'],
+    ['updated_at', 'BIGINT NOT NULL DEFAULT 0'],
+  ];
+  for (const [col, def] of usersCols) {
+    await ensureMysqlColumn(conn, 'users', col, def);
+  }
+
   await ensureMysqlColumn(conn, 'cms_items', 'video_url', 'TEXT NULL');
   await ensureMysqlColumn(conn, 'cms_items', 'author', "VARCHAR(120) NOT NULL DEFAULT 'Admin'");
   await ensureMysqlColumn(conn, 'cms_items', 'show_in_footer', 'TINYINT(1) NOT NULL DEFAULT 0');
@@ -805,7 +1025,7 @@ export async function syncFullSchemaToMysql(
       str(sc.brandAccent, 80),
       str(sc.contactEmail, 190),
       str(sc.accentColor, 32),
-      str(sc.logoUrl || '', 2000),
+      str(sc.logoUrl || '', 2_000_000),
       loginDesignId,
       popupDesignId,
       sc.announcementEnabled ? 1 : 0,
@@ -816,7 +1036,7 @@ export async function syncFullSchemaToMysql(
       str(sc.heroSubtitle || '', 2000),
       str(sc.heroPrimaryCta || '', 120),
       str(sc.heroSecondaryCta || '', 120),
-      str(sc.heroImageUrl || '', 2000),
+      str(sc.heroImageUrl || '', 2_000_000),
       str(sc.footerTagline || '', 2000),
       str(sc.footerCopyright || '', 255),
       str(sc.seoDefaultTitle || '', 255),
@@ -859,7 +1079,7 @@ export async function syncFullSchemaToMysql(
       str(sc.brandName, 120),
       str(sc.brandFirst, 80),
       str(sc.brandAccent, 80),
-      str(sc.logoUrl || '', 2000),
+      str(sc.logoUrl || '', 2_000_000),
       loginDesignId,
       popupDesignId,
       sc.announcementEnabled ? 1 : 0,
@@ -870,7 +1090,7 @@ export async function syncFullSchemaToMysql(
       str(sc.heroSubtitle || '', 2000),
       str(sc.heroPrimaryCta || '', 120),
       str(sc.heroSecondaryCta || '', 120),
-      str(sc.heroImageUrl || '', 2000),
+      str(sc.heroImageUrl || '', 2_000_000),
       str(sc.footerTagline || '', 2000),
       str(sc.footerCopyright || '', 255),
       str(sc.contactEmail || '', 190),
@@ -883,6 +1103,47 @@ export async function syncFullSchemaToMysql(
     ]
   );
   rowCounts.site_theme_design = 1;
+
+  // 2b. site_logo_settings (dedicated full table for every logo/favicon/font/tagline field)
+  await conn.execute(
+    `INSERT INTO site_logo_settings (
+      id, brand_name, brand_first, brand_accent, accent_color, logo_url, favicon_url,
+      logo_image_enabled, logo_text_enabled, logo_text_position, logo_text_first_color, logo_text_accent_color,
+      logo_font_family, logo_font_size, logo_font_weight,
+      logo_tagline_enabled, logo_tagline_text, logo_tagline_color, updated_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON DUPLICATE KEY UPDATE
+      brand_name=VALUES(brand_name), brand_first=VALUES(brand_first), brand_accent=VALUES(brand_accent),
+      accent_color=VALUES(accent_color), logo_url=VALUES(logo_url), favicon_url=VALUES(favicon_url),
+      logo_image_enabled=VALUES(logo_image_enabled), logo_text_enabled=VALUES(logo_text_enabled),
+      logo_text_position=VALUES(logo_text_position), logo_text_first_color=VALUES(logo_text_first_color),
+      logo_text_accent_color=VALUES(logo_text_accent_color), logo_font_family=VALUES(logo_font_family),
+      logo_font_size=VALUES(logo_font_size), logo_font_weight=VALUES(logo_font_weight),
+      logo_tagline_enabled=VALUES(logo_tagline_enabled), logo_tagline_text=VALUES(logo_tagline_text),
+      logo_tagline_color=VALUES(logo_tagline_color), updated_at=VALUES(updated_at);`,
+    [
+      'primary',
+      str(sc.brandName, 120),
+      str(sc.brandFirst, 80),
+      str(sc.brandAccent, 80),
+      str(sc.accentColor, 32),
+      str(sc.logoUrl || '', 2_000_000),
+      str(sc.faviconUrl || '', 500_000),
+      sc.logoImageEnabled !== false ? 1 : 0,
+      sc.logoTextEnabled !== false ? 1 : 0,
+      str(sc.logoTextPosition || 'right', 16),
+      str(sc.logoTextFirstColor || '', 32),
+      str(sc.logoTextAccentColor || '', 32),
+      str(sc.logoFontFamily || '', 120),
+      Math.round(num(sc.logoFontSize, 20)),
+      str(sc.logoFontWeight || '800', 16),
+      sc.logoTaglineEnabled ? 1 : 0,
+      str(sc.logoTaglineText || '', 160),
+      str(sc.logoTaglineColor || '', 32),
+      siteUpdated,
+    ]
+  );
+  rowCounts.site_logo_settings = 1;
 
   // 3. top_bar_settings
   await conn.execute(
@@ -1164,7 +1425,7 @@ export async function syncFullSchemaToMysql(
         str(tpl.cardBgColor || '#ffffff', 32),
         str(tpl.textColor || '#0f172a', 32),
         str(tpl.buttonTextColor || '#ffffff', 32),
-        str(tpl.logoUrl || '', 2000),
+        str(tpl.logoUrl || '', 500_000),
         Math.round(num(tpl.borderRadius, 14)),
         tpl.showCodeBox ? 1 : 0,
         str(tpl.fontFamily || 'system', 64),
@@ -1194,13 +1455,26 @@ export async function syncFullSchemaToMysql(
   );
   rowCounts.auth_methods = 1;
 
-  // 13. users (no password hashes/secrets)
+  // 13. users & customer_profiles (full customer records, custom profile details & credential backup)
   for (const u of data.users) {
+    if (!u?.id) continue;
+    const customJson = safeJson(u.customFields && typeof u.customFields === 'object' ? u.customFields : {});
+    const uUpdated = num(u.updatedAt, num(u.createdAt, now));
     await conn.execute(
-      `INSERT INTO users (id, name, email, role, phone, company, notes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE name=VALUES(name), email=VALUES(email), role=VALUES(role),
-         phone=VALUES(phone), company=VALUES(company), notes=VALUES(notes);`,
+      `INSERT INTO users (
+        id, name, email, role, phone, company, notes,
+        password_salt, password_hash, job_title, website, address, city, state, country, postal_code, tax_id,
+        bio, avatar_url, custom_fields_json, created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE
+        name=VALUES(name), email=VALUES(email), role=VALUES(role), phone=VALUES(phone),
+        company=VALUES(company), notes=VALUES(notes),
+        password_salt=COALESCE(NULLIF(VALUES(password_salt), ''), password_salt),
+        password_hash=COALESCE(NULLIF(VALUES(password_hash), ''), password_hash),
+        job_title=VALUES(job_title), website=VALUES(website), address=VALUES(address),
+        city=VALUES(city), state=VALUES(state), country=VALUES(country), postal_code=VALUES(postal_code),
+        tax_id=VALUES(tax_id), bio=VALUES(bio), avatar_url=VALUES(avatar_url),
+        custom_fields_json=VALUES(custom_fields_json), updated_at=VALUES(updated_at);`,
       [
         str(u.id, 128),
         str(u.name, 190),
@@ -1209,11 +1483,58 @@ export async function syncFullSchemaToMysql(
         str(u.phone || '', 64),
         str(u.company || '', 190),
         str(u.notes || '', 2000),
+        str(u.passwordSalt || '', 128),
+        str(u.passwordHash || '', 256),
+        str(u.jobTitle || '', 120),
+        str(u.website || '', 255),
+        str(u.address || '', 255),
+        str(u.city || '', 100),
+        str(u.state || '', 100),
+        str(u.country || '', 100),
+        str(u.postalCode || '', 32),
+        str(u.taxId || '', 80),
+        str(u.bio || '', 4000),
+        str(u.avatarUrl || '', 500_000),
+        customJson,
         num(u.createdAt, now),
+        uUpdated,
+      ]
+    );
+    await conn.execute(
+      `INSERT INTO customer_profiles (
+        user_id, email, full_name, phone, company, job_title, website, address, city, state, country,
+        postal_code, tax_id, bio, notes, avatar_url, custom_fields_json, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE
+        email=VALUES(email), full_name=VALUES(full_name), phone=VALUES(phone), company=VALUES(company),
+        job_title=VALUES(job_title), website=VALUES(website), address=VALUES(address), city=VALUES(city),
+        state=VALUES(state), country=VALUES(country), postal_code=VALUES(postal_code), tax_id=VALUES(tax_id),
+        bio=VALUES(bio), notes=VALUES(notes), avatar_url=VALUES(avatar_url),
+        custom_fields_json=VALUES(custom_fields_json), updated_at=VALUES(updated_at);`,
+      [
+        str(u.id, 128),
+        str(u.email, 190),
+        str(u.name, 190),
+        str(u.phone || '', 64),
+        str(u.company || '', 190),
+        str(u.jobTitle || '', 120),
+        str(u.website || '', 255),
+        str(u.address || '', 255),
+        str(u.city || '', 100),
+        str(u.state || '', 100),
+        str(u.country || '', 100),
+        str(u.postalCode || '', 32),
+        str(u.taxId || '', 80),
+        str(u.bio || '', 4000),
+        str(u.notes || '', 2000),
+        str(u.avatarUrl || '', 500_000),
+        customJson,
+        uUpdated,
       ]
     );
   }
   rowCounts.users = data.users.length;
+  rowCounts.customer_profiles = data.users.length;
 
   // 14. cms_items (posts & pages with full SEO)
   for (const c of data.cmsItems) {
@@ -1542,6 +1863,173 @@ export async function syncFullSchemaToMysql(
   }
   rowCounts.analytics_events = clickRows.length;
 
+  // 26. vault_files (customer wallet files & encrypted/binary payloads)
+  await conn.execute(`DELETE FROM vault_files WHERE expires_at <= ?`, [now]);
+  const vFiles = Array.isArray(data.vaultFiles) ? data.vaultFiles : [];
+  let syncedVaultCount = 0;
+  for (const vf of vFiles) {
+    if (!vf?.id || num(vf.expiresAt, 0) <= now) continue;
+    try {
+      await conn.execute(
+        `INSERT INTO vault_files (
+          id, owner_id, owner_email, original_name, safe_download_name, mime_type, size_bytes,
+          tool, created_at, expires_at, share_nonce, share_active, file_base64, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON DUPLICATE KEY UPDATE
+          owner_id=VALUES(owner_id), owner_email=VALUES(owner_email), original_name=VALUES(original_name),
+          safe_download_name=VALUES(safe_download_name), mime_type=VALUES(mime_type), size_bytes=VALUES(size_bytes),
+          tool=VALUES(tool), expires_at=VALUES(expires_at), share_nonce=VALUES(share_nonce),
+          share_active=VALUES(share_active),
+          file_base64=COALESCE(NULLIF(VALUES(file_base64), ''), file_base64),
+          updated_at=VALUES(updated_at);`,
+        [
+          str(vf.id, 128),
+          str(vf.ownerId || '', 128),
+          str(vf.ownerEmail || '', 190),
+          str(vf.originalName || 'file', 255),
+          str(vf.safeDownloadName || vf.originalName || 'file', 255),
+          str(vf.mimeType || 'application/octet-stream', 128),
+          Math.round(num(vf.size, 0)),
+          str(vf.tool || 'wallet', 64),
+          num(vf.createdAt, now),
+          num(vf.expiresAt, now),
+          str(vf.shareNonce || '', 128),
+          vf.shareActive ? 1 : 0,
+          vf.fileBase64 ? String(vf.fileBase64) : '',
+          now,
+        ]
+      );
+      syncedVaultCount += 1;
+    } catch (err) {
+      console.warn('[DB Sync] Skipping oversized/unwritable vault_file row:', vf.id, err instanceof Error ? err.message : err);
+    }
+  }
+  if (data.vaultSyncComplete) {
+    const activeIds = vFiles.filter((vf) => vf?.id && num(vf.expiresAt, 0) > now).map((vf) => str(vf.id, 128));
+    if (activeIds.length > 0) {
+      const ph = activeIds.map(() => '?').join(',');
+      await conn.execute(`DELETE FROM vault_files WHERE id NOT IN (${ph})`, activeIds);
+    } else {
+      await conn.execute(`DELETE FROM vault_files`);
+    }
+  }
+  rowCounts.vault_files = syncedVaultCount;
+
+  // 27. forum_categories, forum_tickets, forum_attachments, contact_submissions
+  const fd = data.forumData || {};
+  const fCats = Array.isArray(fd.categories) ? fd.categories : [];
+  for (let i = 0; i < fCats.length; i++) {
+    const cat = fCats[i];
+    if (!cat?.id) continue;
+    await conn.execute(
+      `INSERT INTO forum_categories (id, name, slug, description, color, sort_order, updated_at)
+       VALUES (?,?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE name=VALUES(name), slug=VALUES(slug), description=VALUES(description),
+         color=VALUES(color), sort_order=VALUES(sort_order), updated_at=VALUES(updated_at);`,
+      [
+        str(cat.id, 128),
+        str(cat.name || cat.id, 120),
+        str(cat.slug || cat.id, 128),
+        str(cat.description || '', 1000),
+        str(cat.color || 'indigo', 32),
+        i,
+        now,
+      ]
+    );
+  }
+  rowCounts.forum_categories = fCats.length;
+
+  const fTickets = Array.isArray(fd.tickets) ? fd.tickets : [];
+  for (const t of fTickets) {
+    if (!t?.id) continue;
+    await conn.execute(
+      `INSERT INTO forum_tickets (
+        id, ticket_number, category_id, title, status, priority, visibility, pinned,
+        author_id, author_name, author_email, data_json, created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON DUPLICATE KEY UPDATE
+        ticket_number=VALUES(ticket_number), category_id=VALUES(category_id), title=VALUES(title),
+        status=VALUES(status), priority=VALUES(priority), visibility=VALUES(visibility),
+        pinned=VALUES(pinned), author_id=VALUES(author_id), author_name=VALUES(author_name),
+        author_email=VALUES(author_email), data_json=VALUES(data_json), updated_at=VALUES(updated_at);`,
+      [
+        str(t.id, 128),
+        str(t.ticketNumber || '', 64),
+        str(t.categoryId || '', 128),
+        str(t.title || '', 255),
+        str(t.status || 'open', 32),
+        str(t.priority || 'normal', 32),
+        str(t.visibility || 'public', 32),
+        t.pinned ? 1 : 0,
+        str(t.authorId || '', 128),
+        str(t.authorName || '', 190),
+        str(t.authorEmail || '', 190),
+        safeJson(t),
+        num(t.createdAt, now),
+        num(t.updatedAt, now),
+      ]
+    );
+  }
+  rowCounts.forum_tickets = fTickets.length;
+
+  const fAtts = Array.isArray(fd.attachments) ? fd.attachments : [];
+  let syncedAttCount = 0;
+  for (const att of fAtts) {
+    if (!att?.id) continue;
+    try {
+      await conn.execute(
+        `INSERT INTO forum_attachments (
+          id, ticket_id, reply_id, original_name, stored_file_name, mime_type, size_bytes,
+          sha256, scan_status, is_image, file_base64, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+        ON DUPLICATE KEY UPDATE
+          ticket_id=VALUES(ticket_id), reply_id=VALUES(reply_id), original_name=VALUES(original_name),
+          stored_file_name=VALUES(stored_file_name), mime_type=VALUES(mime_type), size_bytes=VALUES(size_bytes),
+          sha256=VALUES(sha256), scan_status=VALUES(scan_status), is_image=VALUES(is_image),
+          file_base64=COALESCE(NULLIF(VALUES(file_base64), ''), file_base64);`,
+        [
+          str(att.id, 128),
+          str(att.ticketId || '', 128),
+          str(att.replyId || '', 128),
+          str(att.name || 'attachment', 255),
+          str(att.storedFileName || '', 255),
+          str(att.mimeType || 'application/octet-stream', 128),
+          Math.round(num(att.size, 0)),
+          str(att.sha256 || '', 128),
+          str(att.scanStatus || 'clean', 32),
+          att.isImage ? 1 : 0,
+          att.base64Data ? String(att.base64Data) : '',
+          num(att.createdAt, now),
+        ]
+      );
+      syncedAttCount += 1;
+    } catch (err) {
+      console.warn('[DB Sync] Skipping oversized/unwritable forum_attachment row:', att.id, err instanceof Error ? err.message : err);
+    }
+  }
+  rowCounts.forum_attachments = syncedAttCount;
+
+  const fContacts = Array.isArray(fd.contactSubmissions) ? fd.contactSubmissions : [];
+  for (const c of fContacts) {
+    if (!c?.id) continue;
+    await conn.execute(
+      `INSERT INTO contact_submissions (id, name, email, phone, subject, message, status, created_at)
+       VALUES (?,?,?,?,?,?,?,?)
+       ON DUPLICATE KEY UPDATE status=VALUES(status);`,
+      [
+        str(c.id, 128),
+        str(c.name || '', 190),
+        str(c.email || '', 190),
+        str(c.phone || '', 64),
+        str(c.subject || '', 255),
+        str(c.message || '', 8000),
+        str(c.status || 'new', 32),
+        num(c.createdAt, now),
+      ]
+    );
+  }
+  rowCounts.contact_submissions = fContacts.length;
+
   return summarize(rowCounts);
 }
 
@@ -1592,6 +2080,27 @@ export async function syncFullSchemaToPostgres(
       seo_default_title TEXT NOT NULL DEFAULT '', seo_default_description TEXT,
       force_ssl BOOLEAN NOT NULL DEFAULT FALSE, ssl_upgrade_assets BOOLEAN NOT NULL DEFAULT FALSE,
       ssl_hsts_enabled BOOLEAN NOT NULL DEFAULT FALSE, updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS site_logo_settings (
+      id TEXT PRIMARY KEY,
+      brand_name TEXT NOT NULL DEFAULT '',
+      brand_first TEXT NOT NULL DEFAULT '',
+      brand_accent TEXT NOT NULL DEFAULT '',
+      accent_color TEXT NOT NULL DEFAULT 'rose',
+      logo_url TEXT,
+      favicon_url TEXT,
+      logo_image_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      logo_text_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      logo_text_position TEXT NOT NULL DEFAULT 'right',
+      logo_text_first_color TEXT NOT NULL DEFAULT '',
+      logo_text_accent_color TEXT NOT NULL DEFAULT '',
+      logo_font_family TEXT NOT NULL DEFAULT '',
+      logo_font_size INT NOT NULL DEFAULT 20,
+      logo_font_weight TEXT NOT NULL DEFAULT '800',
+      logo_tagline_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+      logo_tagline_text TEXT NOT NULL DEFAULT '',
+      logo_tagline_color TEXT NOT NULL DEFAULT '',
+      updated_at BIGINT NOT NULL
     );`,
     `CREATE TABLE IF NOT EXISTS top_bar_settings (
       id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT TRUE, welcome_text TEXT NOT NULL DEFAULT '',
@@ -1661,7 +2170,53 @@ export async function syncFullSchemaToPostgres(
     );`,
     `CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'customer',
-      phone TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', notes TEXT, created_at BIGINT NOT NULL
+      phone TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', notes TEXT,
+      password_salt TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
+      job_title TEXT NOT NULL DEFAULT '', website TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT '',
+      country TEXT NOT NULL DEFAULT '', postal_code TEXT NOT NULL DEFAULT '', tax_id TEXT NOT NULL DEFAULT '',
+      bio TEXT, avatar_url TEXT, custom_fields_json TEXT,
+      created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL DEFAULT 0
+    );`,
+    `CREATE TABLE IF NOT EXISTS customer_profiles (
+      user_id TEXT PRIMARY KEY, email TEXT NOT NULL DEFAULT '', full_name TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '', company TEXT NOT NULL DEFAULT '', job_title TEXT NOT NULL DEFAULT '',
+      website TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '', city TEXT NOT NULL DEFAULT '',
+      state TEXT NOT NULL DEFAULT '', country TEXT NOT NULL DEFAULT '', postal_code TEXT NOT NULL DEFAULT '',
+      tax_id TEXT NOT NULL DEFAULT '', bio TEXT, notes TEXT, avatar_url TEXT, custom_fields_json TEXT,
+      updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS vault_files (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL DEFAULT '', owner_email TEXT NOT NULL DEFAULT '',
+      original_name TEXT NOT NULL DEFAULT '', safe_download_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', size_bytes BIGINT NOT NULL DEFAULT 0,
+      tool TEXT NOT NULL DEFAULT 'wallet', created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+      share_nonce TEXT NOT NULL DEFAULT '', share_active BOOLEAN NOT NULL DEFAULT FALSE,
+      file_base64 TEXT, updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS forum_categories (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL DEFAULT '',
+      description TEXT, color TEXT NOT NULL DEFAULT 'indigo', sort_order INT NOT NULL DEFAULT 0,
+      updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS forum_tickets (
+      id TEXT PRIMARY KEY, ticket_number TEXT NOT NULL DEFAULT '', category_id TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open', priority TEXT NOT NULL DEFAULT 'normal',
+      visibility TEXT NOT NULL DEFAULT 'public', pinned BOOLEAN NOT NULL DEFAULT FALSE,
+      author_id TEXT NOT NULL DEFAULT '', author_name TEXT NOT NULL DEFAULT '', author_email TEXT NOT NULL DEFAULT '',
+      data_json TEXT NOT NULL, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS forum_attachments (
+      id TEXT PRIMARY KEY, ticket_id TEXT NOT NULL DEFAULT '', reply_id TEXT NOT NULL DEFAULT '',
+      original_name TEXT NOT NULL DEFAULT '', stored_file_name TEXT NOT NULL DEFAULT '',
+      mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', size_bytes BIGINT NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL DEFAULT '', scan_status TEXT NOT NULL DEFAULT 'clean',
+      is_image BOOLEAN NOT NULL DEFAULT FALSE, file_base64 TEXT, created_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS contact_submissions (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', message TEXT,
+      status TEXT NOT NULL DEFAULT 'new', created_at BIGINT NOT NULL
     );`,
     `CREATE TABLE IF NOT EXISTS cms_items (
       id TEXT PRIMARY KEY, type TEXT NOT NULL DEFAULT 'post', status TEXT NOT NULL DEFAULT 'draft', slug TEXT NOT NULL DEFAULT '',
@@ -1764,6 +2319,20 @@ export async function syncFullSchemaToPostgres(
     `ALTER TABLE cms_items ADD COLUMN IF NOT EXISTS author TEXT NOT NULL DEFAULT 'Admin';`,
     `ALTER TABLE cms_items ADD COLUMN IF NOT EXISTS show_in_footer BOOLEAN NOT NULL DEFAULT FALSE;`,
     `ALTER TABLE cms_items ADD COLUMN IF NOT EXISTS created_at BIGINT NOT NULL DEFAULT 0;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_salt TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS job_title TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS website TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS address TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS city TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS country TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS postal_code TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS tax_id TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_fields_json TEXT;`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at BIGINT NOT NULL DEFAULT 0;`,
   ];
   for (const stmt of pgAlterStatements) {
     try {
@@ -1797,11 +2366,11 @@ export async function syncFullSchemaToPostgres(
       config_json=EXCLUDED.config_json, updated_at=EXCLUDED.updated_at;`,
     [
       'primary', str(sc.brandName, 120), str(sc.brandFirst, 80), str(sc.brandAccent, 80),
-      str(sc.contactEmail, 190), str(sc.accentColor, 32), str(sc.logoUrl || '', 2000),
+      str(sc.contactEmail, 190), str(sc.accentColor, 32), str(sc.logoUrl || '', 2_000_000),
       loginDesignId, popupDesignId, Boolean(sc.announcementEnabled), str(sc.announcementText || '', 255),
       str(sc.announcementUrl || '', 2000), str(sc.heroBadge || '', 255), str(sc.heroTitle || '', 255),
       str(sc.heroSubtitle || '', 2000), str(sc.heroPrimaryCta || '', 120), str(sc.heroSecondaryCta || '', 120),
-      str(sc.heroImageUrl || '', 2000), str(sc.footerTagline || '', 2000), str(sc.footerCopyright || '', 255),
+      str(sc.heroImageUrl || '', 2_000_000), str(sc.footerTagline || '', 2000), str(sc.footerCopyright || '', 255),
       str(sc.seoDefaultTitle || '', 255), str(sc.seoDefaultDescription || '', 2000),
       Boolean(sc.forceSsl), Boolean(sc.sslUpgradeAssets), Boolean(sc.sslHstsEnabled),
       Boolean(sc.adsenseEnabled), str(sc.adsenseClientId, 64), str(sc.adsTxtContent || ''),
@@ -1832,16 +2401,57 @@ export async function syncFullSchemaToPostgres(
       ssl_hsts_enabled=EXCLUDED.ssl_hsts_enabled, updated_at=EXCLUDED.updated_at;`,
     [
       'primary', str(sc.accentColor, 32), str(sc.brandName, 120), str(sc.brandFirst, 80), str(sc.brandAccent, 80),
-      str(sc.logoUrl || '', 2000), loginDesignId, popupDesignId, Boolean(sc.announcementEnabled),
+      str(sc.logoUrl || '', 2_000_000), loginDesignId, popupDesignId, Boolean(sc.announcementEnabled),
       str(sc.announcementText || '', 255), str(sc.announcementUrl || '', 2000), str(sc.heroBadge || '', 255),
       str(sc.heroTitle || '', 255), str(sc.heroSubtitle || '', 2000), str(sc.heroPrimaryCta || '', 120),
-      str(sc.heroSecondaryCta || '', 120), str(sc.heroImageUrl || '', 2000), str(sc.footerTagline || '', 2000),
+      str(sc.heroSecondaryCta || '', 120), str(sc.heroImageUrl || '', 2_000_000), str(sc.footerTagline || '', 2000),
       str(sc.footerCopyright || '', 255), str(sc.contactEmail || '', 190), str(sc.seoDefaultTitle || '', 255),
       str(sc.seoDefaultDescription || '', 2000), Boolean(sc.forceSsl), Boolean(sc.sslUpgradeAssets),
       Boolean(sc.sslHstsEnabled), siteUpdated,
     ]
   );
   rowCounts.site_theme_design = 1;
+
+  // 2b. site_logo_settings
+  await client.query(
+    `INSERT INTO site_logo_settings (
+      id, brand_name, brand_first, brand_accent, accent_color, logo_url, favicon_url,
+      logo_image_enabled, logo_text_enabled, logo_text_position, logo_text_first_color, logo_text_accent_color,
+      logo_font_family, logo_font_size, logo_font_weight,
+      logo_tagline_enabled, logo_tagline_text, logo_tagline_color, updated_at
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+    ON CONFLICT (id) DO UPDATE SET
+      brand_name=EXCLUDED.brand_name, brand_first=EXCLUDED.brand_first, brand_accent=EXCLUDED.brand_accent,
+      accent_color=EXCLUDED.accent_color, logo_url=EXCLUDED.logo_url, favicon_url=EXCLUDED.favicon_url,
+      logo_image_enabled=EXCLUDED.logo_image_enabled, logo_text_enabled=EXCLUDED.logo_text_enabled,
+      logo_text_position=EXCLUDED.logo_text_position, logo_text_first_color=EXCLUDED.logo_text_first_color,
+      logo_text_accent_color=EXCLUDED.logo_text_accent_color, logo_font_family=EXCLUDED.logo_font_family,
+      logo_font_size=EXCLUDED.logo_font_size, logo_font_weight=EXCLUDED.logo_font_weight,
+      logo_tagline_enabled=EXCLUDED.logo_tagline_enabled, logo_tagline_text=EXCLUDED.logo_tagline_text,
+      logo_tagline_color=EXCLUDED.logo_tagline_color, updated_at=EXCLUDED.updated_at;`,
+    [
+      'primary',
+      str(sc.brandName, 120),
+      str(sc.brandFirst, 80),
+      str(sc.brandAccent, 80),
+      str(sc.accentColor, 32),
+      str(sc.logoUrl || '', 2_000_000),
+      str(sc.faviconUrl || '', 500_000),
+      sc.logoImageEnabled !== false,
+      sc.logoTextEnabled !== false,
+      str(sc.logoTextPosition || 'right', 16),
+      str(sc.logoTextFirstColor || '', 32),
+      str(sc.logoTextAccentColor || '', 32),
+      str(sc.logoFontFamily || '', 120),
+      Math.round(num(sc.logoFontSize, 20)),
+      str(sc.logoFontWeight || '800', 16),
+      Boolean(sc.logoTaglineEnabled),
+      str(sc.logoTaglineText || '', 160),
+      str(sc.logoTaglineColor || '', 32),
+      siteUpdated,
+    ]
+  );
+  rowCounts.site_logo_settings = 1;
 
   // 3. top_bar_settings
   await client.query(
@@ -2057,7 +2667,7 @@ export async function syncFullSchemaToPostgres(
         str(tpl.greeting || '', 160), str(tpl.heading || '', 255), str(tpl.bodyText || '', 4000),
         str(tpl.secondaryText || '', 2000), str(tpl.ctaLabel || '', 120), str(tpl.footerNote || '', 1000),
         str(tpl.brandColor || '#e11d48', 32), str(tpl.bgColor || '#f8fafc', 32), str(tpl.cardBgColor || '#ffffff', 32),
-        str(tpl.textColor || '#0f172a', 32), str(tpl.buttonTextColor || '#ffffff', 32), str(tpl.logoUrl || '', 2000),
+        str(tpl.textColor || '#0f172a', 32), str(tpl.buttonTextColor || '#ffffff', 32), str(tpl.logoUrl || '', 500_000),
         Math.round(num(tpl.borderRadius, 14)), Boolean(tpl.showCodeBox), str(tpl.fontFamily || 'system', 64),
         num(data.emailSettings.updatedAt, now),
       ]
@@ -2080,17 +2690,56 @@ export async function syncFullSchemaToPostgres(
   );
   rowCounts.auth_methods = 1;
 
-  // 13. users
+  // 13. users & customer_profiles
   for (const u of data.users) {
+    if (!u?.id) continue;
+    const customJson = safeJson(u.customFields && typeof u.customFields === 'object' ? u.customFields : {});
+    const uUpdated = num(u.updatedAt, num(u.createdAt, now));
     await client.query(
-      `INSERT INTO users (id, name, email, role, phone, company, notes, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-       ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, email=EXCLUDED.email, role=EXCLUDED.role,
-         phone=EXCLUDED.phone, company=EXCLUDED.company, notes=EXCLUDED.notes;`,
-      [str(u.id, 128), str(u.name, 190), str(u.email, 190), str(u.role, 32), str(u.phone || '', 64), str(u.company || '', 190), str(u.notes || '', 2000), num(u.createdAt, now)]
+      `INSERT INTO users (
+        id, name, email, role, phone, company, notes,
+        password_salt, password_hash, job_title, website, address, city, state, country, postal_code, tax_id,
+        bio, avatar_url, custom_fields_json, created_at, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+      ON CONFLICT (id) DO UPDATE SET
+        name=EXCLUDED.name, email=EXCLUDED.email, role=EXCLUDED.role, phone=EXCLUDED.phone,
+        company=EXCLUDED.company, notes=EXCLUDED.notes,
+        password_salt=COALESCE(NULLIF(EXCLUDED.password_salt, ''), users.password_salt),
+        password_hash=COALESCE(NULLIF(EXCLUDED.password_hash, ''), users.password_hash),
+        job_title=EXCLUDED.job_title, website=EXCLUDED.website, address=EXCLUDED.address,
+        city=EXCLUDED.city, state=EXCLUDED.state, country=EXCLUDED.country, postal_code=EXCLUDED.postal_code,
+        tax_id=EXCLUDED.tax_id, bio=EXCLUDED.bio, avatar_url=EXCLUDED.avatar_url,
+        custom_fields_json=EXCLUDED.custom_fields_json, updated_at=EXCLUDED.updated_at;`,
+      [
+        str(u.id, 128), str(u.name, 190), str(u.email, 190), str(u.role, 32), str(u.phone || '', 64),
+        str(u.company || '', 190), str(u.notes || '', 2000), str(u.passwordSalt || '', 128),
+        str(u.passwordHash || '', 256), str(u.jobTitle || '', 120), str(u.website || '', 255),
+        str(u.address || '', 255), str(u.city || '', 100), str(u.state || '', 100),
+        str(u.country || '', 100), str(u.postalCode || '', 32), str(u.taxId || '', 80),
+        str(u.bio || '', 4000), str(u.avatarUrl || '', 500_000), customJson, num(u.createdAt, now), uUpdated,
+      ]
+    );
+    await client.query(
+      `INSERT INTO customer_profiles (
+        user_id, email, full_name, phone, company, job_title, website, address, city, state, country,
+        postal_code, tax_id, bio, notes, avatar_url, custom_fields_json, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+      ON CONFLICT (user_id) DO UPDATE SET
+        email=EXCLUDED.email, full_name=EXCLUDED.full_name, phone=EXCLUDED.phone, company=EXCLUDED.company,
+        job_title=EXCLUDED.job_title, website=EXCLUDED.website, address=EXCLUDED.address, city=EXCLUDED.city,
+        state=EXCLUDED.state, country=EXCLUDED.country, postal_code=EXCLUDED.postal_code, tax_id=EXCLUDED.tax_id,
+        bio=EXCLUDED.bio, notes=EXCLUDED.notes, avatar_url=EXCLUDED.avatar_url,
+        custom_fields_json=EXCLUDED.custom_fields_json, updated_at=EXCLUDED.updated_at;`,
+      [
+        str(u.id, 128), str(u.email, 190), str(u.name, 190), str(u.phone || '', 64), str(u.company || '', 190),
+        str(u.jobTitle || '', 120), str(u.website || '', 255), str(u.address || '', 255), str(u.city || '', 100),
+        str(u.state || '', 100), str(u.country || '', 100), str(u.postalCode || '', 32), str(u.taxId || '', 80),
+        str(u.bio || '', 4000), str(u.notes || '', 2000), str(u.avatarUrl || '', 500_000), customJson, uUpdated,
+      ]
     );
   }
   rowCounts.users = data.users.length;
+  rowCounts.customer_profiles = data.users.length;
 
   // 14. cms_items
   for (const c of data.cmsItems) {
@@ -2301,12 +2950,192 @@ export async function syncFullSchemaToPostgres(
   }
   rowCounts.analytics_events = clickRowsPg.length;
 
+  // 26. vault_files
+  await client.query(`DELETE FROM vault_files WHERE expires_at <= $1`, [now]);
+  const vFilesPg = Array.isArray(data.vaultFiles) ? data.vaultFiles : [];
+  let syncedVaultPg = 0;
+  for (const vf of vFilesPg) {
+    if (!vf?.id || num(vf.expiresAt, 0) <= now) continue;
+    try {
+      await client.query(
+        `INSERT INTO vault_files (
+          id, owner_id, owner_email, original_name, safe_download_name, mime_type, size_bytes,
+          tool, created_at, expires_at, share_nonce, share_active, file_base64, updated_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+        ON CONFLICT (id) DO UPDATE SET
+          owner_id=EXCLUDED.owner_id, owner_email=EXCLUDED.owner_email, original_name=EXCLUDED.original_name,
+          safe_download_name=EXCLUDED.safe_download_name, mime_type=EXCLUDED.mime_type, size_bytes=EXCLUDED.size_bytes,
+          tool=EXCLUDED.tool, expires_at=EXCLUDED.expires_at, share_nonce=EXCLUDED.share_nonce,
+          share_active=EXCLUDED.share_active,
+          file_base64=COALESCE(NULLIF(EXCLUDED.file_base64, ''), vault_files.file_base64),
+          updated_at=EXCLUDED.updated_at;`,
+        [
+          str(vf.id, 128), str(vf.ownerId || '', 128), str(vf.ownerEmail || '', 190),
+          str(vf.originalName || 'file', 255), str(vf.safeDownloadName || vf.originalName || 'file', 255),
+          str(vf.mimeType || 'application/octet-stream', 128), Math.round(num(vf.size, 0)),
+          str(vf.tool || 'wallet', 64), num(vf.createdAt, now), num(vf.expiresAt, now),
+          str(vf.shareNonce || '', 128), Boolean(vf.shareActive), vf.fileBase64 ? String(vf.fileBase64) : '', now,
+        ]
+      );
+      syncedVaultPg += 1;
+    } catch (err) {
+      console.warn('[PG Sync] Skipping oversized/unwritable vault_file row:', vf.id, err instanceof Error ? err.message : err);
+    }
+  }
+  if (data.vaultSyncComplete) {
+    const activeIds = vFilesPg.filter((vf) => vf?.id && num(vf.expiresAt, 0) > now).map((vf) => str(vf.id, 128));
+    if (activeIds.length > 0) {
+      await client.query(`DELETE FROM vault_files WHERE NOT (id = ANY($1::text[]))`, [activeIds]);
+    } else {
+      await client.query(`DELETE FROM vault_files`);
+    }
+  }
+  rowCounts.vault_files = syncedVaultPg;
+
+  // 27. forum_categories, forum_tickets, forum_attachments, contact_submissions
+  const fdPg = data.forumData || {};
+  const fCatsPg = Array.isArray(fdPg.categories) ? fdPg.categories : [];
+  for (let i = 0; i < fCatsPg.length; i++) {
+    const cat = fCatsPg[i];
+    if (!cat?.id) continue;
+    await client.query(
+      `INSERT INTO forum_categories (id, name, slug, description, color, sort_order, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, slug=EXCLUDED.slug, description=EXCLUDED.description,
+         color=EXCLUDED.color, sort_order=EXCLUDED.sort_order, updated_at=EXCLUDED.updated_at;`,
+      [str(cat.id, 128), str(cat.name || cat.id, 120), str(cat.slug || cat.id, 128), str(cat.description || '', 1000), str(cat.color || 'indigo', 32), i, now]
+    );
+  }
+  rowCounts.forum_categories = fCatsPg.length;
+
+  const fTicketsPg = Array.isArray(fdPg.tickets) ? fdPg.tickets : [];
+  for (const t of fTicketsPg) {
+    if (!t?.id) continue;
+    await client.query(
+      `INSERT INTO forum_tickets (
+        id, ticket_number, category_id, title, status, priority, visibility, pinned,
+        author_id, author_name, author_email, data_json, created_at, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+      ON CONFLICT (id) DO UPDATE SET
+        ticket_number=EXCLUDED.ticket_number, category_id=EXCLUDED.category_id, title=EXCLUDED.title,
+        status=EXCLUDED.status, priority=EXCLUDED.priority, visibility=EXCLUDED.visibility,
+        pinned=EXCLUDED.pinned, author_id=EXCLUDED.author_id, author_name=EXCLUDED.author_name,
+        author_email=EXCLUDED.author_email, data_json=EXCLUDED.data_json, updated_at=EXCLUDED.updated_at;`,
+      [
+        str(t.id, 128), str(t.ticketNumber || '', 64), str(t.categoryId || '', 128), str(t.title || '', 255),
+        str(t.status || 'open', 32), str(t.priority || 'normal', 32), str(t.visibility || 'public', 32), Boolean(t.pinned),
+        str(t.authorId || '', 128), str(t.authorName || '', 190), str(t.authorEmail || '', 190), safeJson(t),
+        num(t.createdAt, now), num(t.updatedAt, now),
+      ]
+    );
+  }
+  rowCounts.forum_tickets = fTicketsPg.length;
+
+  const fAttsPg = Array.isArray(fdPg.attachments) ? fdPg.attachments : [];
+  let syncedAttPg = 0;
+  for (const att of fAttsPg) {
+    if (!att?.id) continue;
+    try {
+      await client.query(
+        `INSERT INTO forum_attachments (
+          id, ticket_id, reply_id, original_name, stored_file_name, mime_type, size_bytes,
+          sha256, scan_status, is_image, file_base64, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        ON CONFLICT (id) DO UPDATE SET
+          ticket_id=EXCLUDED.ticket_id, reply_id=EXCLUDED.reply_id, original_name=EXCLUDED.original_name,
+          stored_file_name=EXCLUDED.stored_file_name, mime_type=EXCLUDED.mime_type, size_bytes=EXCLUDED.size_bytes,
+          sha256=EXCLUDED.sha256, scan_status=EXCLUDED.scan_status, is_image=EXCLUDED.is_image,
+          file_base64=COALESCE(NULLIF(EXCLUDED.file_base64, ''), forum_attachments.file_base64);`,
+        [
+          str(att.id, 128), str(att.ticketId || '', 128), str(att.replyId || '', 128), str(att.name || 'attachment', 255),
+          str(att.storedFileName || '', 255), str(att.mimeType || 'application/octet-stream', 128), Math.round(num(att.size, 0)),
+          str(att.sha256 || '', 128), str(att.scanStatus || 'clean', 32), Boolean(att.isImage),
+          att.base64Data ? String(att.base64Data) : '', num(att.createdAt, now),
+        ]
+      );
+      syncedAttPg += 1;
+    } catch (err) {
+      console.warn('[PG Sync] Skipping oversized/unwritable forum_attachment row:', att.id, err instanceof Error ? err.message : err);
+    }
+  }
+  rowCounts.forum_attachments = syncedAttPg;
+
+  const fContactsPg = Array.isArray(fdPg.contactSubmissions) ? fdPg.contactSubmissions : [];
+  for (const c of fContactsPg) {
+    if (!c?.id) continue;
+    await client.query(
+      `INSERT INTO contact_submissions (id, name, email, phone, subject, message, status, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status;`,
+      [str(c.id, 128), str(c.name || '', 190), str(c.email || '', 190), str(c.phone || '', 64), str(c.subject || '', 255), str(c.message || '', 8000), str(c.status || 'new', 32), num(c.createdAt, now)]
+    );
+  }
+  rowCounts.contact_submissions = fContactsPg.length;
+
   return summarize(rowCounts);
 }
 
 export interface LoadedFullDbState {
   hasAnyData: boolean;
   siteConfig?: Partial<SiteConfig> & { updatedAt?: number };
+  users?: Array<{
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+    phone?: string;
+    company?: string;
+    notes?: string;
+    passwordSalt?: string;
+    passwordHash?: string;
+    jobTitle?: string;
+    website?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    country?: string;
+    postalCode?: string;
+    taxId?: string;
+    bio?: string;
+    avatarUrl?: string;
+    customFields?: Record<string, string>;
+    createdAt: number;
+    updatedAt?: number;
+  }>;
+  vaultFiles?: Array<{
+    id: string;
+    ownerId: string;
+    ownerEmail?: string;
+    originalName: string;
+    safeDownloadName: string;
+    mimeType: string;
+    size: number;
+    tool: string;
+    createdAt: number;
+    expiresAt: number;
+    shareNonce: string;
+    shareActive: boolean;
+    fileBase64?: string;
+  }>;
+  forumData?: {
+    categories?: Array<Record<string, any>>;
+    tickets?: Array<Record<string, any>>;
+    attachments?: Array<{
+      id: string;
+      ticketId: string;
+      replyId: string;
+      name: string;
+      storedFileName: string;
+      mimeType: string;
+      size: number;
+      sha256: string;
+      scanStatus: string;
+      isImage: boolean;
+      base64Data?: string;
+      createdAt: number;
+    }>;
+    contactSubmissions?: Array<Record<string, any>>;
+  };
   adsTxtEntry?: {
     adsenseEnabled: boolean;
     adsenseClientId: string;
@@ -2446,6 +3275,38 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
         forceSsl: parseBool(row.force_ssl),
         sslUpgradeAssets: parseBool(row.ssl_upgrade_assets),
         sslHstsEnabled: parseBool(row.ssl_hsts_enabled),
+        updatedAt: Math.max(num(out.siteConfig?.updatedAt, 0), num(row.updated_at, 0)),
+      };
+      out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
+  // Dedicated site_logo_settings overlay
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM site_logo_settings WHERE id = ? LIMIT 1`, ['primary'])) as any;
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (row) {
+      out.siteConfig = {
+        ...(out.siteConfig || {}),
+        brandName: row.brand_name ?? out.siteConfig?.brandName,
+        brandFirst: row.brand_first ?? out.siteConfig?.brandFirst,
+        brandAccent: row.brand_accent ?? out.siteConfig?.brandAccent,
+        accentColor: row.accent_color || out.siteConfig?.accentColor,
+        logoUrl: row.logo_url ?? out.siteConfig?.logoUrl,
+        faviconUrl: row.favicon_url ?? out.siteConfig?.faviconUrl,
+        logoImageEnabled: row.logo_image_enabled != null ? parseBool(row.logo_image_enabled) : out.siteConfig?.logoImageEnabled,
+        logoTextEnabled: row.logo_text_enabled != null ? parseBool(row.logo_text_enabled) : out.siteConfig?.logoTextEnabled,
+        logoTextPosition: (row.logo_text_position || out.siteConfig?.logoTextPosition || 'right') as any,
+        logoTextFirstColor: row.logo_text_first_color ?? out.siteConfig?.logoTextFirstColor,
+        logoTextAccentColor: row.logo_text_accent_color ?? out.siteConfig?.logoTextAccentColor,
+        logoFontFamily: row.logo_font_family ?? out.siteConfig?.logoFontFamily,
+        logoFontSize: row.logo_font_size != null ? Math.round(num(row.logo_font_size, 20)) : out.siteConfig?.logoFontSize,
+        logoFontWeight: (row.logo_font_weight || out.siteConfig?.logoFontWeight || '800') as any,
+        logoTaglineEnabled: row.logo_tagline_enabled != null ? parseBool(row.logo_tagline_enabled) : out.siteConfig?.logoTaglineEnabled,
+        logoTaglineText: row.logo_tagline_text ?? out.siteConfig?.logoTaglineText,
+        logoTaglineColor: row.logo_tagline_color ?? out.siteConfig?.logoTaglineColor,
         updatedAt: Math.max(num(out.siteConfig?.updatedAt, 0), num(row.updated_at, 0)),
       };
       out.hasAnyData = true;
@@ -2982,6 +3843,157 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
     // table may not exist yet
   }
 
+  // Dedicated users + customer_profiles
+  try {
+    const profileMap = new Map<string, any>();
+    try {
+      const [pRows] = (await conn.execute(`SELECT * FROM customer_profiles`)) as any;
+      if (Array.isArray(pRows)) {
+        for (const pr of pRows) {
+          if (pr?.user_id) profileMap.set(String(pr.user_id), pr);
+        }
+      }
+    } catch {
+      // customer_profiles may not exist on legacy DB
+    }
+    const [uRows] = (await conn.execute(`SELECT * FROM users`)) as any;
+    if (Array.isArray(uRows) && uRows.length > 0) {
+      out.users = uRows.map((u: any) => {
+        const p = profileMap.get(String(u.id));
+        const customFields = safeParseJson<Record<string, string>>(
+          p?.custom_fields_json || u.custom_fields_json,
+          {}
+        );
+        return {
+          id: String(u.id),
+          name: String(p?.full_name || u.name || ''),
+          email: String(u.email || p?.email || ''),
+          role: String(u.role || 'customer'),
+          phone: String(p?.phone ?? u.phone ?? ''),
+          company: String(p?.company ?? u.company ?? ''),
+          notes: String(p?.notes ?? u.notes ?? ''),
+          passwordSalt: String(u.password_salt || ''),
+          passwordHash: String(u.password_hash || ''),
+          jobTitle: String(p?.job_title ?? u.job_title ?? ''),
+          website: String(p?.website ?? u.website ?? ''),
+          address: String(p?.address ?? u.address ?? ''),
+          city: String(p?.city ?? u.city ?? ''),
+          state: String(p?.state ?? u.state ?? ''),
+          country: String(p?.country ?? u.country ?? ''),
+          postalCode: String(p?.postal_code ?? u.postal_code ?? ''),
+          taxId: String(p?.tax_id ?? u.tax_id ?? ''),
+          bio: String(p?.bio ?? u.bio ?? ''),
+          avatarUrl: String(p?.avatar_url ?? u.avatar_url ?? ''),
+          customFields: customFields && typeof customFields === 'object' ? customFields : {},
+          createdAt: num(u.created_at, 0),
+          updatedAt: Math.max(num(u.updated_at, 0), num(p?.updated_at, 0)),
+        };
+      });
+      out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
+  // Dedicated vault_files (active non-expired files)
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM vault_files WHERE expires_at > ?`, [Date.now()])) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      out.vaultFiles = rows.map((r: any) => ({
+        id: String(r.id),
+        ownerId: String(r.owner_id || ''),
+        ownerEmail: String(r.owner_email || ''),
+        originalName: String(r.original_name || 'file'),
+        safeDownloadName: String(r.safe_download_name || r.original_name || 'file'),
+        mimeType: String(r.mime_type || 'application/octet-stream'),
+        size: Math.round(num(r.size_bytes, 0)),
+        tool: String(r.tool || 'wallet'),
+        createdAt: num(r.created_at, 0),
+        expiresAt: num(r.expires_at, 0),
+        shareNonce: String(r.share_nonce || ''),
+        shareActive: parseBool(r.share_active),
+        fileBase64: r.file_base64 ? String(r.file_base64) : undefined,
+      }));
+      out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
+  // Dedicated forum_categories, forum_tickets, forum_attachments, contact_submissions
+  const forumState: NonNullable<LoadedFullDbState['forumData']> = {};
+  let hasForumData = false;
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM forum_categories ORDER BY sort_order ASC`)) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      forumState.categories = rows.map((r: any) => ({
+        id: String(r.id),
+        name: String(r.name || r.id),
+        slug: String(r.slug || r.id),
+        description: String(r.description || ''),
+        color: String(r.color || 'indigo'),
+      }));
+      hasForumData = true;
+    }
+  } catch {
+    // skip
+  }
+  try {
+    const [rows] = (await conn.execute(`SELECT data_json FROM forum_tickets ORDER BY updated_at DESC`)) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      forumState.tickets = rows
+        .map((r: any) => safeParseJson<Record<string, any> | null>(r.data_json, null))
+        .filter(Boolean) as Array<Record<string, any>>;
+      if (forumState.tickets.length > 0) hasForumData = true;
+    }
+  } catch {
+    // skip
+  }
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM forum_attachments`)) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      forumState.attachments = rows.map((r: any) => ({
+        id: String(r.id),
+        ticketId: String(r.ticket_id || ''),
+        replyId: String(r.reply_id || ''),
+        name: String(r.original_name || 'attachment'),
+        storedFileName: String(r.stored_file_name || ''),
+        mimeType: String(r.mime_type || 'application/octet-stream'),
+        size: Math.round(num(r.size_bytes, 0)),
+        sha256: String(r.sha256 || ''),
+        scanStatus: String(r.scan_status || 'clean'),
+        isImage: parseBool(r.is_image),
+        base64Data: r.file_base64 ? String(r.file_base64) : undefined,
+        createdAt: num(r.created_at, 0),
+      }));
+      hasForumData = true;
+    }
+  } catch {
+    // skip
+  }
+  try {
+    const [rows] = (await conn.execute(`SELECT * FROM contact_submissions ORDER BY created_at DESC LIMIT 200`)) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      forumState.contactSubmissions = rows.map((r: any) => ({
+        id: String(r.id),
+        name: String(r.name || ''),
+        email: String(r.email || ''),
+        phone: String(r.phone || ''),
+        subject: String(r.subject || ''),
+        message: String(r.message || ''),
+        status: String(r.status || 'new'),
+        createdAt: num(r.created_at, 0),
+      }));
+      hasForumData = true;
+    }
+  } catch {
+    // skip
+  }
+  if (hasForumData) {
+    out.forumData = forumState;
+    out.hasAnyData = true;
+  }
+
   return out;
 }
 
@@ -3042,6 +4054,38 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
         forceSsl: parseBool(row.force_ssl),
         sslUpgradeAssets: parseBool(row.ssl_upgrade_assets),
         sslHstsEnabled: parseBool(row.ssl_hsts_enabled),
+        updatedAt: Math.max(num(out.siteConfig?.updatedAt, 0), num(row.updated_at, 0)),
+      };
+      out.hasAnyData = true;
+    }
+  } catch {
+    // skip
+  }
+
+  // Dedicated site_logo_settings overlay
+  try {
+    const r = await client.query(`SELECT * FROM site_logo_settings WHERE id = $1 LIMIT 1`, ['primary']);
+    const row = r.rows[0];
+    if (row) {
+      out.siteConfig = {
+        ...(out.siteConfig || {}),
+        brandName: row.brand_name ?? out.siteConfig?.brandName,
+        brandFirst: row.brand_first ?? out.siteConfig?.brandFirst,
+        brandAccent: row.brand_accent ?? out.siteConfig?.brandAccent,
+        accentColor: row.accent_color || out.siteConfig?.accentColor,
+        logoUrl: row.logo_url ?? out.siteConfig?.logoUrl,
+        faviconUrl: row.favicon_url ?? out.siteConfig?.faviconUrl,
+        logoImageEnabled: row.logo_image_enabled != null ? parseBool(row.logo_image_enabled) : out.siteConfig?.logoImageEnabled,
+        logoTextEnabled: row.logo_text_enabled != null ? parseBool(row.logo_text_enabled) : out.siteConfig?.logoTextEnabled,
+        logoTextPosition: (row.logo_text_position || out.siteConfig?.logoTextPosition || 'right') as any,
+        logoTextFirstColor: row.logo_text_first_color ?? out.siteConfig?.logoTextFirstColor,
+        logoTextAccentColor: row.logo_text_accent_color ?? out.siteConfig?.logoTextAccentColor,
+        logoFontFamily: row.logo_font_family ?? out.siteConfig?.logoFontFamily,
+        logoFontSize: row.logo_font_size != null ? Math.round(num(row.logo_font_size, 20)) : out.siteConfig?.logoFontSize,
+        logoFontWeight: (row.logo_font_weight || out.siteConfig?.logoFontWeight || '800') as any,
+        logoTaglineEnabled: row.logo_tagline_enabled != null ? parseBool(row.logo_tagline_enabled) : out.siteConfig?.logoTaglineEnabled,
+        logoTaglineText: row.logo_tagline_text ?? out.siteConfig?.logoTaglineText,
+        logoTaglineColor: row.logo_tagline_color ?? out.siteConfig?.logoTaglineColor,
         updatedAt: Math.max(num(out.siteConfig?.updatedAt, 0), num(row.updated_at, 0)),
       };
       out.hasAnyData = true;
@@ -3569,6 +4613,155 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
     }
   } catch {
     // skip
+  }
+
+  // Dedicated users + customer_profiles
+  try {
+    const profileMap = new Map<string, any>();
+    try {
+      const pr = await client.query(`SELECT * FROM customer_profiles`);
+      for (const row of pr.rows) {
+        if (row?.user_id) profileMap.set(String(row.user_id), row);
+      }
+    } catch {
+      // skip
+    }
+    const ur = await client.query(`SELECT * FROM users`);
+    if (ur.rows.length > 0) {
+      out.users = ur.rows.map((u: any) => {
+        const p = profileMap.get(String(u.id));
+        const customFields = safeParseJson<Record<string, string>>(
+          p?.custom_fields_json || u.custom_fields_json,
+          {}
+        );
+        return {
+          id: String(u.id),
+          name: String(p?.full_name || u.name || ''),
+          email: String(u.email || p?.email || ''),
+          role: String(u.role || 'customer'),
+          phone: String(p?.phone ?? u.phone ?? ''),
+          company: String(p?.company ?? u.company ?? ''),
+          notes: String(p?.notes ?? u.notes ?? ''),
+          passwordSalt: String(u.password_salt || ''),
+          passwordHash: String(u.password_hash || ''),
+          jobTitle: String(p?.job_title ?? u.job_title ?? ''),
+          website: String(p?.website ?? u.website ?? ''),
+          address: String(p?.address ?? u.address ?? ''),
+          city: String(p?.city ?? u.city ?? ''),
+          state: String(p?.state ?? u.state ?? ''),
+          country: String(p?.country ?? u.country ?? ''),
+          postalCode: String(p?.postal_code ?? u.postal_code ?? ''),
+          taxId: String(p?.tax_id ?? u.tax_id ?? ''),
+          bio: String(p?.bio ?? u.bio ?? ''),
+          avatarUrl: String(p?.avatar_url ?? u.avatar_url ?? ''),
+          customFields: customFields && typeof customFields === 'object' ? customFields : {},
+          createdAt: num(u.created_at, 0),
+          updatedAt: Math.max(num(u.updated_at, 0), num(p?.updated_at, 0)),
+        };
+      });
+      out.hasAnyData = true;
+    }
+  } catch {
+    // skip
+  }
+
+  // Dedicated vault_files
+  try {
+    const r = await client.query(`SELECT * FROM vault_files WHERE expires_at > $1`, [Date.now()]);
+    if (r.rows.length > 0) {
+      out.vaultFiles = r.rows.map((row: any) => ({
+        id: String(row.id),
+        ownerId: String(row.owner_id || ''),
+        ownerEmail: String(row.owner_email || ''),
+        originalName: String(row.original_name || 'file'),
+        safeDownloadName: String(row.safe_download_name || row.original_name || 'file'),
+        mimeType: String(row.mime_type || 'application/octet-stream'),
+        size: Math.round(num(row.size_bytes, 0)),
+        tool: String(row.tool || 'wallet'),
+        createdAt: num(row.created_at, 0),
+        expiresAt: num(row.expires_at, 0),
+        shareNonce: String(row.share_nonce || ''),
+        shareActive: parseBool(row.share_active),
+        fileBase64: row.file_base64 ? String(row.file_base64) : undefined,
+      }));
+      out.hasAnyData = true;
+    }
+  } catch {
+    // skip
+  }
+
+  // Dedicated forum_categories, forum_tickets, forum_attachments, contact_submissions
+  const forumStatePg: NonNullable<LoadedFullDbState['forumData']> = {};
+  let hasForumPg = false;
+  try {
+    const r = await client.query(`SELECT * FROM forum_categories ORDER BY sort_order ASC`);
+    if (r.rows.length > 0) {
+      forumStatePg.categories = r.rows.map((row: any) => ({
+        id: String(row.id),
+        name: String(row.name || row.id),
+        slug: String(row.slug || row.id),
+        description: String(row.description || ''),
+        color: String(row.color || 'indigo'),
+      }));
+      hasForumPg = true;
+    }
+  } catch {
+    // skip
+  }
+  try {
+    const r = await client.query(`SELECT data_json FROM forum_tickets ORDER BY updated_at DESC`);
+    if (r.rows.length > 0) {
+      forumStatePg.tickets = r.rows
+        .map((row: any) => safeParseJson<Record<string, any> | null>(row.data_json, null))
+        .filter(Boolean) as Array<Record<string, any>>;
+      if (forumStatePg.tickets.length > 0) hasForumPg = true;
+    }
+  } catch {
+    // skip
+  }
+  try {
+    const r = await client.query(`SELECT * FROM forum_attachments`);
+    if (r.rows.length > 0) {
+      forumStatePg.attachments = r.rows.map((row: any) => ({
+        id: String(row.id),
+        ticketId: String(row.ticket_id || ''),
+        replyId: String(row.reply_id || ''),
+        name: String(row.original_name || 'attachment'),
+        storedFileName: String(row.stored_file_name || ''),
+        mimeType: String(row.mime_type || 'application/octet-stream'),
+        size: Math.round(num(row.size_bytes, 0)),
+        sha256: String(row.sha256 || ''),
+        scanStatus: String(row.scan_status || 'clean'),
+        isImage: parseBool(row.is_image),
+        base64Data: row.file_base64 ? String(row.file_base64) : undefined,
+        createdAt: num(row.created_at, 0),
+      }));
+      hasForumPg = true;
+    }
+  } catch {
+    // skip
+  }
+  try {
+    const r = await client.query(`SELECT * FROM contact_submissions ORDER BY created_at DESC LIMIT 200`);
+    if (r.rows.length > 0) {
+      forumStatePg.contactSubmissions = r.rows.map((row: any) => ({
+        id: String(row.id),
+        name: String(row.name || ''),
+        email: String(row.email || ''),
+        phone: String(row.phone || ''),
+        subject: String(row.subject || ''),
+        message: String(row.message || ''),
+        status: String(row.status || 'new'),
+        createdAt: num(row.created_at, 0),
+      }));
+      hasForumPg = true;
+    }
+  } catch {
+    // skip
+  }
+  if (hasForumPg) {
+    out.forumData = forumStatePg;
+    out.hasAnyData = true;
   }
 
   return out;

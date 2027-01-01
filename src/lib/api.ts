@@ -156,6 +156,41 @@ export async function apiLogout(token?: string | null): Promise<void> {
   }).catch(() => undefined);
 }
 
+export interface CustomerProfilePatch {
+  name?: string;
+  phone?: string;
+  company?: string;
+  jobTitle?: string;
+  website?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
+  taxId?: string;
+  bio?: string;
+  avatarUrl?: string;
+  customFields?: Record<string, string>;
+}
+
+export async function apiUpdateMyProfile(
+  token: string,
+  patch: CustomerProfilePatch
+): Promise<AuthUser> {
+  const res = await fetch('/api/auth/profile', {
+    method: 'PUT',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Could not update profile.');
+  return data.user as AuthUser;
+}
+
 export async function apiFetchVaultFiles(token: string): Promise<{ files: VaultFile[]; serverTime: number }> {
   const res = await fetch('/api/vault/files', {
     headers: { Authorization: `Bearer ${token}` },

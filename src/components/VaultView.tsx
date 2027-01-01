@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Download, Trash2, Share2, Lock, RefreshCw, FolderOpen } from 'lucide-react';
-import { apiDeleteVaultFile, apiDownloadVaultFile, formatBytes, formatCountdown } from '../lib/api';
+import { Clock, Download, Trash2, Share2, Lock, RefreshCw, FolderOpen, UserCog, Plus, X, Check } from 'lucide-react';
+import {
+  apiDeleteVaultFile,
+  apiDownloadVaultFile,
+  apiUpdateMyProfile,
+  formatBytes,
+  formatCountdown,
+} from '../lib/api';
 import type { AuthUser, VaultFile } from '../types';
 
 interface VaultViewProps {
@@ -12,6 +18,7 @@ interface VaultViewProps {
   onRequireLogin: () => void;
   onShareFile: (file: VaultFile) => void;
   onGoToTool: (tool: 'pdf-editor' | 'word-studio' | 'converter') => void;
+  onUserUpdated?: (user: AuthUser) => void;
 }
 
 export const VaultView: React.FC<VaultViewProps> = ({
@@ -23,11 +30,52 @@ export const VaultView: React.FC<VaultViewProps> = ({
   onRequireLogin,
   onShareFile,
   onGoToTool,
+  onUserUpdated,
 }) => {
   const [now, setNow] = useState(Date.now());
   const [confirmDelete, setConfirmDelete] = useState<VaultFile | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const [profileForm, setProfileForm] = useState({
+    name: '',
+    phone: '',
+    company: '',
+    jobTitle: '',
+    website: '',
+    taxId: '',
+    address: '',
+    city: '',
+    state: '',
+    country: '',
+    postalCode: '',
+    bio: '',
+    customFieldsRows: [] as Array<{ key: string; value: string }>,
+  });
+
+  useEffect(() => {
+    if (!user) return;
+    setProfileForm({
+      name: user.name || '',
+      phone: user.phone || '',
+      company: user.company || '',
+      jobTitle: user.jobTitle || '',
+      website: user.website || '',
+      taxId: user.taxId || '',
+      address: user.address || '',
+      city: user.city || '',
+      state: user.state || '',
+      country: user.country || '',
+      postalCode: user.postalCode || '',
+      bio: user.bio || '',
+      customFieldsRows: Object.entries(user.customFields || {}).map(([key, value]) => ({
+        key,
+        value: String(value ?? ''),
+      })),
+    });
+  }, [user]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -58,6 +106,42 @@ export const VaultView: React.FC<VaultViewProps> = ({
   }
 
   const activeFiles = files.filter((f) => f.expiresAt > now);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileSaving(true);
+    setError(null);
+    setProfileNotice(null);
+    const customFields: Record<string, string> = {};
+    for (const row of profileForm.customFieldsRows) {
+      const k = row.key.trim();
+      if (k) customFields[k] = row.value.trim();
+    }
+    try {
+      const updated = await apiUpdateMyProfile(token, {
+        name: profileForm.name,
+        phone: profileForm.phone,
+        company: profileForm.company,
+        jobTitle: profileForm.jobTitle,
+        website: profileForm.website,
+        taxId: profileForm.taxId,
+        address: profileForm.address,
+        city: profileForm.city,
+        state: profileForm.state,
+        country: profileForm.country,
+        postalCode: profileForm.postalCode,
+        bio: profileForm.bio,
+        customFields,
+      });
+      onUserUpdated?.(updated);
+      setProfileNotice('Profile saved to database.');
+      setProfileOpen(false);
+    } catch (err: any) {
+      setError(err?.message || 'Could not save your profile.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
 
   const handleDownload = async (file: VaultFile) => {
     setBusyId(file.id);
@@ -98,16 +182,36 @@ export const VaultView: React.FC<VaultViewProps> = ({
             Signed in as <span className="font-medium text-slate-800 dark:text-slate-200">{user.email}</span> · Server automatically purges every file 30 days after upload.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onRefresh}
-          disabled={loading}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setProfileNotice(null);
+              setProfileOpen(true);
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+          >
+            <UserCog className="w-3.5 h-3.5" />
+            My Profile Details
+          </button>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </div>
+
+      {profileNotice && (
+        <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-sm text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+          <Check className="w-4 h-4 shrink-0" />
+          {profileNotice}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-700 dark:text-rose-300">
@@ -262,6 +366,243 @@ export const VaultView: React.FC<VaultViewProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {profileOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveProfile}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  My Profile &amp; Custom Details
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  All profile fields and custom details are saved directly to the database.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium">Full Name</span>
+                <input
+                  type="text"
+                  required
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, name: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Phone</span>
+                <input
+                  type="text"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, phone: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium">Company</span>
+                <input
+                  type="text"
+                  value={profileForm.company}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, company: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Job Title</span>
+                <input
+                  type="text"
+                  value={profileForm.jobTitle}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, jobTitle: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Tax / GST / VAT ID</span>
+                <input
+                  type="text"
+                  value={profileForm.taxId}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, taxId: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="font-medium">Website</span>
+                <input
+                  type="text"
+                  placeholder="https://..."
+                  value={profileForm.website}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, website: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Street Address</span>
+                <input
+                  type="text"
+                  value={profileForm.address}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, address: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <label className="space-y-1">
+                <span className="font-medium">City</span>
+                <input
+                  type="text"
+                  value={profileForm.city}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, city: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">State</span>
+                <input
+                  type="text"
+                  value={profileForm.state}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, state: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Country</span>
+                <input
+                  type="text"
+                  value={profileForm.country}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, country: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-medium">Postal Code</span>
+                <input
+                  type="text"
+                  value={profileForm.postalCode}
+                  onChange={(e) => setProfileForm((f) => ({ ...f, postalCode: e.target.value }))}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="font-medium">Bio / Notes</span>
+              <textarea
+                rows={2}
+                value={profileForm.bio}
+                onChange={(e) => setProfileForm((f) => ({ ...f, bio: e.target.value }))}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+              />
+            </label>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">
+                  Custom Profile Fields
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setProfileForm((f) => ({
+                      ...f,
+                      customFieldsRows: [...f.customFieldsRows, { key: '', value: '' }],
+                    }))
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-medium cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" /> Add Custom Field
+                </button>
+              </div>
+              {profileForm.customFieldsRows.length === 0 ? (
+                <div className="text-[11px] text-slate-500">
+                  Add any custom details you want kept in your account profile.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {profileForm.customFieldsRows.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="Field label"
+                        value={row.key}
+                        onChange={(e) =>
+                          setProfileForm((f) => ({
+                            ...f,
+                            customFieldsRows: f.customFieldsRows.map((r, i) =>
+                              i === idx ? { ...r, key: e.target.value } : r
+                            ),
+                          }))
+                        }
+                        className="w-2/5 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Value"
+                        value={row.value}
+                        onChange={(e) =>
+                          setProfileForm((f) => ({
+                            ...f,
+                            customFieldsRows: f.customFieldsRows.map((r, i) =>
+                              i === idx ? { ...r, value: e.target.value } : r
+                            ),
+                          }))
+                        }
+                        className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProfileForm((f) => ({
+                            ...f,
+                            customFieldsRows: f.customFieldsRows.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="Remove field"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setProfileOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={profileSaving}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-60"
+              >
+                {profileSaving ? 'Saving...' : 'Save Profile'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
