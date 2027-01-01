@@ -48,7 +48,7 @@ import { AdminPhpExportPanel } from './AdminPhpExportPanel';
 import { AdminBackupRestoreFailoverPanel } from './AdminBackupRestoreFailoverPanel';
 import { LogoCropModal } from './LogoCropModal';
 import { BrandLogo, type LogoTextPosition } from './BrandLogo';
-import { optimizeLogoFile, formatBytesCompact } from '../lib/logoOptimizer';
+import { optimizeLogoFile, optimizeFaviconFile, formatBytesCompact } from '../lib/logoOptimizer';
 import { AdminContactPanel } from './AdminContactPanel';
 import { AdminForumPanel } from './AdminForumPanel';
 import { getAllSeoRoutes } from '../data/routes';
@@ -515,16 +515,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
+  const isSupportedImageFile = (file: File) =>
+    file.type.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp|avif|svg|ico|tiff?)$/i.test(file.name);
+
   const handleImageUpload = async (file: File, target: 'logoUrl' | 'heroImageUrl') => {
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
-      flash('Upload a PNG, JPG, WEBP, or GIF raster image.', 'err');
+    if (!isSupportedImageFile(file)) {
+      flash('Please select an image file.', 'err');
       return;
     }
     if (target === 'logoUrl') {
-      if (file.size > 10 * 1024 * 1024) {
-        flash('Logo image must be under 10 MB.', 'err');
-        return;
-      }
       setLogoOptimizing(true);
       try {
         const result = await optimizeLogoFile(file);
@@ -533,10 +533,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           result.savedPercent > 0 ? `, saved ${result.savedPercent}%` : '';
         const summary = `${result.width}×${result.height}px · ${result.format.toUpperCase()} · ${formatBytesCompact(result.outputBytes)}${savedNote}`;
         setLogoMeta(summary);
-        flash(`Logo auto-resized & compressed (${summary}). Click Save Changes to publish.`);
+        flash(`Logo auto-compressed & fitted (${summary}). Click Save Changes to publish.`);
       } catch (err) {
         flash(
-          err instanceof Error ? err.message : 'Failed to optimize logo image.',
+          err instanceof Error ? err.message : 'Failed to process logo image.',
           'err'
         );
       } finally {
@@ -544,48 +544,42 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       }
       return;
     }
-    const maxBytes = 320 * 1024;
-    if (file.size > maxBytes) {
-      flash('Image must be under 320 KB. Resize it first in Image Resizer.', 'err');
-      return;
+    try {
+      const result = await optimizeLogoFile(file, {
+        maxWidth: 1600,
+        maxHeight: 900,
+        targetBytes: 240 * 1024,
+        trimPadding: false,
+      });
+      setDraft((d) => ({ ...d, [target]: result.dataUrl }));
+      const savedNote =
+        result.savedPercent > 0 ? `, saved ${result.savedPercent}%` : '';
+      flash(
+        `Hero image auto-compressed (${result.width}×${result.height}px · ${formatBytesCompact(result.outputBytes)}${savedNote}). Click Save Changes to publish.`
+      );
+    } catch (err) {
+      flash(
+        err instanceof Error ? err.message : 'Failed to process hero image.',
+        'err'
+      );
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setDraft((d) => ({ ...d, [target]: reader.result as string }));
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
-  const handleFaviconUpload = (file: File) => {
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
-      flash('Upload a PNG, JPG, WEBP, or GIF icon image.', 'err');
+  const handleFaviconUpload = async (file: File) => {
+    if (!isSupportedImageFile(file)) {
+      flash('Please select an image file for the website icon.', 'err');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') return;
-      const img = new Image();
-      img.onload = () => {
-        const size = 128;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-        const scale = Math.min(size / img.naturalWidth, size / img.naturalHeight);
-        const w = Math.round(img.naturalWidth * scale);
-        const h = Math.round(img.naturalHeight * scale);
-        ctx.drawImage(img, Math.round((size - w) / 2), Math.round((size - h) / 2), w, h);
-        setDraft((d) => ({ ...d, faviconUrl: canvas.toDataURL('image/png') }));
-        flash('Website icon auto-resized to 128×128 PNG. Click Save Changes to publish.');
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+    try {
+      const dataUrl = await optimizeFaviconFile(file);
+      setDraft((d) => ({ ...d, faviconUrl: dataUrl }));
+      flash('Website icon auto-resized & compressed (128×128 PNG). Click Save Changes to publish.');
+    } catch (err) {
+      flash(
+        err instanceof Error ? err.message : 'Failed to process website icon.',
+        'err'
+      );
+    }
   };
 
   const handleParseAdSnippet = () => {
@@ -1421,7 +1415,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     <input
                       ref={logoInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      accept="image/*"
                       className="hidden"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -1652,11 +1646,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     <input
                       ref={faviconInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      accept="image/*"
                       className="hidden"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
-                        if (f) handleFaviconUpload(f);
+                        if (f) void handleFaviconUpload(f);
                         e.target.value = '';
                       }}
                     />
@@ -1853,11 +1847,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   <input
                     ref={heroInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/*"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) handleImageUpload(f, 'heroImageUrl');
+                      if (f) void handleImageUpload(f, 'heroImageUrl');
                       e.target.value = '';
                     }}
                   />
