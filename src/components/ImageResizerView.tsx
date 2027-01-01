@@ -10,18 +10,24 @@ import {
   AlertCircle,
   ImagePlus,
   Trash2,
+  CheckCircle2,
+  Info,
 } from 'lucide-react';
 import {
   bundleFilesAsZip,
+  compressImageToTargetKb,
   loadImageFromSrc,
   pixelsToUnit,
   resizeImageToBlob,
   safeUuid,
   unitToPixels,
   type ResizeUnit,
+  type TargetKbFormat,
 } from '../lib/imageEngine';
 import { formatBytes } from '../lib/api';
 import sampleProductUrl from '../assets/images/sample_studio_product_1798136820771.jpg';
+
+type ResizeMode = 'dimensions' | 'kb' | 'dual';
 
 interface ResizerItem {
   id: string;
@@ -29,6 +35,17 @@ interface ResizerItem {
   src: string;
   naturalW: number;
   naturalH: number;
+  originalBytes: number;
+}
+
+interface PreviewMeta {
+  width: number;
+  height: number;
+  bytes: number;
+  formatLabel: string;
+  qualityUsed?: number;
+  hitTarget?: boolean;
+  resizedFallback?: boolean;
 }
 
 interface ImageResizerViewProps {
@@ -51,12 +68,22 @@ const PRESETS: Array<{ label: string; w: number; h: number; unit: ResizeUnit; dp
   { label: '4K UHD (3840×2160 px)', w: 3840, h: 2160, unit: 'px', dpi: 96 },
 ];
 
+const KB_PRESETS: Array<{ label: string; kb: number }> = [
+  { label: '20 KB', kb: 20 },
+  { label: '50 KB', kb: 50 },
+  { label: '100 KB', kb: 100 },
+  { label: '200 KB', kb: 200 },
+  { label: '500 KB', kb: 500 },
+  { label: '1 MB', kb: 1024 },
+];
+
 export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
   onAttachToPdf,
   onProtectedExport,
 }) => {
   const [items, setItems] = useState<ResizerItem[]>([]);
   const [activeId, setActiveId] = useState<string>('');
+  const [mode, setMode] = useState<ResizeMode>('dimensions');
   const [unit, setUnit] = useState<ResizeUnit>('cm');
   const [dpi, setDpi] = useState(300);
   const [widthVal, setWidthVal] = useState(10);
@@ -66,11 +93,17 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
   const [keepRatio, setKeepRatio] = useState(true);
   const [format, setFormat] = useState<'image/png' | 'image/jpeg' | 'image/webp'>('image/png');
   const [quality, setQuality] = useState(0.92);
+
+  // Target KB & Dual controls
+  const [targetKb, setTargetKb] = useState(100);
+  const [targetKbDraft, setTargetKbDraft] = useState('100');
+  const [kbFormat, setKbFormat] = useState<TargetKbFormat>('auto');
+
   const [busy, setBusy] = useState(false);
   const [loadingSample, setLoadingSample] = useState(true);
   const [previewMode, setPreviewMode] = useState<'resized' | 'original'>('resized');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewBytes, setPreviewBytes] = useState<number | null>(null);
+  const [previewMeta, setPreviewMeta] = useState<PreviewMeta | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -88,8 +121,14 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
   useEffect(() => {
     let alive = true;
     setLoadingSample(true);
-    loadImageFromSrc(sampleProductUrl)
-      .then((img) => {
+    Promise.all([
+      loadImageFromSrc(sampleProductUrl),
+      fetch(sampleProductUrl)
+        .then((r) => r.blob())
+        .then((b) => b.size)
+        .catch(() => 0),
+    ])
+      .then(([img, byteSize]) => {
         if (!alive) return;
         const entry: ResizerItem = {
           id: 'sample-resize',
@@ -97,6 +136,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
           src: sampleProductUrl,
           naturalW: img.naturalWidth,
           naturalH: img.naturalHeight,
+          originalBytes: byteSize,
         };
         setItems([entry]);
         setActiveId(entry.id);
@@ -108,7 +148,11 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
       })
       .catch((err: unknown) => {
         if (!alive) return;
-        setError(err instanceof Error ? err.message : 'Could not load the sample image. Upload an image to preview.');
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load the sample image. Upload an image to preview.'
+        );
       })
       .finally(() => {
         if (alive) setLoadingSample(false);
@@ -120,12 +164,18 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
 
   const targetPxW = activeItem ? unitToPixels(widthVal, unit, dpi, activeItem.naturalW) : 0;
   const targetPxH = activeItem ? unitToPixels(heightVal, unit, dpi, activeItem.naturalH) : 0;
+  const safeTargetKb = Math.max(5, Math.min(50000, Number.isFinite(targetKb) ? targetKb : 100));
 
-  // Generate live resized preview matching exact target aspect ratio, format & quality
+  // Generate live preview matching the active mode (Dimensions / KB / Dual)
   useEffect(() => {
-    if (!activeItem || targetPxW <= 0 || targetPxH <= 0) {
+    if (!activeItem) {
       setPreviewUrl(null);
-      setPreviewBytes(null);
+      setPreviewMeta(null);
+      return;
+    }
+    if (mode !== 'kb' && (targetPxW <= 0 || targetPxH <= 0)) {
+      setPreviewUrl(null);
+      setPreviewMeta(null);
       return;
     }
 
@@ -135,32 +185,79 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
       try {
         const img = await loadImageFromSrc(activeItem.src);
         if (cancelled) return;
-        // Scale preview canvas to at most 960px on its longest side so previews stay instant even for 4K/print sizes
+
+        if (mode === 'kb') {
+          const res = await compressImageToTargetKb(img, {
+            targetKb: safeTargetKb,
+            format: kbFormat,
+            allowDimensionFallback: true,
+          });
+          if (cancelled) return;
+          setPreviewUrl(res.dataUrl);
+          setPreviewMeta({
+            width: res.width,
+            height: res.height,
+            bytes: res.blob.size,
+            formatLabel: res.formatUsed === 'image/webp' ? 'WEBP' : 'JPG',
+            qualityUsed: res.qualityUsed,
+            hitTarget: res.hitTarget,
+            resizedFallback: res.resizedFallback,
+          });
+          return;
+        }
+
+        if (mode === 'dual') {
+          const res = await compressImageToTargetKb(img, {
+            targetKb: safeTargetKb,
+            targetW: targetPxW,
+            targetH: targetPxH,
+            format: kbFormat,
+            allowDimensionFallback: false,
+          });
+          if (cancelled) return;
+          setPreviewUrl(res.dataUrl);
+          setPreviewMeta({
+            width: res.width,
+            height: res.height,
+            bytes: res.blob.size,
+            formatLabel: res.formatUsed === 'image/webp' ? 'WEBP' : 'JPG',
+            qualityUsed: res.qualityUsed,
+            hitTarget: res.hitTarget,
+            resizedFallback: false,
+          });
+          return;
+        }
+
+        // Dimensions mode
         const maxPreviewSide = 960;
         const scale = Math.min(1, maxPreviewSide / Math.max(targetPxW, targetPxH));
         const pw = Math.max(1, Math.round(targetPxW * scale));
         const ph = Math.max(1, Math.round(targetPxH * scale));
         const out = await resizeImageToBlob(img, pw, ph, format, quality);
         if (cancelled) return;
-        setPreviewUrl(out.dataUrl);
-        // Scale byte estimate to full target pixel area when preview was downscaled
         const areaRatio = scale < 1 ? (targetPxW * targetPxH) / Math.max(1, pw * ph) : 1;
-        setPreviewBytes(Math.max(1024, Math.round(out.blob.size * areaRatio)));
+        setPreviewUrl(out.dataUrl);
+        setPreviewMeta({
+          width: targetPxW,
+          height: targetPxH,
+          bytes: Math.max(1024, Math.round(out.blob.size * areaRatio)),
+          formatLabel: format === 'image/jpeg' ? 'JPG' : format === 'image/webp' ? 'WEBP' : 'PNG',
+        });
       } catch {
         if (!cancelled) {
           setPreviewUrl(activeItem.src);
-          setPreviewBytes(null);
+          setPreviewMeta(null);
         }
       } finally {
         if (!cancelled) setPreviewBusy(false);
       }
-    }, 120);
+    }, mode === 'dimensions' ? 120 : 220);
 
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeItem, targetPxW, targetPxH, format, quality]);
+  }, [activeItem, mode, targetPxW, targetPxH, format, quality, safeTargetKb, kbFormat]);
 
   const switchUnit = (nextUnit: ResizeUnit) => {
     if (!activeItem) {
@@ -181,7 +278,10 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
     setWidthVal(parsed);
     if (keepRatio && activeItem) {
       const pxW = unitToPixels(parsed, unit, dpi, activeItem.naturalW);
-      const pxH = Math.max(1, Math.round(pxW * (activeItem.naturalH / Math.max(1, activeItem.naturalW))));
+      const pxH = Math.max(
+        1,
+        Math.round(pxW * (activeItem.naturalH / Math.max(1, activeItem.naturalW)))
+      );
       const nextH = pixelsToUnit(pxH, unit, dpi, activeItem.naturalH);
       setHeightVal(nextH);
       setHeightDraft(String(nextH));
@@ -195,11 +295,21 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
     setHeightVal(parsed);
     if (keepRatio && activeItem) {
       const pxH = unitToPixels(parsed, unit, dpi, activeItem.naturalH);
-      const pxW = Math.max(1, Math.round(pxH * (activeItem.naturalW / Math.max(1, activeItem.naturalH))));
+      const pxW = Math.max(
+        1,
+        Math.round(pxH * (activeItem.naturalW / Math.max(1, activeItem.naturalH)))
+      );
       const nextW = pixelsToUnit(pxW, unit, dpi, activeItem.naturalW);
       setWidthVal(nextW);
       setWidthDraft(String(nextW));
     }
+  };
+
+  const handleTargetKbInput = (raw: string) => {
+    setTargetKbDraft(raw);
+    const parsed = Number(raw);
+    if (!raw.trim() || !Number.isFinite(parsed) || parsed < 5) return;
+    setTargetKb(Math.min(50000, Math.round(parsed)));
   };
 
   const handleUpload = async (fileList: FileList | File[]) => {
@@ -227,6 +337,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
           src,
           naturalW: img.naturalWidth,
           naturalH: img.naturalHeight,
+          originalBytes: f.size,
         });
       }
       setItems((prev) => [...loaded, ...prev]);
@@ -258,48 +369,123 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
     });
   };
 
-  const runExport = async (mode: 'download' | 'share', attachOnly = false) => {
+  const renderOutputForItem = async (
+    item: ResizerItem
+  ): Promise<{ blob: Blob; dataUrl: string; filename: string; mime: string }> => {
+    const img = await loadImageFromSrc(item.src);
+    const stem = item.name.replace(/\.[^.]+$/, '');
+
+    if (mode === 'kb') {
+      const out = await compressImageToTargetKb(img, {
+        targetKb: safeTargetKb,
+        format: kbFormat,
+        allowDimensionFallback: true,
+      });
+      const ext = out.formatUsed === 'image/webp' ? 'webp' : 'jpg';
+      const kbTag = Math.max(1, Math.round(out.blob.size / 1024));
+      return {
+        blob: out.blob,
+        dataUrl: out.dataUrl,
+        filename: `${stem}_${kbTag}kb.${ext}`,
+        mime: out.formatUsed,
+      };
+    }
+
+    if (mode === 'dual') {
+      const w = unitToPixels(widthVal, unit, dpi, item.naturalW);
+      const h = keepRatio
+        ? Math.max(1, Math.round(w * (item.naturalH / Math.max(1, item.naturalW))))
+        : unitToPixels(heightVal, unit, dpi, item.naturalH);
+      const out = await compressImageToTargetKb(img, {
+        targetKb: safeTargetKb,
+        targetW: w,
+        targetH: h,
+        format: kbFormat,
+        allowDimensionFallback: false,
+      });
+      const ext = out.formatUsed === 'image/webp' ? 'webp' : 'jpg';
+      const kbTag = Math.max(1, Math.round(out.blob.size / 1024));
+      return {
+        blob: out.blob,
+        dataUrl: out.dataUrl,
+        filename: `${stem}_${w}x${h}_${kbTag}kb.${ext}`,
+        mime: out.formatUsed,
+      };
+    }
+
+    const w = unitToPixels(widthVal, unit, dpi, item.naturalW);
+    const h = keepRatio
+      ? Math.max(1, Math.round(w * (item.naturalH / Math.max(1, item.naturalW))))
+      : unitToPixels(heightVal, unit, dpi, item.naturalH);
+    const ext = format === 'image/jpeg' ? 'jpg' : format === 'image/webp' ? 'webp' : 'png';
+    const out = await resizeImageToBlob(img, w, h, format, quality);
+    return {
+      blob: out.blob,
+      dataUrl: out.dataUrl,
+      filename: `${stem}_${w}x${h}px.${ext}`,
+      mime: format,
+    };
+  };
+
+  const runExport = async (exportMode: 'download' | 'share', attachOnly = false) => {
     if (!activeItem) return;
     setBusy(true);
     setError(null);
     try {
-      const ext = format === 'image/jpeg' ? 'jpg' : format === 'image/webp' ? 'webp' : 'png';
       if (attachOnly) {
-        const img = await loadImageFromSrc(activeItem.src);
-        const out = await resizeImageToBlob(img, targetPxW, targetPxH, format, quality);
-        onAttachToPdf(out.dataUrl, `${activeItem.name.replace(/\.[^.]+$/, '')}_${targetPxW}x${targetPxH}.${ext}`);
+        const out = await renderOutputForItem(activeItem);
+        onAttachToPdf(out.dataUrl, out.filename);
         return;
       }
 
-      if (items.length === 1 || mode === 'share') {
-        const img = await loadImageFromSrc(activeItem.src);
-        const out = await resizeImageToBlob(img, targetPxW, targetPxH, format, quality);
-        const name = `${activeItem.name.replace(/\.[^.]+$/, '')}_${targetPxW}x${targetPxH}px.${ext}`;
-        await onProtectedExport(out.blob, name, format, 'image-resizer', mode);
+      if (items.length === 1 || exportMode === 'share') {
+        const out = await renderOutputForItem(activeItem);
+        await onProtectedExport(out.blob, out.filename, out.mime, 'image-resizer', exportMode);
       } else {
         const entries = await Promise.all(
           items.map(async (it) => {
-            const img = await loadImageFromSrc(it.src);
-            const w = unitToPixels(widthVal, unit, dpi, it.naturalW);
-            const h = keepRatio
-              ? Math.max(1, Math.round(w * (it.naturalH / Math.max(1, it.naturalW))))
-              : unitToPixels(heightVal, unit, dpi, it.naturalH);
-            const out = await resizeImageToBlob(img, w, h, format, quality);
-            return { name: `${it.name.replace(/\.[^.]+$/, '')}_${w}x${h}px.${ext}`, blob: out.blob };
+            const out = await renderOutputForItem(it);
+            return { name: out.filename, blob: out.blob };
           })
         );
         const zip = await bundleFilesAsZip(entries);
-        await onProtectedExport(zip, 'resized_images.zip', 'application/zip', 'image-resizer', 'download');
+        await onProtectedExport(
+          zip,
+          mode === 'kb'
+            ? 'compressed_images.zip'
+            : mode === 'dual'
+              ? 'resized_compressed_images.zip'
+              : 'resized_images.zip',
+          'application/zip',
+          'image-resizer',
+          'download'
+        );
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Resize export failed. Please try smaller dimensions.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Resize export failed. Please try smaller dimensions or a larger KB target.'
+      );
     } finally {
       setBusy(false);
     }
   };
 
-  const extLabel = format === 'image/jpeg' ? 'JPG' : format === 'image/webp' ? 'WEBP' : 'PNG';
+  const savedPercent =
+    activeItem && activeItem.originalBytes > 0 && previewMeta
+      ? Math.round((1 - previewMeta.bytes / activeItem.originalBytes) * 100)
+      : null;
+
   const shownSrc = previewMode === 'original' ? activeItem?.src : previewUrl || activeItem?.src;
+  const showDimensionsControls = mode === 'dimensions' || mode === 'dual';
+  const showKbControls = mode === 'kb' || mode === 'dual';
+
+  const outputLabel = previewMeta
+    ? `${previewMeta.width} × ${previewMeta.height} px · ${previewMeta.formatLabel} · ${formatBytes(
+        previewMeta.bytes
+      )}`
+    : `${targetPxW} × ${targetPxH} px`;
 
   return (
     <div
@@ -324,7 +510,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
               Precision image resizer
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Resize images accurately by pixels, centimeters, inches, millimeters, or percentage with custom print DPI and live preview.
+              Resize by width and height, reduce directly to a target KB size, or combine both in Dual mode with maximum visual sharpness.
             </p>
           </div>
           <div>
@@ -342,7 +528,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5" />
               Upload images
@@ -367,166 +553,348 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Controls */}
           <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-5">
+            {/* Mode Switcher */}
             <div className="space-y-2">
-              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">Measurement unit</div>
-              <div className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
-                {(['px', 'cm', 'in', 'mm', '%'] as ResizeUnit[]).map((u) => (
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Resize mode
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                {(
+                  [
+                    { id: 'dimensions', label: 'Size (W×H)' },
+                    { id: 'kb', label: 'Reduce KB' },
+                    { id: 'dual', label: 'Dual: KB+W×H' },
+                  ] as const
+                ).map((m) => (
                   <button
-                    key={u}
+                    key={m.id}
                     type="button"
-                    onClick={() => switchUnit(u)}
-                    className={`py-1.5 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
-                      unit === u
+                    onClick={() => setMode(m.id)}
+                    className={`py-1.5 px-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      mode === m.id
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
-                    {u}
+                    {m.label}
                   </button>
                 ))}
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                {mode === 'dimensions' &&
+                  'Set exact width & height using multi-pass high-quality scaling.'}
+                {mode === 'kb' &&
+                  'Keep original dimensions and optimize to fit your target KB at the highest possible quality.'}
+                {mode === 'dual' &&
+                  'Hit both exact width × height AND your target KB ceiling together without sacrificing sharpness.'}
+              </p>
             </div>
 
-            <div className="grid grid-cols-12 gap-3 items-end">
-              <label className="col-span-5 space-y-1">
-                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Width ({unit})
-                </span>
-                <input
-                  type="number"
-                  step={unit === 'px' ? 1 : 0.1}
-                  min={0.1}
-                  value={widthDraft}
-                  onChange={(e) => handleWidthInput(e.target.value)}
-                  onBlur={() => setWidthDraft(String(widthVal))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                />
-              </label>
-
-              <div className="col-span-2 flex justify-center pb-1">
-                <button
-                  type="button"
-                  onClick={() => setKeepRatio((k) => !k)}
-                  className={`p-2 rounded-lg border transition-colors cursor-pointer ${
-                    keepRatio
-                      ? 'border-rose-300 bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-500'
-                  }`}
-                  title={keepRatio ? 'Aspect ratio locked' : 'Aspect ratio unlocked'}
-                >
-                  {keepRatio ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
-                </button>
-              </div>
-
-              <label className="col-span-5 space-y-1">
-                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Height ({unit})
-                </span>
-                <input
-                  type="number"
-                  step={unit === 'px' ? 1 : 0.1}
-                  min={0.1}
-                  value={heightDraft}
-                  onChange={(e) => handleHeightInput(e.target.value)}
-                  onBlur={() => setHeightDraft(String(heightVal))}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <label className="space-y-1">
-                <span className="block font-medium text-slate-700 dark:text-slate-300">Resolution (DPI)</span>
-                <select
-                  value={dpi}
-                  onChange={(e) => setDpi(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
-                >
-                  <option value={72}>72 DPI (Screen)</option>
-                  <option value={96}>96 DPI (Web)</option>
-                  <option value={150}>150 DPI (Draft print)</option>
-                  <option value={300}>300 DPI (High print)</option>
-                </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="block font-medium text-slate-700 dark:text-slate-300">Output format</span>
-                <select
-                  value={format}
-                  onChange={(e) => setFormat(e.target.value as 'image/png' | 'image/jpeg' | 'image/webp')}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
-                >
-                  <option value="image/png">PNG (Lossless)</option>
-                  <option value="image/jpeg">JPG (Compact)</option>
-                  <option value="image/webp">WEBP (Modern)</option>
-                </select>
-              </label>
-            </div>
-
-            {format !== 'image/png' && (
-              <div className="space-y-1.5 text-xs">
-                <div className="flex justify-between">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Quality</span>
-                  <span className="font-mono tabular-nums text-slate-500">{Math.round(quality * 100)}%</span>
+            {/* Target KB Section (KB & Dual modes) */}
+            {showKbControls && (
+              <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <div className="grid grid-cols-12 gap-3 items-end">
+                  <label className="col-span-6 space-y-1">
+                    <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Max file size (KB)
+                    </span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={50000}
+                      step={5}
+                      value={targetKbDraft}
+                      onChange={(e) => handleTargetKbInput(e.target.value)}
+                      onBlur={() => setTargetKbDraft(String(safeTargetKb))}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </label>
+                  <label className="col-span-6 space-y-1">
+                    <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Output format
+                    </span>
+                    <select
+                      value={kbFormat}
+                      onChange={(e) => setKbFormat(e.target.value as TargetKbFormat)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    >
+                      <option value="auto">Auto (Best Quality)</option>
+                      <option value="image/webp">WEBP (Sharpest)</option>
+                      <option value="image/jpeg">JPG (Universal)</option>
+                    </select>
+                  </label>
                 </div>
-                <input
-                  type="range"
-                  min={0.3}
-                  max={1}
-                  step={0.02}
-                  value={quality}
-                  onChange={(e) => setQuality(Number(e.target.value))}
-                  className="w-full accent-rose-600"
-                />
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  {KB_PRESETS.map((p) => {
+                    const active = safeTargetKb === p.kb;
+                    return (
+                      <button
+                        key={p.kb}
+                        type="button"
+                        onClick={() => {
+                          setTargetKb(p.kb);
+                          setTargetKbDraft(String(p.kb));
+                        }}
+                        className={`py-1.5 rounded-md border text-[11px] font-mono tabular-nums font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            {/* Quick Physical & Pixel Presets */}
-            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">Quick presets</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => {
-                      setKeepRatio(false);
-                      setUnit(p.unit);
-                      setDpi(p.dpi);
-                      setDims(p.w, p.h);
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-left text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer truncate"
-                  >
-                    {p.label}
-                  </button>
-                ))}
+            {/* Dimensions Section (Dimensions & Dual modes) */}
+            {showDimensionsControls && (
+              <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Measurement unit
+                  </div>
+                  <div className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                    {(['px', 'cm', 'in', 'mm', '%'] as ResizeUnit[]).map((u) => (
+                      <button
+                        key={u}
+                        type="button"
+                        onClick={() => switchUnit(u)}
+                        className={`py-1.5 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
+                          unit === u
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {u}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-12 gap-3 items-end">
+                  <label className="col-span-5 space-y-1">
+                    <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Width ({unit})
+                    </span>
+                    <input
+                      type="number"
+                      step={unit === 'px' ? 1 : 0.1}
+                      min={0.1}
+                      value={widthDraft}
+                      onChange={(e) => handleWidthInput(e.target.value)}
+                      onBlur={() => setWidthDraft(String(widthVal))}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </label>
+
+                  <div className="col-span-2 flex justify-center pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setKeepRatio((k) => !k)}
+                      className={`p-2 rounded-lg border transition-colors cursor-pointer ${
+                        keepRatio
+                          ? 'border-rose-300 bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                      }`}
+                      title={keepRatio ? 'Aspect ratio locked' : 'Aspect ratio unlocked'}
+                    >
+                      {keepRatio ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  <label className="col-span-5 space-y-1">
+                    <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Height ({unit})
+                    </span>
+                    <input
+                      type="number"
+                      step={unit === 'px' ? 1 : 0.1}
+                      min={0.1}
+                      value={heightDraft}
+                      onChange={(e) => handleHeightInput(e.target.value)}
+                      onBlur={() => setHeightDraft(String(heightVal))}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <label className={`space-y-1 ${mode === 'dual' ? 'col-span-2' : ''}`}>
+                    <span className="block font-medium text-slate-700 dark:text-slate-300">
+                      Resolution (DPI)
+                    </span>
+                    <select
+                      value={dpi}
+                      onChange={(e) => setDpi(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-slate-900 dark:text-slate-100"
+                    >
+                      <option value={72}>72 DPI (Screen)</option>
+                      <option value={96}>96 DPI (Web)</option>
+                      <option value={150}>150 DPI (Draft print)</option>
+                      <option value={300}>300 DPI (High print)</option>
+                    </select>
+                  </label>
+
+                  {mode === 'dimensions' && (
+                    <label className="space-y-1">
+                      <span className="block font-medium text-slate-700 dark:text-slate-300">
+                        Output format
+                      </span>
+                      <select
+                        value={format}
+                        onChange={(e) =>
+                          setFormat(e.target.value as 'image/png' | 'image/jpeg' | 'image/webp')
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      >
+                        <option value="image/png">PNG (Lossless)</option>
+                        <option value="image/jpeg">JPG (Compact)</option>
+                        <option value="image/webp">WEBP (Modern)</option>
+                      </select>
+                    </label>
+                  )}
+                </div>
+
+                {mode === 'dimensions' && format !== 'image/png' && (
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex justify-between">
+                      <span className="font-medium text-slate-700 dark:text-slate-300">
+                        Quality
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-500">
+                        {Math.round(quality * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={1}
+                      step={0.02}
+                      value={quality}
+                      onChange={(e) => setQuality(Number(e.target.value))}
+                      className="w-full accent-rose-600"
+                    />
+                  </div>
+                )}
+
+                {/* Quick Physical & Pixel Presets */}
+                <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Quick size presets
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {PRESETS.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => {
+                          setKeepRatio(false);
+                          setUnit(p.unit);
+                          setDpi(p.dpi);
+                          setDims(p.w, p.h);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-left text-[11px] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer truncate"
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Live Math Readout */}
             {activeItem && (
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-3.5 text-xs space-y-1 font-mono tabular-nums">
-                <div className="flex justify-between text-slate-500 dark:text-slate-400">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 p-3.5 text-xs space-y-1.5 font-mono tabular-nums">
+                <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
                   <span>Original</span>
-                  <span>
+                  <span className="text-right">
                     {activeItem.naturalW} &times; {activeItem.naturalH} px
+                    {activeItem.originalBytes > 0
+                      ? ` · ${formatBytes(activeItem.originalBytes)}`
+                      : ''}
                   </span>
                 </div>
-                <div className="flex justify-between text-slate-900 dark:text-slate-100 font-semibold">
-                  <span>Target pixels</span>
-                  <span>
-                    {targetPxW} &times; {targetPxH} px ({extLabel})
-                  </span>
+                <div className="flex justify-between gap-2 text-slate-900 dark:text-slate-100 font-semibold">
+                  <span>Output</span>
+                  <span className="text-right">{outputLabel}</span>
                 </div>
-                <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                  <span>Print size @ {dpi} DPI</span>
-                  <span>
-                    {pixelsToUnit(targetPxW, 'cm', dpi, activeItem.naturalW)} &times;{' '}
-                    {pixelsToUnit(targetPxH, 'cm', dpi, activeItem.naturalH)} cm ·{' '}
-                    {pixelsToUnit(targetPxW, 'in', dpi, activeItem.naturalW)} &times;{' '}
-                    {pixelsToUnit(targetPxH, 'in', dpi, activeItem.naturalH)} in
-                  </span>
-                </div>
+                {showKbControls && previewMeta?.qualityUsed !== undefined && (
+                  <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
+                    <span>Optimized quality</span>
+                    <span className="text-right">
+                      {Math.round(previewMeta.qualityUsed * 100)}%
+                      {savedPercent !== null && savedPercent > 0
+                        ? ` · -${savedPercent}% smaller`
+                        : ''}
+                    </span>
+                  </div>
+                )}
+                {showDimensionsControls && (
+                  <div className="flex justify-between gap-2 text-slate-500 dark:text-slate-400">
+                    <span>Print @ {dpi} DPI</span>
+                    <span className="text-right">
+                      {pixelsToUnit(targetPxW, 'cm', dpi, activeItem.naturalW)} &times;{' '}
+                      {pixelsToUnit(targetPxH, 'cm', dpi, activeItem.naturalH)} cm
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Optimization Status Note for KB & Dual Modes */}
+            {showKbControls && previewMeta && (
+              <div
+                className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-[11px] leading-relaxed ${
+                  previewMeta.hitTarget
+                    ? previewMeta.resizedFallback
+                      ? 'border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                      : 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                    : 'border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                {previewMeta.hitTarget && !previewMeta.resizedFallback ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                ) : (
+                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                )}
+                <span>
+                  {previewMeta.hitTarget && !previewMeta.resizedFallback && (
+                    <>
+                      Hit your {safeTargetKb} KB target at exact{' '}
+                      <strong className="font-mono">
+                        {previewMeta.width}×{previewMeta.height} px
+                      </strong>{' '}
+                      with{' '}
+                      <strong className="font-mono">
+                        {Math.round((previewMeta.qualityUsed ?? 0.9) * 100)}%
+                      </strong>{' '}
+                      {previewMeta.formatLabel} quality.
+                    </>
+                  )}
+                  {previewMeta.hitTarget && previewMeta.resizedFallback && (
+                    <>
+                      Target {safeTargetKb} KB was very small for the original resolution, so dimensions were gently stepped down to{' '}
+                      <strong className="font-mono">
+                        {previewMeta.width}×{previewMeta.height} px
+                      </strong>{' '}
+                      to preserve sharpness.
+                    </>
+                  )}
+                  {!previewMeta.hitTarget && (
+                    <>
+                      Exact{' '}
+                      <strong className="font-mono">
+                        {previewMeta.width}×{previewMeta.height} px
+                      </strong>{' '}
+                      reached {formatBytes(previewMeta.bytes)} at minimum quality. Lower the width/height or raise the KB limit for sharper output.
+                    </>
+                  )}
+                </span>
               </div>
             )}
           </div>
@@ -536,7 +904,9 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
             {activeItem ? (
               <div
                 className={`rounded-2xl border bg-white dark:bg-slate-900 overflow-hidden transition-colors ${
-                  dragOver ? 'border-rose-500 ring-2 ring-rose-500/30' : 'border-slate-200 dark:border-slate-800'
+                  dragOver
+                    ? 'border-rose-500 ring-2 ring-rose-500/30'
+                    : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
                 <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -546,10 +916,12 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
                     </div>
                     <div className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                       {previewMode === 'original'
-                        ? `Original · ${activeItem.naturalW} × ${activeItem.naturalH} px`
-                        : `Preview · ${targetPxW} × ${targetPxH} px · ${extLabel}${
-                            previewBytes ? ` · ~${formatBytes(previewBytes)}` : ''
-                          }`}
+                        ? `Original · ${activeItem.naturalW} × ${activeItem.naturalH} px${
+                            activeItem.originalBytes > 0
+                              ? ` · ${formatBytes(activeItem.originalBytes)}`
+                              : ''
+                          }`
+                        : `Preview · ${outputLabel}`}
                     </div>
                   </div>
                   <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
@@ -562,7 +934,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
                           : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      Resized preview
+                      Result preview
                     </button>
                     <button
                       type="button"
@@ -589,7 +961,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
                   {previewBusy && previewMode === 'resized' && (
                     <div className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 shadow-xs">
                       <Loader2 className="w-3 h-3 animate-spin text-rose-600" />
-                      Updating preview
+                      Optimizing
                     </div>
                   )}
                 </div>
@@ -599,7 +971,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
                     type="button"
                     onClick={() => void runExport('download', true)}
                     disabled={busy}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
                   >
                     Attach to PDF Editor
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -609,7 +981,7 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
                       type="button"
                       onClick={() => void runExport('share')}
                       disabled={busy}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       Save to Drive
@@ -618,10 +990,20 @@ export const ImageResizerView: React.FC<ImageResizerViewProps> = ({
                       type="button"
                       onClick={() => void runExport('download')}
                       disabled={busy}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                     >
-                      {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                      {items.length > 1 ? `Download ZIP (${items.length})` : 'Download resized'}
+                      {busy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      {items.length > 1
+                        ? `Download ZIP (${items.length})`
+                        : mode === 'kb'
+                          ? 'Download reduced'
+                          : mode === 'dual'
+                            ? 'Download optimized'
+                            : 'Download resized'}
                     </button>
                   </div>
                 </div>

@@ -17,6 +17,7 @@ import {
   type MonetizationCatalogResponse,
 } from '../lib/monetizationApi';
 import { DEFAULT_CURRENCIES, formatMoney } from '../data/currencies';
+import { PAYMENT_GATEWAYS, getGatewayById } from '../data/paymentGateways';
 import type {
   AppTab,
   AuthUser,
@@ -26,7 +27,13 @@ import type {
 } from '../types';
 
 export interface CartItem {
-  kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
+  kind:
+    | 'plan'
+    | 'product'
+    | 'product_subscription'
+    | 'single_unlock'
+    | 'multi_file_pack'
+    | 'high_compression_unlock';
   refId: string;
   name: string;
   unitPrice: number;
@@ -711,18 +718,64 @@ export const StoreView: React.FC<StoreViewProps> = ({
                         className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                       />
                     </label>
-                    <label className="block space-y-1">
-                      <span className="font-medium">Payment Method</span>
+                    <label className="block space-y-1 sm:col-span-2">
+                      <span className="font-medium">Payment Gateway (India &amp; International)</span>
                       <select
                         value={paymentMethod}
                         onChange={(e) => setPaymentMethod(e.target.value as PaymentMethodId)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
                       >
-                        <option value="card">Card</option>
-                        <option value="upi">UPI / Instant Transfer</option>
-                        <option value="paypal">PayPal</option>
-                        <option value="bank_transfer">Bank Transfer</option>
+                        <optgroup label="Indian Payment Gateways">
+                          {PAYMENT_GATEWAYS.filter(
+                            (g) =>
+                              g.region === 'indian' &&
+                              (!catalog.rules.enabledPaymentGateways?.length ||
+                                catalog.rules.enabledPaymentGateways.includes(g.id))
+                          ).map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name} ({g.currencies})
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="International / Foreign Gateways">
+                          {PAYMENT_GATEWAYS.filter(
+                            (g) =>
+                              g.region === 'international' &&
+                              (!catalog.rules.enabledPaymentGateways?.length ||
+                                catalog.rules.enabledPaymentGateways.includes(g.id))
+                          ).map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name} ({g.currencies})
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Direct Transfer &amp; Cards">
+                          {PAYMENT_GATEWAYS.filter(
+                            (g) =>
+                              g.region === 'direct' &&
+                              (!catalog.rules.enabledPaymentGateways?.length ||
+                                catalog.rules.enabledPaymentGateways.includes(g.id))
+                          ).map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.name} ({g.currencies})
+                            </option>
+                          ))}
+                        </optgroup>
                       </select>
+                      {(() => {
+                        const meta = getGatewayById(paymentMethod);
+                        return meta ? (
+                          <div className="mt-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="text-slate-600 dark:text-slate-300">
+                              <strong className="text-slate-900 dark:text-slate-100">{meta.name}:</strong>{' '}
+                              {meta.description}
+                            </span>
+                            <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
+                              {meta.badge}
+                            </span>
+                          </div>
+                        ) : null;
+                      })()}
                     </label>
                   </div>
                   <label className="block space-y-1">

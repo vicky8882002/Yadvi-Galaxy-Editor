@@ -1134,11 +1134,11 @@ export const PdfEditorView: React.FC<PdfEditorViewProps> = ({
             onClick={() => {
               void buildAndStorePdfAtsSnapshot('pdf-editor');
             }}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/70 text-xs font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap"
+            className="ats-shiny-btn hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap"
             title="Check this PDF's ATS rank in a new tab"
           >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            {checkingAts ? 'Checking...' : 'Check ATS Rank'}
+            <ShieldCheck className="w-3.5 h-3.5 relative z-10" />
+            <span className="relative z-10">{checkingAts ? 'Checking...' : 'Check Free ATS'}</span>
           </a>
 
           <button

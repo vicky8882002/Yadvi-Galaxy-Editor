@@ -35,11 +35,21 @@ import {
   LayoutTemplate,
   Database,
   BarChart3,
+  SlidersHorizontal,
+  LogOut,
+  ChevronRight,
+  LifeBuoy,
+  Crop,
+  Globe,
 } from 'lucide-react';
 import { AdminAuthEmailPanels } from './AdminAuthEmailPanels';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
 import { AdminPhpExportPanel } from './AdminPhpExportPanel';
 import { AdminBackupRestoreFailoverPanel } from './AdminBackupRestoreFailoverPanel';
+import { LogoCropModal } from './LogoCropModal';
+import { AdminContactPanel } from './AdminContactPanel';
+import { AdminForumPanel } from './AdminForumPanel';
+import { getAllSeoRoutes } from '../data/routes';
 import { AdminMenuBuilderPanel } from './AdminMenuBuilderPanel';
 import { AdminCmsPanel } from './AdminCmsPanel';
 import { AdminToolSlugsPanel } from './AdminToolSlugsPanel';
@@ -101,7 +111,9 @@ type AdminSection =
   | 'email-designer'
   | 'login-designs'
   | 'php-export'
-  | 'backups-failover';
+  | 'backups-failover'
+  | 'contact-form'
+  | 'forum-tickets';
 
 const ADMIN_SECTION_STORAGE_KEY = 'yadvi-galaxy-admin-section';
 const ADMIN_AUTO_REFRESH_KEY = 'yadvi-galaxy-admin-auto-refresh';
@@ -127,6 +139,8 @@ const VALID_ADMIN_SECTIONS = new Set<AdminSection>([
   'login-designs',
   'php-export',
   'backups-failover',
+  'contact-form',
+  'forum-tickets',
 ]);
 
 function readInitialAdminSection(): AdminSection {
@@ -183,9 +197,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [status, setStatus] = useState<AdminStatusResponse | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [adminLeftDrawerOpen, setAdminLeftDrawerOpen] = useState(false);
+  const [adminRightDrawerOpen, setAdminRightDrawerOpen] = useState(false);
+  const [logoCropSrc, setLogoCropSrc] = useState<{ src: string; name: string } | null>(null);
+  const [selectedSeoPath, setSelectedSeoPath] = useState('/');
+  const faviconInputRef = useRef<HTMLInputElement>(null);
 
   const setSection = useCallback((next: AdminSection) => {
     setSectionState(next);
+    setAdminLeftDrawerOpen(false);
     try {
       window.localStorage.setItem(ADMIN_SECTION_STORAGE_KEY, next);
       const url = new URL(window.location.href);
@@ -195,6 +215,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       // ignore history/storage errors
     }
   }, []);
+
+  useEffect(() => {
+    if (!adminLeftDrawerOpen && !adminRightDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAdminLeftDrawerOpen(false);
+        setAdminRightDrawerOpen(false);
+      }
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [adminLeftDrawerOpen, adminRightDrawerOpen]);
 
   useEffect(() => {
     // Ensure the URL reflects the persisted section on refresh so bookmarking/reloading preserves it
@@ -423,15 +460,55 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       flash('Upload a PNG, JPG, WEBP, or GIF raster image.', 'err');
       return;
     }
-    if (file.size > 320 * 1024) {
-      flash('Image must be under 320 KB. Resize it first in Image Resizer.', 'err');
+    const maxBytes = target === 'logoUrl' ? 2 * 1024 * 1024 : 320 * 1024;
+    if (file.size > maxBytes) {
+      flash(
+        target === 'logoUrl'
+          ? 'Logo image must be under 2 MB.'
+          : 'Image must be under 320 KB. Resize it first in Image Resizer.',
+        'err'
+      );
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setDraft((d) => ({ ...d, [target]: reader.result as string }));
+        if (target === 'logoUrl') {
+          setLogoCropSrc({ src: reader.result, name: file.name });
+        } else {
+          setDraft((d) => ({ ...d, [target]: reader.result as string }));
+        }
       }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFaviconUpload = (file: File) => {
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      flash('Upload a PNG, JPG, WEBP, or GIF icon image.', 'err');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onload = () => {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        const scale = Math.min(size / img.naturalWidth, size / img.naturalHeight);
+        const w = Math.round(img.naturalWidth * scale);
+        const h = Math.round(img.naturalHeight * scale);
+        ctx.drawImage(img, Math.round((size - w) / 2), Math.round((size - h) / 2), w, h);
+        setDraft((d) => ({ ...d, faviconUrl: canvas.toDataURL('image/png') }));
+        flash('Website icon auto-resized to 128×128 PNG. Click Save Changes to publish.');
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
   };
@@ -700,6 +777,8 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       badge: cmsItems.filter((it) => it.type === 'page').length,
     },
     { id: 'footer-seo', label: 'Footer & SEO', icon: FileCode2 },
+    { id: 'contact-form', label: 'Contact Form', icon: Mail },
+    { id: 'forum-tickets', label: 'Forum & Tickets', icon: LifeBuoy },
     { id: 'ads', label: 'Google Ads & ads.txt', icon: Megaphone, badge: stats?.enabledAds || 0 },
     { id: 'popups', label: 'Top Bar & Popups (200)', icon: LayoutTemplate, badge: 200 },
     { id: 'ecommerce', label: 'Store, Plans & Quotas', icon: ShoppingBag },
@@ -747,10 +826,262 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     );
   });
 
+  const activeNavLabel = navItems.find((n) => n.id === section)?.label || 'Dashboard';
+
   return (
     <div className="min-h-[calc(100vh-64px)] flex flex-col lg:flex-row bg-slate-100 dark:bg-slate-950">
-      {/* Classic WordPress-style dark backend sidebar */}
-      <aside className="w-full lg:w-64 shrink-0 bg-slate-900 text-slate-200 border-b lg:border-b-0 lg:border-r border-slate-800 flex flex-col">
+      {/* Mobile / Tablet Sticky Admin App Bar with Left & Right Drawer Triggers */}
+      <div className="lg:hidden sticky top-14 md:top-16 z-30 h-14 px-3 bg-slate-900 text-white border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            setAdminRightDrawerOpen(false);
+            setAdminLeftDrawerOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold cursor-pointer shrink-0 active:scale-95 transition-all"
+          aria-label="Open admin menu"
+        >
+          <MenuIconLucide className="w-4 h-4" />
+          <span>Menu</span>
+        </button>
+
+        <div className="min-w-0 text-center flex-1 px-1">
+          <div className="text-xs font-bold text-white truncate">{activeNavLabel}</div>
+          <div className="text-[10px] text-slate-400 truncate">{siteConfig.brandName} Admin</div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAdminLeftDrawerOpen(false);
+            setAdminRightDrawerOpen(true);
+          }}
+          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold cursor-pointer shrink-0 active:scale-95 transition-all"
+          aria-label="Open admin controls"
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+          <span>Tools</span>
+        </button>
+      </div>
+
+      {/* Mobile Left Slide-Over Admin Navigation Drawer */}
+      {adminLeftDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin navigation drawer"
+        >
+          <div
+            className="app-drawer-backdrop fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
+            onClick={() => setAdminLeftDrawerOpen(false)}
+          />
+          <aside className="app-drawer-left relative z-10 w-[min(86vw,300px)] h-[100dvh] bg-slate-900 text-slate-200 border-r border-slate-800 shadow-2xl flex flex-col pt-safe">
+            <div className="h-14 px-4 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-white truncate">{siteConfig.brandName}</div>
+                <div className="text-[10px] text-slate-400">Admin Navigation</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminLeftDrawerOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                aria-label="Close admin menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto p-2.5 space-y-1" aria-label="Admin mobile menu">
+              {navItems.map((it) => {
+                const Icon = it.icon;
+                const active = section === it.id;
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => setSection(it.id)}
+                    className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-rose-600 text-white'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{it.label}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      {typeof it.badge === 'number' && it.badge > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono text-[10px] tabular-nums ${
+                            active ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {it.badge}
+                        </span>
+                      )}
+                      <ChevronRight className="w-3.5 h-3.5 opacity-45" />
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="shrink-0 p-3.5 pb-safe border-t border-slate-800 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminLeftDrawerOpen(false);
+                  onBackToSite();
+                }}
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                View live site
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Mobile Right Slide-Over Admin Controls & Profile Drawer */}
+      {adminRightDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin controls drawer"
+        >
+          <div
+            className="app-drawer-backdrop fixed inset-0 bg-slate-950/60 backdrop-blur-[2px]"
+            onClick={() => setAdminRightDrawerOpen(false)}
+          />
+          <aside className="app-drawer-right relative z-10 w-[min(82vw,290px)] h-[100dvh] bg-slate-900 text-slate-200 border-l border-slate-800 shadow-2xl flex flex-col pt-safe">
+            <div className="h-14 px-4 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-sm font-bold text-white">Admin Controls</span>
+              <button
+                type="button"
+                onClick={() => setAdminRightDrawerOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                aria-label="Close admin controls"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+              <div className="rounded-xl bg-slate-800/80 border border-slate-700/70 p-3 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-rose-600 text-white text-sm font-bold flex items-center justify-center shrink-0">
+                  {(user?.name?.trim()[0] || 'A').toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white truncate">
+                    {user?.name || 'Admin'}
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">{user?.email}</div>
+                </div>
+              </div>
+
+              {(section === 'branding' ||
+                section === 'footer-seo' ||
+                section === 'ads' ||
+                section === 'popups') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminRightDrawerOpen(false);
+                    handleSaveSettings();
+                  }}
+                  disabled={busy}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-4 h-4" />
+                  Save Changes
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminRightDrawerOpen(false);
+                  void loadAllAdminData(true);
+                }}
+                disabled={busy}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
+                Manual Refresh
+              </button>
+
+              <label
+                className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-medium cursor-pointer select-none ${
+                  autoRefreshEnabled
+                    ? 'border-emerald-700 bg-emerald-950/50 text-emerald-300'
+                    : 'border-slate-700 bg-slate-800/70 text-slate-300'
+                }`}
+              >
+                <span>Auto-Refresh (1h)</span>
+                <input
+                  type="checkbox"
+                  checked={autoRefreshEnabled}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setAutoRefreshEnabled(next);
+                    flash(
+                      next
+                        ? 'Auto-refresh enabled (every 1 hour).'
+                        : 'Auto-refresh turned off. Use Manual Refresh anytime.'
+                    );
+                  }}
+                  className="accent-emerald-500 w-4 h-4"
+                />
+              </label>
+
+              {lastRefreshedAt && (
+                <div className="text-[11px] text-slate-400 text-center tabular-nums">
+                  Last updated{' '}
+                  {new Date(lastRefreshedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminRightDrawerOpen(false);
+                  onBackToSite();
+                }}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 text-xs font-semibold text-slate-200 hover:bg-slate-800 cursor-pointer"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Back to live site
+              </button>
+            </div>
+
+            {onLogout && (
+              <div className="shrink-0 p-3.5 pb-safe border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminRightDrawerOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-rose-800/70 bg-rose-950/40 text-xs font-semibold text-rose-300 hover:bg-rose-950/70 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Log out
+                </button>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {/* Classic WordPress-style dark backend sidebar (desktop) */}
+      <aside className="hidden lg:flex w-64 shrink-0 bg-slate-900 text-slate-200 border-r border-slate-800 flex-col">
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2">
           <div>
             <div className="text-sm font-bold text-white truncate">{siteConfig.brandName}</div>
@@ -766,7 +1097,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </button>
         </div>
 
-        <nav className="flex lg:flex-col gap-1 p-2.5 overflow-x-auto lg:overflow-x-visible" aria-label="Admin menu">
+        <nav className="flex flex-col gap-1 p-2.5 overflow-y-auto" aria-label="Admin menu">
           {navItems.map((it) => {
             const Icon = it.icon;
             const active = section === it.id;
@@ -799,7 +1130,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           })}
         </nav>
 
-        <div className="hidden lg:block mt-auto p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1.5">
+        <div className="mt-auto p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1.5">
           <div className="font-medium text-slate-200 truncate">Hi, {user?.name}</div>
           <div className="truncate">{user?.email}</div>
           {onLogout && (
@@ -1057,6 +1388,67 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       {draft.brandFirst}{' '}
                       <span className="text-rose-600">{draft.brandAccent}</span>
                     </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Website Icon (Favicon) */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <div className="space-y-2">
+                  <span className="font-medium text-slate-700 dark:text-slate-300 block">
+                    Website Icon / Favicon (Auto-resized to 128×128 PNG)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={faviconInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleFaviconUpload(f);
+                        e.target.value = '';
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => faviconInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <Globe className="w-3.5 h-3.5 text-rose-600" />
+                      Upload Website Icon
+                    </button>
+                    {draft.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setLogoCropSrc({ src: draft.logoUrl, name: 'current-logo.png' })}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Crop className="w-3.5 h-3.5" /> Re-crop Logo
+                      </button>
+                    )}
+                    {draft.faviconUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setDraft((d) => ({ ...d, faviconUrl: undefined }))}
+                        className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Reset Icon
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-3">
+                  {draft.faviconUrl ? (
+                    <img src={draft.faviconUrl} alt="Website icon" className="w-8 h-8 rounded object-contain bg-white p-0.5 border border-slate-200" />
+                  ) : (
+                    <div className="w-8 h-8 rounded bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-[10px] font-bold text-slate-500">
+                      ICO
+                    </div>
+                  )}
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">Browser Tab Icon</div>
+                    <div>{draft.faviconUrl ? 'Custom icon active across all pages.' : 'Using default site icon.'}</div>
                   </div>
                 </div>
               </div>
@@ -1410,8 +1802,193 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 />
               </label>
             </div>
+
+            {/* Per-Page SEO Manager (Auto-generated + editable) */}
+            {(() => {
+              const allRoutes = getAllSeoRoutes(draft.toolOverrides, cmsItems);
+              const activeRoute =
+                allRoutes.find((r) => r.path === selectedSeoPath) || allRoutes[0];
+              const ov = draft.seoPageOverrides?.[activeRoute?.path || '/'] || {};
+              const effectiveTitle = ov.title || activeRoute?.title || draft.seoDefaultTitle;
+              const effectiveDesc = ov.description || activeRoute?.description || draft.seoDefaultDescription;
+              const effectiveCanonical =
+                ov.canonicalUrl ||
+                `${typeof window !== 'undefined' ? window.location.origin : ''}${activeRoute?.path || '/'}`;
+              const updateOverride = (patch: Partial<NonNullable<SiteConfig['seoPageOverrides']>[string]>) => {
+                const key = activeRoute?.path || '/';
+                setDraft((d) => ({
+                  ...d,
+                  seoPageOverrides: {
+                    ...(d.seoPageOverrides || {}),
+                    [key]: {
+                      ...(d.seoPageOverrides?.[key] || {}),
+                      ...patch,
+                    },
+                  },
+                }));
+              };
+              const resetOverride = () => {
+                const key = activeRoute?.path || '/';
+                setDraft((d) => {
+                  const next = { ...(d.seoPageOverrides || {}) };
+                  delete next[key];
+                  return { ...d, seoPageOverrides: next };
+                });
+              };
+              return (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-semibold">Per-Page SEO Editor (Auto-Generated + Editable)</h2>
+                      <p className="text-slate-500 mt-0.5">
+                        Every page is auto-optimized for search. Select any page below to customize its header, link, keywords, meta tags, or SEO content.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={resetOverride}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Reset to Auto
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="block space-y-1">
+                      <span className="font-medium">Select Page</span>
+                      <select
+                        value={activeRoute?.path || '/'}
+                        onChange={(e) => setSelectedSeoPath(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                      >
+                        {allRoutes.map((r) => (
+                          <option key={r.path} value={r.path}>
+                            {r.path} {draft.seoPageOverrides?.[r.path] ? '(Customized)' : '(Auto)'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium">Search Indexing (Robots)</span>
+                      <select
+                        value={ov.robots || 'index, follow'}
+                        onChange={(e) =>
+                          updateOverride({
+                            robots: e.target.value as NonNullable<SiteConfig['seoPageOverrides']>[string]['robots'],
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      >
+                        <option value="index, follow">index, follow (Recommended)</option>
+                        <option value="noindex, follow">noindex, follow</option>
+                        <option value="index, nofollow">index, nofollow</option>
+                        <option value="noindex, nofollow">noindex, nofollow</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="block space-y-1">
+                      <span className="font-medium">SEO Header / Title</span>
+                      <input
+                        type="text"
+                        value={ov.title ?? ''}
+                        placeholder={activeRoute?.title}
+                        onChange={(e) => updateOverride({ title: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium">Canonical Link (Optional Override)</span>
+                      <input
+                        type="text"
+                        value={ov.canonicalUrl ?? ''}
+                        placeholder={activeRoute?.path || '/'}
+                        onChange={(e) => updateOverride({ canonicalUrl: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="font-medium">Meta Description</span>
+                    <textarea
+                      rows={2}
+                      value={ov.description ?? ''}
+                      placeholder={activeRoute?.description}
+                      onChange={(e) => updateOverride({ description: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <label className="block space-y-1">
+                      <span className="font-medium">Target Keywords (comma-separated)</span>
+                      <input
+                        type="text"
+                        value={ov.keywords ?? ''}
+                        placeholder="ats resume builder, free pdf editor, cv maker"
+                        onChange={(e) => updateOverride({ keywords: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="font-medium">Page Schema Heading</span>
+                      <input
+                        type="text"
+                        value={ov.heading ?? ''}
+                        placeholder={draft.brandName}
+                        onChange={(e) => updateOverride({ heading: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="font-medium">Searchable SEO Content Summary (Optional)</span>
+                    <textarea
+                      rows={2}
+                      value={ov.content ?? ''}
+                      placeholder="Optional extra description/content snippet shown for search engines..."
+                      onChange={(e) => updateOverride({ content: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                    />
+                  </label>
+
+                  {/* Live Google Search Snippet Preview */}
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-4 space-y-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Live Search Preview
+                    </div>
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-400 truncate">
+                      {effectiveCanonical}
+                    </div>
+                    <div className="text-sm font-semibold text-blue-700 dark:text-blue-400 truncate">
+                      {effectiveTitle}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
+                      {effectiveDesc}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
+
+        {/* --- CONTACT FORM BUILDER --- */}
+        {section === 'contact-form' && (
+          <AdminContactPanel
+            config={draft}
+            token={token || ''}
+            onChangeConfig={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+            onSaveConfig={() => handleSaveSettings()}
+            saving={busy}
+          />
+        )}
+
+        {/* --- FORUM & TICKETS ADMIN --- */}
+        {section === 'forum-tickets' && <AdminForumPanel token={token || ''} />}
 
         {/* --- 4. GOOGLE ADS / SHORTCODES --- */}
         {section === 'ads' && (
@@ -2257,6 +2834,18 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           </div>
         </div>
       )}
+
+      <LogoCropModal
+        open={Boolean(logoCropSrc)}
+        imageSrc={logoCropSrc?.src || ''}
+        fileName={logoCropSrc?.name}
+        onClose={() => setLogoCropSrc(null)}
+        onApply={(dataUrl, note) => {
+          setDraft((d) => ({ ...d, logoUrl: dataUrl }));
+          setLogoCropSrc(null);
+          flash(`${note} Click Save Changes to publish.`);
+        }}
+      />
     </div>
   );
 };

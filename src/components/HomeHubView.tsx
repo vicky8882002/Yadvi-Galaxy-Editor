@@ -12,6 +12,8 @@ import {
   Upload,
   CheckCircle2,
   Globe,
+  ShieldCheck,
+  Receipt,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import { getTabHref } from '../data/routes';
@@ -67,6 +69,13 @@ const PRIMARY_TOOLS = [
     title: 'Resume Maker',
     kicker: 'All job sites · Live ATS checker · Colors',
     description: 'One unified ATS resume editor built for Naukri.com, Foundit, Shine.com, Workday, LinkedIn, Indeed, Greenhouse, Lever, Taleo, and global portals—with keyword matching, autofill preview, and clean PDF/DOCX exports.',
+  },
+  {
+    tab: 'invoice' as AppTab,
+    icon: Receipt,
+    title: 'Invoice Generator',
+    kicker: 'Live preview · Terms library · PSD/PDF/DOCX',
+    description: 'Create GST & international invoices with logo sizing, color themes, dynamic tax table, worldwide Terms & Conditions library, signature upload/draw, and export to PDF, Word, PNG, JPG, WEBP, PSD, ZIP or Email.',
   },
   {
     tab: 'bg-remover' as AppTab,
@@ -204,6 +213,14 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
                 >
                   <Upload className="w-4 h-4 text-rose-600" />
                   {heroSecondaryLabel}
+                </a>
+                <a
+                  href="/ats-checker"
+                  onClick={(e) => handleNavLink(e, () => onNavigate('ats-checker'))}
+                  className="ats-shiny-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+                >
+                  <ShieldCheck className="w-4 h-4 relative z-10" />
+                  <span className="relative z-10">Check Free ATS</span>
                 </a>
               </div>
             </div>
@@ -367,9 +384,11 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
             <a
               href="/ats-checker"
               onClick={(e) => handleNavLink(e, () => onNavigate('ats-checker'))}
-              className="font-semibold text-rose-600 dark:text-rose-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="ats-shiny-btn inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
             >
-              Run free ATS check now
+              <ShieldCheck className="w-3.5 h-3.5 relative z-10" />
+              <span className="relative z-10">Run Free ATS Check Now</span>
+              <ArrowRight className="w-3.5 h-3.5 relative z-10" />
             </a>
           </div>
         </div>

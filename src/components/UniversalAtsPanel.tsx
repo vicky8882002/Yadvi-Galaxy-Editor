@@ -194,8 +194,8 @@ export const UniversalAtsPanel: React.FC<UniversalAtsPanelProps> = ({
           <Wand2 className="w-3.5 h-3.5 shrink-0" />
           <span>
             {report.fixableCount > 0
-              ? `Fix ${report.fixableCount} issue${report.fixableCount === 1 ? '' : 's'} for all job sites`
-              : 'Re-apply Universal ATS layout'}
+              ? `Fix ${report.fixableCount} issue${report.fixableCount === 1 ? '' : 's'} (keeps design)`
+              : 'Clean text, dates & headings'}
           </span>
         </button>
 

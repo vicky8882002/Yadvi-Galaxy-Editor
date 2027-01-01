@@ -118,7 +118,7 @@ export const AdminSandboxPanel: React.FC<AdminSandboxPanelProps> = ({ token, onN
   };
 
   const handleSandboxBuy = async (
-    kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock',
+    kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'multi_file_pack' | 'high_compression_unlock',
     refId: string,
     label: string
   ) => {
@@ -579,7 +579,11 @@ export const AdminSandboxPanel: React.FC<AdminSandboxPanelProps> = ({ token, onN
             void handleSandboxBuy(
               kind,
               kind,
-              kind === 'single_unlock' ? 'Single HD Unlock' : 'High Compression Unlock'
+              kind === 'single_unlock'
+                ? 'Single HD Unlock'
+                : kind === 'multi_file_pack'
+                  ? 'Multi-File Pack'
+                  : 'High Compression Unlock'
             );
           }}
         />

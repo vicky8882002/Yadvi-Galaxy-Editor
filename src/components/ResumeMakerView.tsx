@@ -30,6 +30,11 @@ import {
   AlertCircle,
   Edit3,
   Import,
+  ArrowLeftRight,
+  QrCode,
+  SlidersHorizontal,
+  Type,
+  MoveVertical,
 } from 'lucide-react';
 import samplePortraitUrl from '../assets/images/resume_sample_portrait_1798653082183.jpg';
 import {
@@ -246,6 +251,9 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
 
   const [selectedSection, setSelectedSection] = useState<ResumeSectionId | null>('basics' as any);
   const [openAccordion, setOpenAccordion] = useState<string>('basics');
+  const [mobileSheetTab, setMobileSheetTab] = useState<
+    null | 'style' | 'typography' | 'spacing' | 'layout'
+  >(null);
 
   const [zoom, setZoom] = useState<number>(0.78);
   const [autoFit, setAutoFit] = useState<boolean>(true);
@@ -402,6 +410,66 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
     });
   };
 
+  const handleSwapSidebarAndMain = () => {
+    if (isSingleColumnLayout(style.layoutType)) {
+      const customIds = data.customSections.map((s) => s.id);
+      setStyle((s) => ({ ...s, layoutType: 'sidebar-left' }));
+      setLayout(buildDefaultLayoutForType('sidebar-left', customIds));
+      showToast('Switched to two-column layout so you can swap Sidebar ↔ Main.');
+      return;
+    }
+    pushHistory();
+    setLayout((prev) => ({
+      ...prev,
+      mainOrder: [...prev.sidebarOrder],
+      sidebarOrder: [...prev.mainOrder],
+    }));
+    showToast('Swapped Sidebar sections ↔ Main sections.');
+  };
+
+  const handleFlipSidebarSide = () => {
+    pushHistory();
+    setStyle((s) => {
+      const leftSide = new Set([
+        'sidebar-left',
+        'diagonal-left',
+        'sidebar-card-left',
+        'vertical-name',
+        'date-left-column',
+      ]);
+      const nextType: ResumeLayoutType = leftSide.has(s.layoutType)
+        ? 'sidebar-right'
+        : 'sidebar-left';
+      return { ...s, layoutType: nextType };
+    });
+    showToast('Flipped sidebar between Left and Right.');
+  };
+
+  const handleMoveSectionToZone = (secId: ResumeSectionId, zone: ResumeDropZone) => {
+    if (isSingleColumnLayout(style.layoutType)) {
+      setStyle((s) => ({ ...s, layoutType: 'sidebar-left' }));
+    }
+    handleMoveSection(
+      secId,
+      zone,
+      zone === 'sidebar' ? layout.sidebarOrder.length : layout.mainOrder.length
+    );
+    showToast(`Moved section to ${zone === 'sidebar' ? 'Sidebar' : 'Main Column'}.`);
+  };
+
+  const handleResetToTemplateDefault = () => {
+    const fmt = getResumeFormatById(formatId) || RESUME_FORMATS[0];
+    pushHistory();
+    setStyle(buildStyleFromFormat(fmt, { showPhoto: style.showPhoto }));
+    setLayout(
+      buildDefaultLayoutForType(
+        fmt.layoutType,
+        data.customSections.map((s) => s.id)
+      )
+    );
+    showToast(`Reset design to "${fmt.name}" defaults.`);
+  };
+
   const handleToggleSectionHidden = (id: ResumeSectionId) => {
     pushHistory();
     setLayout((prev) => ({
@@ -542,16 +610,14 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
 
   const handleOptimizeUniversalAts = () => {
     pushHistory();
-    const res = applyWorkdayFixes(data, layout, style, 'universal-ats-classic');
-    writePhotoDisabledFlag(true);
+    const res = applyWorkdayFixes(data, layout, style, formatId);
     setData(res.data);
     setLayout(res.layout);
     setStyle(res.style);
-    setFormatId(res.formatId);
     showToast(
       res.changes.length > 0
-        ? `ATS ready for all job sites: ${res.changes.slice(0, 2).join(', ')}${res.changes.length > 2 ? ` +${res.changes.length - 2} more` : ''}`
-        : 'Applied Universal ATS Classic single-column format.'
+        ? `Corrected ATS issues (design kept): ${res.changes.join(', ')}`
+        : 'No text or date issues found. Your resume design and layout are untouched.'
     );
   };
 
@@ -1773,6 +1839,105 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
         </div>
       ))}
 
+      {/* QR Code */}
+      <div>
+        {accordionHeader('qrcode', 'QR Code (Optional)')}
+        {openAccordion === 'qrcode' && (
+          <div className="px-3 pb-4 pt-1 space-y-3">
+            <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <QrCode className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>Add a scannable QR code in the bottom corner of your CV for instant contact or portfolio access.</span>
+            </div>
+            <div>
+              <label className={labelCls}>QR Code Type</label>
+              <select
+                className={inputCls}
+                value={data.qrCode?.type || 'disabled'}
+                onChange={(e) => {
+                  const nextType = e.target.value as NonNullable<ResumeData['qrCode']>['type'];
+                  setData((d) => ({
+                    ...d,
+                    qrCode: {
+                      type: nextType,
+                      value: d.qrCode?.value || '',
+                      label:
+                        d.qrCode?.label ||
+                        (nextType === 'vcard'
+                          ? 'Save Contact'
+                          : nextType === 'whatsapp'
+                            ? 'WhatsApp'
+                            : nextType === 'website'
+                              ? 'Portfolio'
+                              : ''),
+                      sizePx: d.qrCode?.sizePx || 58,
+                    },
+                  }));
+                }}
+              >
+                <option value="disabled">Disabled (Hidden)</option>
+                <option value="vcard">Contact Card (vCard)</option>
+                <option value="website">Website / Portfolio</option>
+                <option value="social">LinkedIn / Social Profile</option>
+                <option value="phone">Phone Call Link</option>
+                <option value="whatsapp">WhatsApp Chat</option>
+                <option value="email">Email Address</option>
+                <option value="text">Custom Text</option>
+              </select>
+            </div>
+            {data.qrCode && data.qrCode.type !== 'disabled' && (
+              <>
+                <div>
+                  <label className={labelCls}>Custom URL or Text (optional)</label>
+                  <input
+                    className={inputCls}
+                    placeholder="Leave blank to auto-use your profile details"
+                    value={data.qrCode.value || ''}
+                    onChange={(e) =>
+                      setData((d) => ({
+                        ...d,
+                        qrCode: { ...d.qrCode!, value: e.target.value },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className={labelCls}>Caption</label>
+                    <input
+                      className={inputCls}
+                      placeholder="e.g. Scan CV"
+                      value={data.qrCode.label || ''}
+                      onChange={(e) =>
+                        setData((d) => ({
+                          ...d,
+                          qrCode: { ...d.qrCode!, label: e.target.value },
+                        }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Size ({data.qrCode.sizePx || 58}px)</label>
+                    <input
+                      type="range"
+                      min={46}
+                      max={82}
+                      value={data.qrCode.sizePx || 58}
+                      onChange={(e) =>
+                        setData((d) => ({
+                          ...d,
+                          qrCode: { ...d.qrCode!, sizePx: Number(e.target.value) },
+                        }))
+                      }
+                      className="w-full accent-rose-600 mt-2"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="p-3 bg-slate-50/70 dark:bg-slate-900">
         <button
           type="button"
@@ -2088,16 +2253,61 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
         </div>
       </div>
 
-      {/* Section visibility & reorder */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">Reorder &amp; Show / Hide Sections</div>
-          <span className="text-[10px] text-slate-400">Use ↑ ↓ arrows</span>
+      {/* Section visibility, reorder & Sidebar <-> Main Swap */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+            Reorder &amp; Move Between Bars
+          </div>
+          <button
+            type="button"
+            onClick={handleResetToTemplateDefault}
+            className="text-[10px] font-semibold text-rose-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" /> Reset defaults
+          </button>
         </div>
+
+        {/* One-tap swap controls */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={handleSwapSidebarAndMain}
+            className="inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50/70 dark:bg-rose-950/30 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" /> Swap Sidebar ↔ Main
+          </button>
+          <button
+            type="button"
+            onClick={handleFlipSidebarSide}
+            className="inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+          >
+            <LayoutTemplate className="w-3.5 h-3.5" /> Flip Left ↔ Right
+          </button>
+        </div>
+
+        <div className="pt-1">
+          <label className={labelCls}>Headline Case</label>
+          <select
+            className={inputCls}
+            value={style.headlineCase || 'uppercase'}
+            onChange={(e) =>
+              setStyle((s) => ({
+                ...s,
+                headlineCase: e.target.value as NonNullable<ResumeStyleOptions['headlineCase']>,
+              }))
+            }
+          >
+            <option value="uppercase">UPPERCASE ALL LETTERS</option>
+            <option value="title">Title Case</option>
+            <option value="default">Original Case</option>
+          </select>
+        </div>
+
         {([
-          { key: 'main', label: layout.sidebarOrder.length > 0 ? 'Main Column' : '', list: layout.mainOrder },
+          { key: 'main', label: layout.sidebarOrder.length > 0 ? 'Main Column' : 'All Sections', list: layout.mainOrder },
           ...(layout.sidebarOrder.length > 0 ? [{ key: 'sidebar', label: 'Sidebar Column', list: layout.sidebarOrder }] : []),
-        ] as Array<{ key: string; label: string; list: ResumeSectionId[] }>).map((group) => (
+        ] as Array<{ key: 'main' | 'sidebar'; label: string; list: ResumeSectionId[] }>).map((group) => (
           <div key={group.key} className="space-y-1">
             {group.label && (
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1 pt-1">
@@ -2109,10 +2319,11 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
               const label = secId.startsWith('custom_')
                 ? data.customSections.find((s) => s.id === secId)?.title || 'Custom Section'
                 : data.sectionTitles[secId as ResumeCoreSectionId] || secId;
+              const targetZone: ResumeDropZone = group.key === 'main' ? 'sidebar' : 'main';
               return (
                 <div
                   key={secId}
-                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-xs"
+                  className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 text-xs"
                 >
                   <button
                     type="button"
@@ -2123,6 +2334,14 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
                     <span className={`truncate ${hidden ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-slate-200 font-medium'}`}>
                       {label}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleMoveSectionToZone(secId, targetZone)}
+                    className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:border-rose-400 hover:text-rose-600 shrink-0 cursor-pointer"
+                    title={`Move to ${targetZone === 'sidebar' ? 'Sidebar' : 'Main Column'}`}
+                  >
+                    {targetZone === 'sidebar' ? '→ Side' : '→ Main'}
                   </button>
                   {renderMoveButtons(
                     sIdx,
@@ -2219,10 +2438,11 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => persistCurrentForAtsChecker('editor')}
-            className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-emerald-500 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap transition-colors"
+            className="ats-shiny-btn hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap"
             title="Open full Free ATS Resume Checker in a new tab"
           >
-            Check ATS Rank
+            <ShieldCheck className="w-3.5 h-3.5 relative z-10" />
+            <span className="relative z-10">Check Free ATS</span>
           </a>
           <button
             type="button"
@@ -2455,38 +2675,303 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
         </div>
       </div>
 
+      {/* Mobile Preview Slide-up Customize Sheet (Templates | Style | Typography | Spacing | Layout) */}
+      {mobileMode === 'preview' && mobileSheetTab && (
+        <div
+          className="print:hidden lg:hidden fixed inset-x-0 bottom-[114px] md:bottom-[58px] z-40 rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 shadow-2xl max-h-[55dvh] overflow-y-auto px-4 pt-3 pb-5 space-y-3"
+          role="dialog"
+          aria-label={`Customize ${mobileSheetTab}`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold capitalize text-slate-900 dark:text-slate-100">
+              {mobileSheetTab}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetToTemplateDefault}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileSheetTab(null)}
+                className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close customize sheet"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {mobileSheetTab === 'style' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {RESUME_COLOR_PALETTES.slice(0, 12).map((pal) => {
+                  const active = pal.primaryColor === style.primaryColor;
+                  return (
+                    <button
+                      key={pal.id}
+                      type="button"
+                      onClick={() => setStyle((s) => applyPaletteToStyle(s, pal))}
+                      className={`w-9 h-9 rounded-full border-2 flex items-center justify-center cursor-pointer transition-transform active:scale-95 ${
+                        active ? 'border-slate-900 dark:border-white scale-110' : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: pal.primaryColor }}
+                      aria-label={pal.name}
+                    >
+                      {active && <Check className="w-4 h-4 text-white" />}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">Custom accent:</label>
+                <input
+                  type="color"
+                  value={style.primaryColor}
+                  onChange={(e) => setStyle((s) => applyCustomAccentToStyle(s, e.target.value))}
+                  className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent"
+                />
+              </div>
+            </div>
+          )}
+
+          {mobileSheetTab === 'typography' && (
+            <div className="space-y-3">
+              <div>
+                <label className={labelCls}>Headline style</label>
+                <select
+                  className={inputCls}
+                  value={style.headlineCase || 'uppercase'}
+                  onChange={(e) =>
+                    setStyle((s) => ({
+                      ...s,
+                      headlineCase: e.target.value as NonNullable<ResumeStyleOptions['headlineCase']>,
+                    }))
+                  }
+                >
+                  <option value="uppercase">UPPERCASE ALL LETTERS</option>
+                  <option value="title">Title Case</option>
+                  <option value="default">Original Case</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelCls}>Font</label>
+                <select
+                  className={inputCls}
+                  value={style.fontKey}
+                  onChange={(e) =>
+                    setStyle((s) => ({ ...s, fontKey: e.target.value as ResumeFontKey }))
+                  }
+                >
+                  {RESUME_FONT_OPTIONS.map((f) => (
+                    <option key={f.key} value={f.key}>{f.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium mb-1">
+                  <span>Font size</span>
+                  <span className="font-mono tabular-nums">{style.fontSizePt.toFixed(1)} pt</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setStyle((s) => ({ ...s, fontSizePt: Math.max(8, Number((s.fontSizePt - 0.5).toFixed(1))) }))}
+                    className="w-9 h-9 rounded-full border border-slate-300 dark:border-slate-700 font-bold text-base cursor-pointer"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="range"
+                    min={8}
+                    max={13}
+                    step={0.5}
+                    value={style.fontSizePt}
+                    onChange={(e) => setStyle((s) => ({ ...s, fontSizePt: Number(e.target.value) }))}
+                    className="flex-1 accent-rose-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setStyle((s) => ({ ...s, fontSizePt: Math.min(13, Number((s.fontSizePt + 0.5).toFixed(1))) }))}
+                    className="w-9 h-9 rounded-full border border-slate-300 dark:border-slate-700 font-bold text-base cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {mobileSheetTab === 'spacing' && (
+            <div className="space-y-3">
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span>Line height</span>
+                  <span className="font-mono tabular-nums">{style.lineHeight.toFixed(2)}</span>
+                </div>
+                <input
+                  type="range"
+                  min={1.15}
+                  max={1.7}
+                  step={0.05}
+                  value={style.lineHeight}
+                  onChange={(e) => setStyle((s) => ({ ...s, lineHeight: Number(e.target.value) }))}
+                  className="w-full accent-rose-600"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span>Section gap</span>
+                  <span className="font-mono tabular-nums">{style.sectionGapPx} px</span>
+                </div>
+                <input
+                  type="range"
+                  min={8}
+                  max={28}
+                  value={style.sectionGapPx}
+                  onChange={(e) => setStyle((s) => ({ ...s, sectionGapPx: Number(e.target.value) }))}
+                  className="w-full accent-rose-600"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1">
+                  <span>Page margins</span>
+                  <span className="font-mono tabular-nums">{style.marginMm} mm</span>
+                </div>
+                <input
+                  type="range"
+                  min={8}
+                  max={24}
+                  value={style.marginMm}
+                  onChange={(e) => setStyle((s) => ({ ...s, marginMm: Number(e.target.value) }))}
+                  className="w-full accent-rose-600"
+                />
+              </div>
+            </div>
+          )}
+
+          {mobileSheetTab === 'layout' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleSwapSidebarAndMain}
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" /> Swap Side ↔ Main
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFlipSidebarSide}
+                  className="inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  <LayoutTemplate className="w-3.5 h-3.5" /> Flip Left ↔ Right
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSheetTab(null);
+                  setMobileMode('design');
+                }}
+                className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+              >
+                Open Full Section Order &amp; Column Controls
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Mobile App Sub-Toolbar (above global bottom tab bar) */}
       <div className="print:hidden lg:hidden fixed bottom-[60px] md:bottom-0 left-0 right-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-1.5 py-1.5">
-        <div className="grid grid-cols-6 gap-1">
-          {(
-            [
-              { id: 'edit', label: 'Edit', icon: Edit3 },
-              { id: 'import', label: 'Import', icon: Import },
-              { id: 'formats', label: 'Layouts', icon: LayoutTemplate },
-              { id: 'design', label: 'Design', icon: Palette },
-              { id: 'ats', label: 'ATS', icon: ShieldCheck },
-              { id: 'preview', label: 'Preview', icon: Eye },
-            ] as const
-          ).map((m) => {
-            const Icon = m.icon;
-            const active = mobileMode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMobileMode(m.id)}
-                className={`min-h-[42px] flex flex-col items-center justify-center rounded-xl text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-rose-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Icon className="w-4 h-4 mb-0.5" />
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
+        {mobileMode === 'preview' ? (
+          <div className="grid grid-cols-6 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSheetTab(null);
+                setMobileMode('edit');
+              }}
+              className="min-h-[42px] flex flex-col items-center justify-center rounded-xl text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <Edit3 className="w-4 h-4 mb-0.5" /> Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSheetTab(null);
+                setMobileMode('formats');
+              }}
+              className="min-h-[42px] flex flex-col items-center justify-center rounded-xl text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <LayoutTemplate className="w-4 h-4 mb-0.5" /> Templates
+            </button>
+            {(
+              [
+                { id: 'style', label: 'Style', icon: Palette },
+                { id: 'typography', label: 'Type', icon: Type },
+                { id: 'spacing', label: 'Spacing', icon: MoveVertical },
+                { id: 'layout', label: 'Layout', icon: SlidersHorizontal },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = mobileSheetTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setMobileSheetTab((cur) => (cur === item.id ? null : item.id))}
+                  className={`min-h-[42px] flex flex-col items-center justify-center rounded-xl text-[10px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 mb-0.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="grid grid-cols-6 gap-1">
+            {(
+              [
+                { id: 'edit', label: 'Edit', icon: Edit3 },
+                { id: 'import', label: 'Import', icon: Import },
+                { id: 'formats', label: 'Layouts', icon: LayoutTemplate },
+                { id: 'design', label: 'Design', icon: Palette },
+                { id: 'ats', label: 'ATS', icon: ShieldCheck },
+                { id: 'preview', label: 'Preview', icon: Eye },
+              ] as const
+            ).map((m) => {
+              const Icon = m.icon;
+              const active = mobileMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setMobileSheetTab(null);
+                    setMobileMode(m.id);
+                  }}
+                  className={`min-h-[42px] flex flex-col items-center justify-center rounded-xl text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 mb-0.5" />
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Export Bottom Sheet / Modal */}

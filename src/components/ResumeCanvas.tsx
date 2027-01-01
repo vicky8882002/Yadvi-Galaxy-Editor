@@ -10,6 +10,7 @@ import {
   Link2,
   Pencil,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { RESUME_FONT_OPTIONS, isSingleColumnLayout } from '../data/resumeFormats';
 import { getBulletGlyph } from '../lib/resumeExport';
 import {
@@ -142,15 +143,86 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     setDropTarget(null);
   };
 
-  const renderSectionHeading = (label: string, inSidebar: boolean, orderIdx = 0) => {
+  const formatHeadline = (raw: string): string => {
+    const mode = style.headlineCase || 'uppercase';
+    if (mode === 'uppercase') return raw.toUpperCase();
+    if (mode === 'title') {
+      return raw.replace(/\w\S*/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+    }
+    return raw;
+  };
+
+  const resolveQrValue = (): string => {
+    const qr = data.qrCode;
+    if (!qr || qr.type === 'disabled') return '';
+    if (qr.value && qr.value.trim()) return qr.value.trim();
+    const b = data.basics;
+    switch (qr.type) {
+      case 'vcard': {
+        const lines = [
+          'BEGIN:VCARD',
+          'VERSION:3.0',
+          `FN:${b.fullName || ''}`,
+          b.jobTitle ? `TITLE:${b.jobTitle}` : '',
+          b.phone ? `TEL:${b.phone}` : '',
+          b.email ? `EMAIL:${b.email}` : '',
+          b.website ? `URL:${b.website}` : '',
+          b.location ? `ADR:;;${b.location};;;;` : '',
+          'END:VCARD',
+        ].filter(Boolean);
+        return lines.join('\n');
+      }
+      case 'website':
+        return b.website || b.linkedin || b.github || '';
+      case 'social':
+        return b.linkedin || b.github || b.links?.[0]?.url || b.website || '';
+      case 'phone':
+        return b.phone ? `tel:${b.phone.replace(/\s+/g, '')}` : '';
+      case 'whatsapp': {
+        const digits = (b.phone || '').replace(/[^\d]/g, '');
+        return digits ? `https://wa.me/${digits}` : '';
+      }
+      case 'email':
+        return b.email ? `mailto:${b.email}` : '';
+      case 'text':
+        return `${b.fullName}${b.jobTitle ? ` — ${b.jobTitle}` : ''}${b.email ? ` | ${b.email}` : ''}`;
+      default:
+        return '';
+    }
+  };
+
+  const qrPayload = resolveQrValue();
+  const showQrOnPage = Boolean(qrPayload && data.qrCode && data.qrCode.type !== 'disabled');
+
+  const renderQrBadge = () => {
+    if (!showQrOnPage || !data.qrCode) return null;
+    const size = Math.max(46, Math.min(82, data.qrCode.sizePx || 58));
+    return (
+      <div
+        className="flex flex-col items-center gap-1 rounded-lg bg-white/95 p-1.5 border border-slate-200/80 shadow-xs"
+        style={{ position: 'absolute', right: `${Math.max(14, Math.round(marginPx * 0.6))}px`, bottom: `${Math.max(14, Math.round(marginPx * 0.55))}px`, zIndex: 10 }}
+      >
+        <QRCodeSVG value={qrPayload} size={size} level="M" includeMargin={false} fgColor="#0f172a" bgColor="#ffffff" />
+        {data.qrCode.label ? (
+          <span className="text-[7px] font-bold uppercase tracking-wider text-slate-600 text-center max-w-[82px] leading-tight truncate">
+            {data.qrCode.label}
+          </span>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderSectionHeading = (rawLabel: string, inSidebar: boolean, orderIdx = 0) => {
+    const label = formatHeadline(rawLabel);
     const color = inSidebar && isSidebarDark ? '#FFFFFF' : style.primaryColor;
     const ruleColor = inSidebar && isSidebarDark ? 'rgba(255,255,255,0.28)' : style.borderColor;
     const size = Math.max(10.5, fontSizePx * 1.02);
+    const caseClass = style.headlineCase === 'uppercase' || !style.headlineCase ? 'uppercase' : '';
 
     if (style.sectionStyle === 'filled-bar') {
       return (
         <div
-          className="px-2.5 py-1 mb-2 font-bold uppercase tracking-wider rounded-[3px]"
+          className={`px-2.5 py-1 mb-2 font-bold ${caseClass} tracking-wider rounded-[3px]`}
           style={{
             fontSize: `${size}px`,
             color,
@@ -2788,7 +2860,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     >
       <article
         id={previewOnly ? undefined : 'resume-print-sheet'}
-        className={`${previewOnly ? '' : 'doc-page-shadow print:shadow-none'} bg-white overflow-hidden`}
+        className={`${previewOnly ? '' : 'doc-page-shadow print:shadow-none'} relative bg-white overflow-hidden`}
         style={{
           width: `${pageWidthPx}px`,
           minHeight: `${pageMinHeightPx}px`,
@@ -2801,6 +2873,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
         }}
       >
         {renderPageContent()}
+        {renderQrBadge()}
       </article>
     </div>
   );

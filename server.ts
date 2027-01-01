@@ -10,6 +10,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import JSZip from 'jszip';
 
 const execFileAsync = promisify(execFile);
 import { getAllSeoRoutes, resolveRoute } from './src/data/routes.ts';
@@ -131,6 +132,8 @@ import {
   resolveVisitorGeo,
   saveAnalyticsEvents,
 } from './server/analyticsService.ts';
+import { createForumService } from './server/forumService.ts';
+import { DEFAULT_CONTACT_CONFIG } from './src/data/defaultSiteExtras.ts';
 import type {
   AdFormat,
   AdPlacementId,
@@ -138,14 +141,19 @@ import type {
   CmsContentItem,
   CmsContentStatus,
   CmsContentType,
+  ContactFieldType,
+  ContactFormConfig,
+  ContactFormField,
   EmailOutboxEntry,
   EmailSettingsConfig,
   EmailTemplateConfig,
   EmailTemplateId,
   EmailTemplatesMap,
+  ForumTicketStatus,
   HeaderMenuItem,
   OAuthProviderId,
   PublicAuthConfig,
+  SeoPageOverride,
   SiteConfig,
   SystemErrorLog,
   ToolOverride,
@@ -228,15 +236,25 @@ function getPublicSiteConfigForClient(): SiteConfig {
 
 function injectRouteSeo(html: string, reqPath: string, origin: string): string {
   const meta = resolveRoute(reqPath, siteConfig?.toolOverrides, getPublishedCmsItems());
-  const fullUrl = `${origin}${meta.canonicalPath}`;
+  const seoOverride = siteConfig?.seoPageOverrides?.[meta.canonicalPath];
+  const canonicalRaw = seoOverride?.canonicalUrl?.trim();
+  const fullUrl =
+    canonicalRaw && (/^https?:\/\//i.test(canonicalRaw) || canonicalRaw.startsWith('/'))
+      ? canonicalRaw.startsWith('/')
+        ? `${origin}${canonicalRaw}`
+        : canonicalRaw
+      : `${origin}${meta.canonicalPath}`;
   const titleText =
-    meta.canonicalPath === '/' && siteConfig?.seoDefaultTitle
+    seoOverride?.title?.trim() ||
+    (meta.canonicalPath === '/' && siteConfig?.seoDefaultTitle
       ? siteConfig.seoDefaultTitle
-      : meta.title;
+      : meta.title);
   const descText =
-    meta.canonicalPath === '/' && siteConfig?.seoDefaultDescription
+    seoOverride?.description?.trim() ||
+    (meta.canonicalPath === '/' && siteConfig?.seoDefaultDescription
       ? siteConfig.seoDefaultDescription
-      : meta.description;
+      : meta.description);
+  const keywordsText = seoOverride?.keywords?.trim() || '';
   const escTitle = escapeHtmlAttr(titleText);
   const escDesc = escapeHtmlAttr(descText);
   const escUrl = escapeHtmlAttr(fullUrl);
@@ -246,7 +264,9 @@ function injectRouteSeo(html: string, reqPath: string, origin: string): string {
     '@graph': [
       {
         '@type': 'WebApplication',
-        name: meta.canonicalPath === '/' ? brand : `${meta.heading} — ${brand}`,
+        name:
+          seoOverride?.heading?.trim() ||
+          (meta.canonicalPath === '/' ? brand : `${meta.heading} — ${brand}`),
         url: fullUrl,
         applicationCategory: 'UtilitiesApplication',
         operatingSystem: 'All',
@@ -271,17 +291,39 @@ function injectRouteSeo(html: string, reqPath: string, origin: string): string {
     /<meta\s+name="description"[^>]*>/i,
     `<meta name="description" content="${escDesc}" />`
   );
-  if (
-    meta.canonicalPath === '/admin' ||
+  if (keywordsText) {
+    const escKw = escapeHtmlAttr(keywordsText);
+    if (/<meta\s+name="keywords"[^>]*>/i.test(out)) {
+      out = out.replace(/<meta\s+name="keywords"[^>]*>/i, `<meta name="keywords" content="${escKw}" />`);
+    } else {
+      out = out.replace('</head>', `  <meta name="keywords" content="${escKw}" />\n</head>`);
+    }
+  }
+  const robotsValue =
+    seoOverride?.robots?.trim() ||
+    (meta.canonicalPath === '/admin' ||
     meta.canonicalPath === '/login' ||
     meta.canonicalPath === '/signup' ||
     meta.canonicalPath === '/forgot-password' ||
     meta.canonicalPath === '/reset-password'
-  ) {
+      ? 'noindex, nofollow'
+      : '');
+  if (robotsValue) {
     out = out.replace(
       /<meta\s+name="robots"[^>]*>/i,
-      '<meta name="robots" content="noindex, nofollow" />'
+      `<meta name="robots" content="${escapeHtmlAttr(robotsValue)}" />`
     );
+  }
+  if (siteConfig?.faviconUrl) {
+    const safeFav = escapeHtmlAttr(siteConfig.faviconUrl);
+    if (/<link[^>]*rel=["'](?:shortcut )?icon["'][^>]*>/i.test(out)) {
+      out = out.replace(
+        /<link[^>]*rel=["'](?:shortcut )?icon["'][^>]*>/i,
+        `<link rel="icon" href="${safeFav}" />`
+      );
+    } else {
+      out = out.replace('</head>', `  <link rel="icon" href="${safeFav}" />\n</head>`);
+    }
   }
   out = out.replace(
     /<meta\s+property="og:title"[^>]*>/i,
@@ -451,6 +493,7 @@ const vaultResolved = resolveStorageDir(process.env.YADVI_VAULT_DIR, 'tmp_vault'
 const dataResolved = resolveStorageDir(process.env.YADVI_DATA_DIR, 'data', ['backups', 'backups/archive']);
 const VAULT_DIR = vaultResolved.dir;
 const DATA_DIR = dataResolved.dir;
+const forumService = createForumService(DATA_DIR);
 vaultDirWritable = !vaultResolved.fallbackUsed;
 dataDirWritable = !dataResolved.fallbackUsed;
 rebuildStoragePermissionWarning();
@@ -1070,6 +1113,62 @@ async function sendAuthEmailSafe(
   });
 }
 
+async function sendNotificationEmailSafe(params: {
+  to: string;
+  subject: string;
+  badgeText: string;
+  heading: string;
+  bodyText: string;
+  secondaryText?: string;
+  ctaLabel?: string;
+  actionUrl?: string;
+}): Promise<{ ok: boolean; status: string; note?: string }> {
+  const brandName = siteConfig?.brandName || 'Yadvi Galaxy';
+  const baseTpl =
+    Object.values(DEFAULT_EMAIL_TEMPLATES)[0] as EmailTemplateConfig;
+  const tpl: EmailTemplateConfig = {
+    ...baseTpl,
+    layout: 'petal_split_accent',
+    subject: params.subject,
+    preheader: params.heading,
+    badgeText: params.badgeText,
+    greeting: 'Hello Admin,',
+    heading: params.heading,
+    bodyText: params.bodyText,
+    secondaryText: params.secondaryText || '',
+    ctaLabel: params.ctaLabel || 'Open Dashboard',
+    footerNote: `Sent automatically by ${brandName}.`,
+    brandColor: '#e11d48',
+  };
+  const entry = await dispatchEmail({
+    provider: emailSettingsConfig.activeProvider,
+    settings: emailSettingsConfig,
+    template: tpl,
+    templateId: 'test',
+    to: params.to,
+    vars: {
+      name: 'Admin',
+      email: params.to,
+      brandName,
+      actionUrl: params.actionUrl,
+    },
+    onLog: (e) => {
+      recordOutboxEntry(e);
+      if (e.status === 'failed') {
+        logSystemError('warn', 'server', `Notification email failed: ${e.error || 'error'}`, '/notify-email');
+      }
+    },
+  });
+  return {
+    ok: entry.status === 'sent' || entry.status === 'captured',
+    status: entry.status,
+    note:
+      entry.status === 'captured'
+        ? 'Captured in Admin Email Outbox (configure SMTP/provider to deliver externally).'
+        : entry.error,
+  };
+}
+
 const ADMIN_ENV_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const ADMIN_ENV_PASSCODE = (process.env.ADMIN_PASSCODE || '').trim();
 const ENV_ADMIN_ID = 'env-admin-root';
@@ -1431,6 +1530,115 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     toolOverrides,
     topBarConfig,
     popupConfig,
+    faviconUrl:
+      raw?.faviconUrl !== undefined
+        ? sanitizeSafeUrl(raw.faviconUrl, true) || undefined
+        : base.faviconUrl,
+    seoPageOverrides: (() => {
+      const src = raw?.seoPageOverrides !== undefined ? raw.seoPageOverrides : base.seoPageOverrides;
+      if (!src || typeof src !== 'object' || Array.isArray(src)) return undefined;
+      const out: Record<string, SeoPageOverride> = {};
+      const validRobots = new Set([
+        'index, follow',
+        'noindex, nofollow',
+        'noindex, follow',
+        'index, nofollow',
+      ]);
+      for (const [k, v] of Object.entries(src as Record<string, unknown>).slice(0, 120)) {
+        if (!k.startsWith('/') || !v || typeof v !== 'object') continue;
+        const r = v as Record<string, unknown>;
+        const entry: SeoPageOverride = {
+          title: r.title ? cleanStr(r.title, '', 110) : undefined,
+          description: r.description ? cleanStr(r.description, '', 260) : undefined,
+          keywords: r.keywords ? cleanStr(r.keywords, '', 260) : undefined,
+          canonicalUrl: r.canonicalUrl ? sanitizeSafeUrl(r.canonicalUrl, false) || undefined : undefined,
+          heading: r.heading ? cleanStr(r.heading, '', 140) : undefined,
+          content: r.content ? cleanStr(r.content, '', 1600) : undefined,
+          robots:
+            typeof r.robots === 'string' && validRobots.has(r.robots)
+              ? (r.robots as SeoPageOverride['robots'])
+              : undefined,
+        };
+        if (Object.values(entry).some(Boolean)) {
+          out[k.slice(0, 120)] = entry;
+        }
+      }
+      return out;
+    })(),
+    contactConfig: (() => {
+      const defC = base.contactConfig || DEFAULT_CONTACT_CONFIG;
+      const rawC = raw?.contactConfig && typeof raw.contactConfig === 'object' ? raw.contactConfig : {};
+      const validFieldTypes = new Set<ContactFieldType>([
+        'text',
+        'email',
+        'phone',
+        'textarea',
+        'dropdown',
+        'checkbox',
+      ]);
+      const fieldsSource = Array.isArray(rawC.fields) ? rawC.fields : defC.fields;
+      const fields: ContactFormField[] = fieldsSource
+        .slice(0, 25)
+        .map((f: any, idx: number) => {
+          const type: ContactFieldType = validFieldTypes.has(f?.type) ? f.type : 'text';
+          const id =
+            String(f?.id || `field-${idx}`)
+              .toLowerCase()
+              .replace(/[^a-z0-9_-]+/g, '-')
+              .slice(0, 40) || `field-${idx}`;
+          const options = Array.isArray(f?.options)
+            ? f.options
+                .map((opt: unknown) => cleanStr(opt, '', 80))
+                .filter(Boolean)
+                .slice(0, 20)
+            : undefined;
+          return {
+            id,
+            label: cleanStr(f?.label, `Field ${idx + 1}`, 80),
+            type,
+            placeholder: f?.placeholder ? cleanStr(f.placeholder, '', 120) : undefined,
+            required: Boolean(f?.required),
+            options: type === 'dropdown' ? options || [] : undefined,
+            enabled: f?.enabled !== undefined ? Boolean(f.enabled) : true,
+          };
+        });
+      const recipientEmails = (() => {
+        const rawList = Array.isArray(rawC.recipientEmails)
+          ? rawC.recipientEmails.join(',')
+          : typeof rawC.recipientEmails === 'string'
+            ? rawC.recipientEmails
+            : defC.recipientEmails || '';
+        return rawList
+          .split(',')
+          .map((e: string) => e.trim().toLowerCase())
+          .filter((e: string) => isValidEmail(e))
+          .slice(0, 10)
+          .join(', ');
+      })();
+      return {
+        enabled: rawC.enabled !== undefined ? Boolean(rawC.enabled) : defC.enabled,
+        heading: cleanStr(rawC.heading, defC.heading, 120),
+        subheading: cleanStr(rawC.subheading, defC.subheading, 300),
+        recipientEmails,
+        phoneNumber: cleanStr(rawC.phoneNumber ?? rawC.phone, defC.phoneNumber || '', 40),
+        whatsappNumber: cleanStr(rawC.whatsappNumber, defC.whatsappNumber || '', 40),
+        whatsappDefaultMessage: cleanStr(
+          rawC.whatsappDefaultMessage,
+          defC.whatsappDefaultMessage || '',
+          200
+        ),
+        address: cleanStr(rawC.address, defC.address || '', 240),
+        officeHours: cleanStr(rawC.officeHours, defC.officeHours || '', 120),
+        submitLabel: cleanStr(rawC.submitLabel, defC.submitLabel || 'Send Message', 40),
+        successMessage: cleanStr(rawC.successMessage, defC.successMessage, 240),
+        showForumButtonEveryPage:
+          rawC.showForumButtonEveryPage !== undefined
+            ? Boolean(rawC.showForumButtonEveryPage)
+            : defC.showForumButtonEveryPage,
+        forumButtonLabel: cleanStr(rawC.forumButtonLabel, defC.forumButtonLabel, 40),
+        fields: fields.length > 0 ? fields : defC.fields,
+      } satisfies ContactFormConfig;
+    })(),
     updatedAt: Date.now(),
   };
 }
@@ -2826,6 +3034,354 @@ async function startServer() {
       return;
     }
     res.json({ item: found });
+  });
+
+  // --- Helper: optional session lookup for public/authenticated forum endpoints ---
+  const getOptionalActor = (req: Request): {
+    userId?: string;
+    name?: string;
+    email?: string;
+    role: 'admin' | 'customer' | 'guest';
+  } => {
+    try {
+      const found = getRequestSessionToken(req);
+      if (!found?.token) return { role: 'guest' };
+      const tokenHash = sha256HexServer(found.token);
+      const stored = sessionsByHash.get(tokenHash);
+      if (!stored || stored.expiresAt <= Date.now() || isSessionRevoked(found.token, tokenHash, stored.jti)) {
+        return { role: 'guest' };
+      }
+      if (stored.uid === ENV_ADMIN_ID) {
+        return {
+          userId: ENV_ADMIN_ID,
+          name: 'Administrator',
+          email: ADMIN_ENV_EMAIL || siteConfig.contactEmail || 'admin@local',
+          role: 'admin',
+        };
+      }
+      const user = usersById.get(stored.uid);
+      if (!user) return { role: 'guest' };
+      const role = getUserRole(user);
+      return { userId: user.id, name: user.name, email: user.email, role };
+    } catch {
+      return { role: 'guest' };
+    }
+  };
+
+  const getAdminNotificationRecipients = (): string[] => {
+    const out = new Set<string>();
+    const cfgRaw = siteConfig?.contactConfig?.recipientEmails || '';
+    for (const e of cfgRaw.split(',').map((s) => s.trim())) {
+      if (isValidEmail(e)) out.add(e.toLowerCase());
+    }
+    if (siteConfig?.contactEmail && isValidEmail(siteConfig.contactEmail)) {
+      out.add(siteConfig.contactEmail.toLowerCase());
+    }
+    if (ADMIN_ENV_EMAIL && isValidEmail(ADMIN_ENV_EMAIL)) {
+      out.add(ADMIN_ENV_EMAIL.toLowerCase());
+    }
+    if (out.size === 0) {
+      for (const u of usersById.values()) {
+        if (getUserRole(u) === 'admin' && isValidEmail(u.email)) {
+          out.add(u.email.toLowerCase());
+          break;
+        }
+      }
+    }
+    return Array.from(out);
+  };
+
+  const forumUploadJsonParser = express.json({ limit: '16mb' });
+
+  // --- Contact Form Public & Admin APIs ---
+  app.post('/api/contact', jsonParser, async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`contact:${ip}`, 10, 60_000)) {
+      res.status(429).json({ error: 'Too many messages sent. Please wait a minute and try again.' });
+      return;
+    }
+    const cfg = siteConfig.contactConfig || DEFAULT_CONTACT_CONFIG;
+    if (!cfg.enabled) {
+      res.status(403).json({ error: 'The contact form is currently disabled.' });
+      return;
+    }
+    const rawFields = req.body?.fields && typeof req.body.fields === 'object' ? req.body.fields : {};
+    const sanitizedFields: Record<string, string> = {};
+    for (const f of cfg.fields) {
+      if (f.enabled === false) continue;
+      const rawVal = String(rawFields[f.id] ?? '').trim().slice(0, 2000);
+      if (f.required && !rawVal) {
+        res.status(400).json({ error: `Please complete "${f.label}".` });
+        return;
+      }
+      if (f.type === 'email' && rawVal && !isValidEmail(rawVal)) {
+        res.status(400).json({ error: `Please enter a valid email address for "${f.label}".` });
+        return;
+      }
+      if (rawVal) sanitizedFields[f.label] = rawVal;
+    }
+    if (Object.keys(sanitizedFields).length === 0) {
+      res.status(400).json({ error: 'Please fill in at least one field before sending.' });
+      return;
+    }
+
+    const recipients = getAdminNotificationRecipients();
+    const bodyLines = Object.entries(sanitizedFields)
+      .map(([k, v]) => `${k}: ${v}`)
+      .join('\n');
+
+    let emailed = false;
+    let emailNote: string | undefined;
+    if (recipients.length > 0) {
+      const origin = getExpectedOrigin(req);
+      for (const to of recipients) {
+        const result = await sendNotificationEmailSafe({
+          to,
+          subject: `[Contact] New inquiry on ${siteConfig.brandName || 'Yadvi Galaxy'}`,
+          badgeText: 'Contact Form',
+          heading: 'New Contact Inquiry Received',
+          bodyText: bodyLines,
+          secondaryText: cfg.phoneNumber || cfg.whatsappNumber ? `Admin replies can also be sent via your configured email/WhatsApp.` : '',
+          ctaLabel: 'Open Admin Inbox',
+          actionUrl: `${origin}/admin?section=contact-form`,
+        });
+        if (result.ok) emailed = true;
+        if (result.note) emailNote = result.note;
+      }
+    } else {
+      emailNote = 'No recipient email configured yet. Add one in Admin → Contact Form.';
+    }
+
+    const rec = forumService.recordContactSubmission(sanitizedFields, recipients, emailed, emailNote);
+    res.json({ ok: true, id: rec.id, message: cfg.successMessage, emailed, emailNote });
+  });
+
+  app.get('/api/admin/contact-submissions', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ submissions: forumService.listContactSubmissions() });
+  });
+
+  // --- Community Forum & Support Tickets APIs ---
+  app.get('/api/forum/categories', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ categories: forumService.getCategories() });
+  });
+
+  app.put('/api/admin/forum/categories', requireAdmin, jsonParser, (req, res) => {
+    const updated = forumService.setCategories(req.body?.categories);
+    res.json({ categories: updated });
+  });
+
+  app.get('/api/forum/tickets', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const tickets = forumService.listTickets({
+      category: typeof req.query.category === 'string' ? req.query.category : 'all',
+      status: typeof req.query.status === 'string' ? req.query.status : 'all',
+      q: typeof req.query.q === 'string' ? req.query.q : '',
+    });
+    res.json({ tickets });
+  });
+
+  app.get('/api/forum/tickets/:id', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ticket = forumService.getTicketDetail(req.params.id);
+    if (!ticket) {
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+    res.json({ ticket });
+  });
+
+  app.post('/api/forum/tickets', forumUploadJsonParser, async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`forum-create:${ip}`, 12, 60_000)) {
+      res.status(429).json({ error: 'Too many tickets submitted recently. Please wait a minute.' });
+      return;
+    }
+    const actor = getOptionalActor(req);
+    const authorName =
+      actor.name || String(req.body?.authorName || '').trim() || 'Community Member';
+    const authorEmail =
+      actor.email || (isValidEmail(String(req.body?.authorEmail || '')) ? String(req.body.authorEmail).trim() : undefined);
+
+    const created = forumService.createTicket({
+      title: String(req.body?.title || ''),
+      category: String(req.body?.category || 'general'),
+      description: String(req.body?.description || ''),
+      pageUrl: typeof req.body?.pageUrl === 'string' ? req.body.pageUrl : undefined,
+      authorName,
+      authorEmail,
+      authorUserId: actor.userId,
+      authorRole: actor.role,
+      attachments: Array.isArray(req.body?.attachments) ? req.body.attachments : [],
+    });
+
+    if (!created.ok) {
+      res.status(400).json({ error: created.error });
+      return;
+    }
+
+    // Email admin with a single-use 48-hour auto-login reply link
+    const recipients = getAdminNotificationRecipients();
+    const origin = getExpectedOrigin(req);
+    for (const to of recipients) {
+      const token = forumService.createAdminMagicLinkToken(created.ticket.id, to);
+      const replyUrl = `${origin}/forum?ticket=${encodeURIComponent(created.ticket.id)}&adminToken=${encodeURIComponent(token)}`;
+      await sendNotificationEmailSafe({
+        to,
+        subject: `[Ticket ${created.ticket.ticketNumber}] ${created.ticket.title}`,
+        badgeText: `New ${created.ticket.category} ticket`,
+        heading: `${created.ticket.ticketNumber}: ${created.ticket.title}`,
+        bodyText: `Submitted by: ${authorName}${authorEmail ? ` (${authorEmail})` : ''}\nPage: ${created.ticket.pageUrl || '/'}\n\n${created.ticket.description}`,
+        secondaryText: `Attachments scanned & verified: ${created.ticket.attachments.length}. Click the button below to auto-sign in as Admin and reply directly to this ticket (one-time secure link, expires in 48 hours).`,
+        ctaLabel: 'Auto-Login & Reply to Ticket',
+        actionUrl: replyUrl,
+      });
+    }
+
+    res.status(201).json({ ticket: created.ticket });
+  });
+
+  app.post('/api/forum/tickets/:id/reply', forumUploadJsonParser, (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`forum-reply:${ip}`, 25, 60_000)) {
+      res.status(429).json({ error: 'Please wait a moment before posting another reply.' });
+      return;
+    }
+    const actor = getOptionalActor(req);
+    const authorName =
+      actor.name || String(req.body?.authorName || '').trim() || 'Community Member';
+    const authorEmail =
+      actor.email || (isValidEmail(String(req.body?.authorEmail || '')) ? String(req.body.authorEmail).trim() : undefined);
+
+    const result = forumService.addReply(req.params.id, {
+      authorName,
+      authorEmail,
+      authorRole: actor.role,
+      message: String(req.body?.message || ''),
+      suggestion: typeof req.body?.suggestion === 'string' ? req.body.suggestion : undefined,
+      attachments: Array.isArray(req.body?.attachments) ? req.body.attachments : [],
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ticket: result.ticket });
+  });
+
+  app.post('/api/forum/tickets/:id/status', jsonParser, (req, res) => {
+    const actor = getOptionalActor(req);
+    const rawStatus = String(req.body?.status || '').trim();
+    const allowedStatuses = new Set<ForumTicketStatus>(['open', 'closed', 'permanently_closed']);
+    if (!allowedStatuses.has(rawStatus as ForumTicketStatus)) {
+      res.status(400).json({ error: 'Invalid ticket status.' });
+      return;
+    }
+    const result = forumService.updateTicketStatus(
+      req.params.id,
+      rawStatus as ForumTicketStatus,
+      actor
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ ticket: result.ticket });
+  });
+
+  app.post('/api/admin/forum/tickets/:id/pin', requireAdmin, (req, res) => {
+    const updated = forumService.togglePin(req.params.id);
+    if (!updated) {
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+    res.json({ ticket: updated });
+  });
+
+  app.delete('/api/admin/forum/tickets/:id', requireAdmin, (req, res) => {
+    const ok = forumService.deleteTicket(req.params.id);
+    if (!ok) {
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/forum/attachments/:id', (req, res) => {
+    const found = forumService.findAttachmentPath(req.params.id);
+    if (!found) {
+      res.status(404).json({ error: 'Attachment not found.' });
+      return;
+    }
+    const safeDownloadName = found.attachment.name.replace(/["\\\r\n]/g, '_');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', found.attachment.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
+    res.sendFile(found.path);
+  });
+
+  app.post('/api/forum/admin-magic-login', jsonParser, (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`magic-login:${ip}`, 10, 60_000)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
+      return;
+    }
+    const consumed = forumService.consumeAdminMagicToken(String(req.body?.token || ''));
+    if (!consumed.ok) {
+      res.status(401).json({ error: consumed.error });
+      return;
+    }
+    let adminUser: StoredUser | undefined;
+    const byEmail = usersByEmail.get(consumed.adminEmail.toLowerCase());
+    if (byEmail && getUserRole(byEmail) === 'admin') {
+      adminUser = byEmail;
+    } else {
+      for (const u of usersById.values()) {
+        if (getUserRole(u) === 'admin') {
+          adminUser = u;
+          break;
+        }
+      }
+    }
+
+    if (!adminUser) {
+      if (ADMIN_ENV_EMAIL && ADMIN_ENV_EMAIL.toLowerCase() === consumed.adminEmail.toLowerCase()) {
+        const now = Date.now();
+        const issuedEnv = createPersistentSession(
+          req,
+          res,
+          ENV_ADMIN_ID,
+          ADMIN_ENV_EMAIL,
+          'admin',
+          true,
+          'Administrator'
+        );
+        res.json({
+          ok: true,
+          ticketId: consumed.ticketId,
+          token: issuedEnv.token,
+          user: {
+            id: ENV_ADMIN_ID,
+            name: 'Administrator',
+            email: ADMIN_ENV_EMAIL,
+            role: 'admin',
+            createdAt: now,
+          },
+        });
+        return;
+      }
+      res.status(403).json({ error: 'No administrator account is available to complete auto-login.' });
+      return;
+    }
+
+    const issued = issueUserSession(req, res, adminUser, true);
+    res.json({
+      ok: true,
+      ticketId: consumed.ticketId,
+      token: issued.token,
+      user: serializePublicUser(adminUser),
+    });
   });
 
   // --- Admin CMS Posts & Pages CRUD ---
@@ -5787,8 +6343,9 @@ async function startServer() {
     saveEcommerceStore(DATA_DIR, store);
     scheduleExternalDbSync();
     if (!result.allowed) {
-      res.status(tier === 'free-lite' ? 429 : 402).json({
+      res.status(result.requireLogin ? 401 : tier === 'free-lite' ? 429 : 402).json({
         allowed: false,
+        requireLogin: Boolean(result.requireLogin),
         reason: result.reason,
         member: result.status,
       });
@@ -5799,6 +6356,129 @@ async function startServer() {
       usedCredit: Boolean(result.usedCredit),
       member: result.status,
     });
+  });
+
+  // Send any exported file to email (optionally zipped), enforcing guest 3-download -> login -> quota rules
+  app.post('/api/downloads/send-email', express.json({ limit: '16mb' }), async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const toEmail = String(req.body?.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail) || toEmail.length > 160) {
+        res.status(400).json({ error: 'Please enter a valid recipient email address.' });
+        return;
+      }
+      const rawName = String(req.body?.filename || 'download.bin').trim();
+      const safeName = rawName.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+/, '').slice(0, 120) || 'download.bin';
+      const mimeType = String(req.body?.mimeType || 'application/octet-stream').trim().slice(0, 120);
+      const base64 = String(req.body?.fileBase64 || '').trim();
+      const asZip = Boolean(req.body?.asZip);
+      const rawTier = String(req.body?.tier || 'free-lite');
+      const tier: 'free-lite' | 'full-hd' | 'high-compression' =
+        rawTier === 'full-hd'
+          ? 'full-hd'
+          : rawTier === 'high-compression'
+            ? 'high-compression'
+            : 'free-lite';
+
+      if (!base64) {
+        res.status(400).json({ error: 'File payload is missing.' });
+        return;
+      }
+      const cleanedB64 = base64.includes(',') ? base64.split(',').pop() || '' : base64;
+      const rawBuffer = Buffer.from(cleanedB64, 'base64');
+      if (rawBuffer.length === 0) {
+        res.status(400).json({ error: 'Empty file cannot be emailed.' });
+        return;
+      }
+      if (rawBuffer.length > 12 * 1024 * 1024) {
+        res.status(413).json({ error: 'File is larger than the 12 MB email attachment limit. Please download directly or enable compression.' });
+        return;
+      }
+
+      // Enforce guest 3-download limit -> login -> logged-in free quota -> paid/credits
+      const store = loadEcommerceStore(DATA_DIR);
+      const userId = getOptionalUserId(req);
+      const visitorId = getOrSetVisitorId(req, res);
+      const result = consumeDownloadQuota(store, { userId, visitorId, tier });
+      saveEcommerceStore(DATA_DIR, store);
+      scheduleExternalDbSync();
+
+      if (!result.allowed) {
+        res.status(result.requireLogin ? 401 : tier === 'free-lite' ? 429 : 402).json({
+          allowed: false,
+          requireLogin: Boolean(result.requireLogin),
+          reason: result.reason,
+          member: result.status,
+        });
+        return;
+      }
+
+      let attachmentBuffer: Buffer = rawBuffer;
+      let attachmentName = safeName;
+      let attachmentMime = mimeType;
+
+      if (asZip && !safeName.toLowerCase().endsWith('.zip')) {
+        const zip = new JSZip();
+        zip.file(safeName, rawBuffer);
+        const zipOut = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+        attachmentBuffer = Buffer.from(zipOut);
+        const baseNoExt = safeName.replace(/\.[^.]+$/, '') || 'download';
+        attachmentName = `${baseNoExt}.zip`;
+        attachmentMime = 'application/zip';
+      }
+
+      const brandName = siteConfig.brandName || 'Yadvi Galaxy';
+      const baseTpl = Object.values(DEFAULT_EMAIL_TEMPLATES)[0];
+      const mailTpl = {
+        ...baseTpl,
+        subject: `Your file from ${brandName}: ${attachmentName}`,
+        badgeText: asZip ? 'ZIP Attachment' : 'Direct File Delivery',
+        heading: 'Your Requested File is Ready',
+        greeting: 'Hello,',
+        bodyText: `Attached is "${attachmentName}" (${Math.max(1, Math.round(attachmentBuffer.length / 1024))} KB)${asZip ? ' packaged inside a ZIP archive' : ''}, generated on ${brandName}.`,
+        secondaryText: 'Thank you for using our studio tools! Keep this email for your records.',
+        ctaLabel: '',
+        showCodeBox: false,
+        footerNote: `Sent securely from ${brandName}.`,
+      };
+
+      const entry = await dispatchEmail({
+        provider: emailSettingsConfig.activeProvider,
+        settings: emailSettingsConfig,
+        template: mailTpl,
+        templateId: 'test',
+        to: toEmail,
+        vars: { name: toEmail.split('@')[0], email: toEmail, brandName },
+        attachments: [
+          {
+            filename: attachmentName,
+            content: attachmentBuffer,
+            contentType: attachmentMime,
+          },
+        ],
+        onLog: (logEntry) => {
+          emailOutbox.unshift(logEntry);
+          if (emailOutbox.length > 200) emailOutbox.length = 200;
+        },
+      });
+
+      res.json({
+        ok: true,
+        allowed: true,
+        emailedAsZip: asZip,
+        filename: attachmentName,
+        deliveryStatus: entry.status,
+        deliveryNote:
+          entry.status === 'captured'
+            ? 'Email queued in server preview outbox (configure SMTP/Resend/SendGrid in Admin → Email for live inbox delivery).'
+            : entry.status === 'sent'
+              ? `File emailed to ${toEmail}!`
+              : entry.error || 'Email delivery failed.',
+        member: result.status,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to email file.' });
+    }
   });
 
   app.post('/api/monetization/checkout', jsonParser, (req, res) => {

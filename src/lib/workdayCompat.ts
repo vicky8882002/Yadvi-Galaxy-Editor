@@ -313,8 +313,8 @@ export function calculateWorkdayReport(
       severity: 'critical',
       detail: singleColumn
         ? 'Top-to-bottom reading order parses cleanly across Naukri, Foundit, Shine, Workday, LinkedIn, Indeed, and Taleo.'
-        : 'Multi-column/sidebar layouts can scramble autofill on Workday, Foundit, and Taleo. Switch to single-column.',
-      fixable: true,
+        : 'Multi-column/sidebar layouts can scramble autofill on Workday, Foundit, and Taleo. Kept as-is by auto-repair; change manually in Layouts if desired.',
+      fixable: false,
     },
     {
       id: 'no-photo',
@@ -323,8 +323,8 @@ export function calculateWorkdayReport(
       severity: 'critical',
       detail: noPhoto
         ? 'Photo disabled so every ATS parser reads only clean text.'
-        : 'Most global ATS portals ignore headshots and embedded graphics can disrupt parsing.',
-      fixable: true,
+        : 'Most global ATS portals ignore headshots. Kept as-is by auto-repair; toggle in Design if desired.',
+      fixable: false,
     },
     {
       id: 'no-icons-bars',
@@ -333,8 +333,8 @@ export function calculateWorkdayReport(
       severity: 'critical',
       detail: noIconsBars
         ? 'Plain text skills and contact line parse reliably.'
-        : 'Disable contact icons and convert skill bars/dots to plain comma-separated text.',
-      fixable: true,
+        : 'Contact icons or skill bars/dots detected. Kept as-is by auto-repair; adjust in Design if desired.',
+      fixable: false,
     },
     {
       id: 'standard-headings',
@@ -375,8 +375,8 @@ export function calculateWorkdayReport(
       severity: 'recommended',
       detail: safeFont
         ? 'Uses universally supported text encoding.'
-        : 'Switch to Helvetica/Arial or Georgia/Times for clean PDF character mapping.',
-      fixable: true,
+        : 'Custom font detected. Kept as-is by auto-repair; switch to Helvetica/Arial or Georgia manually if needed.',
+      fixable: false,
     },
     {
       id: 'company-location',
@@ -397,8 +397,8 @@ export function calculateWorkdayReport(
       severity: 'recommended',
       detail: plainBullets
         ? 'Standard bullets split cleanly inside job portal role descriptions.'
-        : 'Switch chevron/square bullets to standard round dots or dashes.',
-      fixable: true,
+        : 'Decorative bullet glyphs detected. Kept as-is by auto-repair; change in Design if desired.',
+      fixable: false,
     },
     {
       id: 'clean-characters',
@@ -455,12 +455,17 @@ export function calculateWorkdayReport(
   };
 }
 
-/** One-click auto-optimizer converting data, layout, and style into strict Workday format */
+/**
+ * Non-destructive ATS auto-repair:
+ * Corrects technical parsing issues (invisible/zero-width chars, emojis, stray bullet prefixes,
+ * MM/YYYY date formatting, and empty/unrecognized section titles) WITHOUT changing the user's
+ * template/format, column layout, photo, icons, colors, font, spacing, or valid headings.
+ */
 export function applyWorkdayFixes(
   data: ResumeData,
   layout: ResumeLayoutState,
   style: ResumeStyleOptions,
-  targetFormatId = 'workday-classic'
+  targetFormatId?: string
 ): {
   data: ResumeData;
   layout: ResumeLayoutState;
@@ -471,24 +476,40 @@ export function applyWorkdayFixes(
   const changes: string[] = [];
   const nextData: ResumeData = structuredClone(data);
 
-  // Strip emojis / weird symbols from text fields
+  // Strip emojis, zero-width characters, and decorative Unicode symbols
   const stripSymbols = (s: string) =>
     String(s || '')
       .replace(/[\u200B-\u200D\uFEFF\u25A0-\u25FF\u2600-\u27BF\u{1F300}-\u{1FAFF}]/gu, '')
       .replace(/\s+/g, ' ')
       .trim();
 
-  // Standardize section titles
+  // Also strip stray leading bullet characters pasted into bullet text lines
+  const cleanBullet = (s: string) =>
+    stripSymbols(s).replace(/^[•·▪▫▸▹►▻➤➢✓✔✦★☆‣⁃–—-]\s+/, '').trim();
+
+  // Only replace section titles that are empty or unrecognized — keep valid aliases intact
   let titleChanged = false;
   (Object.keys(WORKDAY_STANDARD_TITLES) as ResumeCoreSectionId[]).forEach((key) => {
-    if (nextData.sectionTitles[key] !== WORKDAY_STANDARD_TITLES[key]) {
+    const current = String(nextData.sectionTitles[key] || '').trim();
+    if (!current || !WORKDAY_ACCEPTED_HEADINGS[key].test(current)) {
       nextData.sectionTitles[key] = WORKDAY_STANDARD_TITLES[key];
       titleChanged = true;
     }
   });
-  if (titleChanged) changes.push('Standardized ATS section headings');
+  if (titleChanged) changes.push('Fixed unrecognized section headings');
 
-  // Normalize dates to MM/YYYY
+  let charsCleaned = false;
+  const trackClean = (before: string, after: string) => {
+    if (before !== after) charsCleaned = true;
+    return after;
+  };
+
+  nextData.basics.fullName = trackClean(nextData.basics.fullName, stripSymbols(nextData.basics.fullName));
+  nextData.basics.jobTitle = trackClean(nextData.basics.jobTitle, stripSymbols(nextData.basics.jobTitle));
+  nextData.basics.location = trackClean(nextData.basics.location, stripSymbols(nextData.basics.location));
+  nextData.basics.summary = trackClean(nextData.basics.summary, stripSymbols(nextData.basics.summary));
+
+  // Normalize dates to MM/YYYY and clean stray characters/symbols
   let dateChanged = false;
   nextData.experience = nextData.experience.map((e) => {
     const ns = normalizeDateForWorkday(e.startDate, '01');
@@ -496,12 +517,12 @@ export function applyWorkdayFixes(
     if (ns !== e.startDate || ne !== e.endDate) dateChanged = true;
     return {
       ...e,
-      role: stripSymbols(e.role),
-      company: stripSymbols(e.company),
-      location: stripSymbols(e.location),
+      role: trackClean(e.role, stripSymbols(e.role)),
+      company: trackClean(e.company, stripSymbols(e.company)),
+      location: trackClean(e.location, stripSymbols(e.location)),
       startDate: ns,
       endDate: ne,
-      bullets: e.bullets.map(stripSymbols),
+      bullets: e.bullets.map((b) => trackClean(b, cleanBullet(b))),
     };
   });
   nextData.education = nextData.education.map((ed) => {
@@ -510,95 +531,37 @@ export function applyWorkdayFixes(
     if (ns !== ed.startDate || ne !== ed.endDate) dateChanged = true;
     return {
       ...ed,
-      degree: stripSymbols(ed.degree),
-      school: stripSymbols(ed.school),
-      location: stripSymbols(ed.location),
+      degree: trackClean(ed.degree, stripSymbols(ed.degree)),
+      school: trackClean(ed.school, stripSymbols(ed.school)),
+      location: trackClean(ed.location, stripSymbols(ed.location)),
       startDate: ns,
       endDate: ne,
-      details: stripSymbols(ed.details),
+      details: trackClean(ed.details, stripSymbols(ed.details)),
     };
   });
   if (dateChanged) changes.push('Normalized dates to MM/YYYY');
 
-  nextData.basics.summary = stripSymbols(nextData.basics.summary);
   nextData.projects = nextData.projects.map((p) => ({
     ...p,
-    name: stripSymbols(p.name),
-    description: stripSymbols(p.description),
-    bullets: p.bullets.map(stripSymbols),
+    name: trackClean(p.name, stripSymbols(p.name)),
+    description: trackClean(p.description, stripSymbols(p.description)),
+    bullets: p.bullets.map((b) => trackClean(b, cleanBullet(b))),
   }));
 
-  // Collapse into strict single-column linear order
-  const merged = [...layout.mainOrder, ...layout.sidebarOrder].filter(
-    (id, idx, arr) => arr.indexOf(id) === idx
-  );
-  const preferredFront: ResumeSectionId[] = [
-    'summary',
-    'experience',
-    'skills',
-    'projects',
-    'education',
-    'certifications',
-    'languages',
-    'awards',
-  ];
-  const ordered = [
-    ...preferredFront.filter((id) => merged.includes(id)),
-    ...merged.filter((id) => !preferredFront.includes(id)),
-  ];
-  const nextLayout: ResumeLayoutState = {
-    mainOrder: ordered,
-    sidebarOrder: [],
-    hiddenSections: layout.hiddenSections,
-  };
-  if (!isSingleColumnLayout(style.layoutType) || layout.sidebarOrder.length > 0) {
-    changes.push('Converted to single-column linear order');
-  }
+  nextData.skills = nextData.skills.map((group) => ({
+    ...group,
+    category: trackClean(group.category, stripSymbols(group.category)),
+    items: group.items.map((item) => trackClean(item, stripSymbols(item))),
+  }));
 
-  // Strict Workday-safe visual style
-  const nextStyle: ResumeStyleOptions = {
-    ...style,
-    layoutType: 'single',
-    headerStyle: 'left',
-    sectionStyle: 'underline',
-    bulletStyle: 'disc',
-    skillStyle: 'comma',
-    fontKey: 'helvetica',
-    primaryColor: '#0F172A',
-    secondaryColor: '#334155',
-    headerBg: '#FFFFFF',
-    headerText: '#0F172A',
-    sidebarBg: '#FFFFFF',
-    sidebarText: '#0F172A',
-    textColor: '#111827',
-    mutedColor: '#4B5563',
-    borderColor: '#CBD5E1',
-    accentTint: '#F8FAFC',
-    showPhoto: false,
-    showIcons: false,
-    showDividers: true,
-    underlineLinks: false,
-    fontSizePt: Math.max(9.5, Math.min(10.5, style.fontSizePt || 10)),
-    lineHeight: Math.max(1.32, Math.min(1.45, style.lineHeight || 1.38)),
-    marginMm: Math.max(12, Math.min(18, style.marginMm || 15)),
-    sectionGapPx: 14,
-  };
+  if (charsCleaned) changes.push('Cleaned emojis, symbols, and stray spacing');
 
-  if (style.showPhoto) changes.push('Disabled profile photo');
-  if (style.showIcons) changes.push('Removed contact icons');
-  if (style.skillStyle === 'bars' || style.skillStyle === 'dots') {
-    changes.push('Converted skill bars/dots to comma-separated text');
-  }
-  if (!WORKDAY_SAFE_FONTS.has(style.fontKey)) changes.push('Switched to Helvetica/Arial');
-  if (style.bulletStyle !== 'disc' && style.bulletStyle !== 'dash') {
-    changes.push('Switched to plain bullets');
-  }
-
+  // Preserve layout, photo, icons, colors, fonts, spacing, and format untouched
   return {
     data: nextData,
-    layout: nextLayout,
-    style: nextStyle,
-    formatId: targetFormatId,
+    layout: structuredClone(layout),
+    style: { ...style },
+    formatId: targetFormatId || 'universal-ats-classic',
     changes,
   };
 }

@@ -32,10 +32,12 @@ import {
   apiAdminUpdateOrderStatus,
   type AdminEcommerceStateResponse,
 } from '../lib/monetizationApi';
+import { PAYMENT_GATEWAYS, DEFAULT_ENABLED_PAYMENT_GATEWAYS } from '../data/paymentGateways';
 import type {
   BillingInterval,
   DownloadGateRules,
   OrderStatus,
+  PaymentMethodId,
   ProductType,
   QuotaPeriod,
   StoreProduct,
@@ -481,6 +483,36 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({
                   </select>
                 </label>
               </div>
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-3 items-end">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    Guest Free Downloads (Before Login)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={rulesDraft.guestFreeDownloadsLimit ?? 3}
+                    onChange={(e) =>
+                      setRulesDraft((r) =>
+                        r ? { ...r, guestFreeDownloadsLimit: Math.max(0, Number(e.target.value) || 0) } : r
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer pb-2 text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={rulesDraft.loginRequiredAfterGuest !== false}
+                    onChange={(e) =>
+                      setRulesDraft((r) => (r ? { ...r, loginRequiredAfterGuest: e.target.checked } : r))
+                    }
+                    className="accent-rose-600"
+                  />
+                  Require login after guest limit
+                </label>
+              </div>
             </div>
 
             {/* Quality tiers */}
@@ -623,6 +655,106 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                 />
               </label>
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">Multi-File Pack Price</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={rulesDraft.multiFilePackPrice ?? 5.99}
+                    onChange={(e) =>
+                      setRulesDraft((r) => (r ? { ...r, multiFilePackPrice: Math.max(0, Number(e.target.value) || 0) } : r))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">Files in Multi Pack</span>
+                  <input
+                    type="number"
+                    min={2}
+                    max={500}
+                    value={rulesDraft.multiFilePackCount ?? 10}
+                    onChange={(e) =>
+                      setRulesDraft((r) => (r ? { ...r, multiFilePackCount: Math.max(2, Number(e.target.value) || 10) } : r))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Indian & Foreign Payment Gateways */}
+            <div className="md:col-span-2 space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    Indian &amp; International Payment Gateways
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Toggle which gateways appear in checkout. API secrets are loaded securely from server environment variables.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRulesDraft((r) => (r ? { ...r, enabledPaymentGateways: DEFAULT_ENABLED_PAYMENT_GATEWAYS } : r))
+                  }
+                  className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                >
+                  Enable All ({PAYMENT_GATEWAYS.length})
+                </button>
+              </div>
+              {(['indian', 'international', 'direct'] as const).map((region) => (
+                <div key={region} className="space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    {region === 'indian'
+                      ? 'Indian Payment Gateways'
+                      : region === 'international'
+                        ? 'International / Foreign Gateways'
+                        : 'Direct & Bank Transfers'}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {PAYMENT_GATEWAYS.filter((g) => g.region === region).map((gw) => {
+                      const activeList = rulesDraft.enabledPaymentGateways || DEFAULT_ENABLED_PAYMENT_GATEWAYS;
+                      const enabled = activeList.includes(gw.id);
+                      const toggle = () => {
+                        setRulesDraft((r) => {
+                          if (!r) return r;
+                          const cur = r.enabledPaymentGateways || DEFAULT_ENABLED_PAYMENT_GATEWAYS;
+                          const next: PaymentMethodId[] = cur.includes(gw.id)
+                            ? cur.filter((id) => id !== gw.id)
+                            : [...cur, gw.id];
+                          return { ...r, enabledPaymentGateways: next.length ? next : ['bank_transfer'] };
+                        });
+                      };
+                      return (
+                        <label
+                          key={gw.id}
+                          className={`flex items-start gap-2 rounded-lg border p-2.5 cursor-pointer text-[11px] transition-colors ${
+                            enabled
+                              ? 'border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-900'
+                              : 'border-slate-200 dark:border-slate-800 opacity-60'
+                          }`}
+                        >
+                          <input type="checkbox" checked={enabled} onChange={toggle} className="accent-emerald-600 mt-0.5" />
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {gw.shortLabel} <span className="font-normal text-slate-500">({gw.currencies})</span>
+                            </div>
+                            {gw.envVars.length > 0 && (
+                              <div className="font-mono text-[9px] text-slate-400 truncate">
+                                Env: {gw.envVars.join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {/* Storefront & Checkout */}

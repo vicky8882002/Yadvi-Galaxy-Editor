@@ -10,6 +10,12 @@ import type {
 } from '../src/types.ts';
 import { EMAIL_PROVIDER_META } from '../src/data/defaultAuthEmailConfig.ts';
 
+export interface EmailAttachmentItem {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+}
+
 export interface EmailTemplateVars {
   name: string;
   email: string;
@@ -229,7 +235,8 @@ async function sendViaSmtp(
   replyTo: string,
   to: string,
   subject: string,
-  html: string
+  html: string,
+  attachments?: EmailAttachmentItem[]
 ): Promise<void> {
   if (!host || !user || !pass) {
     throw new Error('Missing SMTP host, username, or password in server environment secrets.');
@@ -248,6 +255,13 @@ async function sendViaSmtp(
     replyTo: replyTo || undefined,
     subject,
     html,
+    attachments: attachments?.length
+      ? attachments.map((a) => ({
+          filename: a.filename,
+          content: a.content,
+          contentType: a.contentType,
+        }))
+      : undefined,
   });
 }
 
@@ -258,9 +272,10 @@ export async function dispatchEmail(params: {
   templateId: EmailTemplateId | 'test';
   to: string;
   vars: EmailTemplateVars;
+  attachments?: EmailAttachmentItem[];
   onLog: (entry: EmailOutboxEntry) => void;
 }): Promise<EmailOutboxEntry> {
-  const { provider, settings, template, templateId, to, vars, onLog } = params;
+  const { provider, settings, template, templateId, to, vars, attachments, onLog } = params;
   const fromEmail = settings.fromEmail || 'no-reply@yadvigalaxy.app';
   const fromName = settings.fromName || vars.brandName || 'Yadvi Galaxy';
   const fromHeader = `"${fromName.replace(/"/g, '')}" <${fromEmail}>`;
@@ -299,7 +314,8 @@ export async function dispatchEmail(params: {
           settings.replyTo,
           to,
           subject,
-          html
+          html,
+          attachments
         );
         break;
       case 'gmail_smtp':
@@ -313,7 +329,8 @@ export async function dispatchEmail(params: {
           settings.replyTo,
           to,
           subject,
-          html
+          html,
+          attachments
         );
         break;
       case 'outlook_smtp':
@@ -327,7 +344,8 @@ export async function dispatchEmail(params: {
           settings.replyTo,
           to,
           subject,
-          html
+          html,
+          attachments
         );
         break;
       case 'yahoo_smtp':
@@ -341,7 +359,8 @@ export async function dispatchEmail(params: {
           settings.replyTo,
           to,
           subject,
-          html
+          html,
+          attachments
         );
         break;
       case 'zoho_smtp':
@@ -355,7 +374,8 @@ export async function dispatchEmail(params: {
           settings.replyTo,
           to,
           subject,
-          html
+          html,
+          attachments
         );
         break;
       case 'icloud_smtp':
@@ -369,7 +389,8 @@ export async function dispatchEmail(params: {
           settings.replyTo,
           to,
           subject,
-          html
+          html,
+          attachments
         );
         break;
       case 'amazon_ses_smtp':
@@ -383,7 +404,8 @@ export async function dispatchEmail(params: {
           settings.replyTo,
           to,
           subject,
-          html
+          html,
+          attachments
         );
         break;
       case 'resend': {
@@ -398,6 +420,9 @@ export async function dispatchEmail(params: {
             reply_to: settings.replyTo || undefined,
             subject,
             html,
+            attachments: attachments?.length
+              ? attachments.map((a) => ({ filename: a.filename, content: a.content.toString('base64') }))
+              : undefined,
           }),
         });
         if (!res.ok) throw new Error(`Resend API error (${res.status}).`);
@@ -415,6 +440,14 @@ export async function dispatchEmail(params: {
             reply_to: settings.replyTo ? { email: settings.replyTo } : undefined,
             subject,
             content: [{ type: 'text/html', value: html }],
+            attachments: attachments?.length
+              ? attachments.map((a) => ({
+                  filename: a.filename,
+                  type: a.contentType,
+                  content: a.content.toString('base64'),
+                  disposition: 'attachment',
+                }))
+              : undefined,
           }),
         });
         if (!res.ok) throw new Error(`SendGrid API error (${res.status}).`);

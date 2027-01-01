@@ -252,7 +252,7 @@ export const AtsCheckerView: React.FC<AtsCheckerViewProps> = ({
       parserReport.passedCount,
       parserReport.totalCount
     );
-    const fixed = applyWorkdayFixes(loaded.data, loaded.layout, loaded.style, 'universal-ats-classic');
+    const fixed = applyWorkdayFixes(loaded.data, loaded.layout, loaded.style, loaded.formatId);
     const nextAts = calculateAtsReport(fixed.data, fixed.layout, fixed.style);
     const nextParser = calculateWorkdayReport(fixed.data, fixed.layout, fixed.style);
     const afterScore = computeCombinedRank(
@@ -261,7 +261,7 @@ export const AtsCheckerView: React.FC<AtsCheckerViewProps> = ({
       nextParser.totalCount
     );
 
-    saveResumeDraftSnapshot(fixed.data, fixed.layout, fixed.formatId, fixed.style, true);
+    saveResumeDraftSnapshot(fixed.data, fixed.layout, fixed.formatId, fixed.style, false);
     saveAtsSnapshot({
       data: fixed.data,
       layout: fixed.layout,
@@ -594,7 +594,7 @@ export const AtsCheckerView: React.FC<AtsCheckerViewProps> = ({
               <ul className="mt-3 space-y-2.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 <li>1. Overall ATS rank score combining parser structure and impact metrics.</li>
                 <li>2. Compatibility across {JOB_PLATFORMS.length} job sites including Naukri, Foundit, Shine, Workday, LinkedIn, Indeed, Greenhouse, and Taleo.</li>
-                <li>3. One-click fixes for headings, MM/YYYY dates, single-column layout, and clean bullets.</li>
+                <li>3. One-click non-destructive corrections for headings, MM/YYYY dates, emojis, and clean bullets — without changing your design.</li>
                 <li>4. Direct options to edit your PDF or open the improved resume inside Resume Maker.</li>
               </ul>
             </div>
@@ -623,8 +623,8 @@ export const AtsCheckerView: React.FC<AtsCheckerViewProps> = ({
                 </div>
                 <p className="text-xs text-emerald-800 dark:text-emerald-300">
                   {boostInfo.changes.length > 0
-                    ? `Applied: ${boostInfo.changes.join(' · ')}`
-                    : 'Your resume already uses Universal ATS Classic single-column formatting. Add missing job-description keywords in the Job Match tab to climb even higher.'}
+                    ? `Corrected (design & layout preserved): ${boostInfo.changes.join(' · ')}`
+                    : 'No text, date, or heading issues needed fixing. Your resume design, layout, and photo are untouched — add missing keywords in Job Match to score higher.'}
                 </p>
               </div>
               <button

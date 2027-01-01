@@ -11,6 +11,8 @@ import {
   FileText,
   UserCheck,
   Layers,
+  ChevronRight,
+  LifeBuoy,
 } from 'lucide-react';
 import { ThemeModeSwitcher, type ThemeMode } from './components/ThemeModeSwitcher';
 import { HomeHubView } from './components/HomeHubView';
@@ -18,6 +20,7 @@ import { PdfEditorView } from './components/PdfEditorView';
 import { WordStudioView } from './components/WordStudioView';
 import { ResumeMakerView } from './components/ResumeMakerView';
 import { AtsCheckerView } from './components/AtsCheckerView';
+import { InvoiceMakerView } from './components/InvoiceMakerView';
 import { ConverterHubView } from './components/ConverterHubView';
 import { BgRemoverView } from './components/BgRemoverView';
 import { ImageResizerView } from './components/ImageResizerView';
@@ -35,6 +38,8 @@ import { DownloadGateModal } from './components/DownloadGateModal';
 import { TopUtilityBar } from './components/TopUtilityBar';
 import { PopupBoxModal } from './components/PopupBoxModal';
 import { LegalPageView } from './components/LegalPageView';
+import { ContactPageView } from './components/ContactPageView';
+import { ForumView } from './components/ForumView';
 import {
   apiFetchPublicAuthConfig,
   apiFetchVaultFiles,
@@ -217,7 +222,7 @@ export default function App() {
     tool: string;
     rules: DownloadGateRules;
     member: EffectiveMemberStatus;
-    authToken: string;
+    authToken: string | null;
   } | null>(null);
 
   // Subtle global status notice
@@ -225,6 +230,7 @@ export default function App() {
 
   const headerNavRef = useRef<HTMLElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const accountDrawerRef = useRef<HTMLDivElement>(null);
 
   const handleCurrencyChange = useCallback((code: string) => {
     const clean = code.toUpperCase();
@@ -401,19 +407,47 @@ export default function App() {
     if (link.href !== href) link.href = href;
   }, [siteConfig.headerMenu]);
 
-  // Close dropdown menus on outside click
+  // Close dropdown menus on outside click & Escape; lock body scroll for mobile sidebars
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
-      if (headerNavRef.current && !headerNavRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (headerNavRef.current && !headerNavRef.current.contains(target)) {
         setOpenDropdownId(null);
       }
-      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+      if (
+        accountMenuRef.current &&
+        !accountMenuRef.current.contains(target) &&
+        (!accountDrawerRef.current || !accountDrawerRef.current.contains(target))
+      ) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenDropdownId(null);
+        setMobileMenuOpen(false);
         setAccountMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
   }, []);
+
+  useEffect(() => {
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+    if ((mobileMenuOpen || accountMenuOpen) && isMobile) {
+      const prev = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = prev;
+      };
+    }
+    return undefined;
+  }, [mobileMenuOpen, accountMenuOpen]);
 
   const flashBanner = useCallback((msg: string) => {
     setBannerNotice(msg);
@@ -461,16 +495,23 @@ export default function App() {
   useEffect(() => {
     const currentPath = getTabHref(tab, converterCat, converterToolId, siteConfig.toolOverrides, cmsSlug);
     const meta = resolveRoute(currentPath, siteConfig.toolOverrides, cmsItems);
+    const seoOv = siteConfig.seoPageOverrides?.[meta.canonicalPath];
     const effectiveOrigin = resolveSslUrl(window.location.origin, siteConfig) || window.location.origin;
-    const fullUrl = `${effectiveOrigin}${meta.canonicalPath}`;
+    const fullUrl = seoOv?.canonicalUrl?.trim()
+      ? seoOv.canonicalUrl.startsWith('/')
+        ? `${effectiveOrigin}${seoOv.canonicalUrl}`
+        : seoOv.canonicalUrl
+      : `${effectiveOrigin}${meta.canonicalPath}`;
     const resolvedTitle =
-      meta.canonicalPath === '/' && siteConfig.seoDefaultTitle
+      seoOv?.title?.trim() ||
+      (meta.canonicalPath === '/' && siteConfig.seoDefaultTitle
         ? siteConfig.seoDefaultTitle
-        : meta.title;
+        : meta.title);
     const resolvedDesc =
-      meta.canonicalPath === '/' && siteConfig.seoDefaultDescription
+      seoOv?.description?.trim() ||
+      (meta.canonicalPath === '/' && siteConfig.seoDefaultDescription
         ? siteConfig.seoDefaultDescription
-        : meta.description;
+        : meta.description);
 
     // Lightweight privacy-safe visitor analytics ping:
     // - waits for auth check so logged-in admins are NEVER counted
@@ -520,13 +561,30 @@ export default function App() {
 
     document.title = resolvedTitle;
     setMetaTag('meta[name="description"]', 'content', resolvedDesc);
-    setMetaTag('meta[name="robots"]', 'content', meta.canonicalPath === '/admin' ? 'noindex, nofollow' : 'index, follow');
+    if (seoOv?.keywords?.trim()) {
+      setMetaTag('meta[name="keywords"]', 'content', seoOv.keywords.trim());
+    }
+    setMetaTag(
+      'meta[name="robots"]',
+      'content',
+      seoOv?.robots || (meta.canonicalPath === '/admin' ? 'noindex, nofollow' : 'index, follow')
+    );
     setMetaTag('meta[property="og:title"]', 'content', resolvedTitle);
     setMetaTag('meta[property="og:description"]', 'content', resolvedDesc);
     setMetaTag('meta[property="og:url"]', 'content', fullUrl);
     setMetaTag('meta[property="og:site_name"]', 'content', siteConfig.brandName || 'Yadvi Galaxy');
     setMetaTag('meta[name="twitter:title"]', 'content', resolvedTitle);
     setMetaTag('meta[name="twitter:description"]', 'content', resolvedDesc);
+
+    if (siteConfig.faviconUrl) {
+      let iconLink = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
+      if (!iconLink) {
+        iconLink = document.createElement('link');
+        iconLink.rel = 'icon';
+        document.head.appendChild(iconLink);
+      }
+      iconLink.href = siteConfig.faviconUrl;
+    }
 
     let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonical) {
@@ -649,39 +707,43 @@ export default function App() {
       filename: string,
       mimeType: string,
       tool: string,
-      mode: 'download' | 'share'
+      mode: 'download' | 'share' = 'download'
     ) => {
-      const runWithAuth = async (authToken: string) => {
-        if (mode === 'download') {
-          const fresh = await refreshMonetization(authToken);
-          if (fresh?.rules?.enabled) {
-            setDlGateState({
-              blob,
-              filename,
-              mimeType,
-              tool,
-              rules: fresh.rules,
-              member: fresh.member,
-              authToken,
-            });
-            return;
-          }
+      if (mode === 'download') {
+        // Always open DownloadGateModal for downloads (guest gets first 3 free downloads/emails -> login required after!)
+        const fresh = await refreshMonetization(token);
+        if (fresh) {
+          setDlGateState({
+            blob,
+            filename,
+            mimeType,
+            tool,
+            rules: fresh.rules,
+            member: fresh.member,
+            authToken: token || null,
+          });
+          return;
         }
-        await executeExportUpload(authToken, blob, filename, mimeType, tool, mode);
-      };
+        triggerBlobDownload(blob, filename);
+        return;
+      }
 
+      // Share mode saves to Wallet -> requires login
       if (!token || !user) {
         setAuthReason(
-          mode === 'download'
-            ? `Sign in to download "${filename}" and save a temporary copy in your Wallet.`
-            : `Sign in to save "${filename}" to your Wallet and share it with free cloud drives.`
+          `Sign in to save "${filename}" to your Wallet and share it with free cloud drives.`
         );
-        setPendingAction({ label: filename, run: runWithAuth });
+        setPendingAction({
+          label: filename,
+          run: async (authToken: string) => {
+            await executeExportUpload(authToken, blob, filename, mimeType, tool, 'share');
+          },
+        });
         setAuthModalOpen(true);
         return;
       }
 
-      await runWithAuth(token);
+      await executeExportUpload(token, blob, filename, mimeType, tool, 'share');
     },
     [token, user, refreshMonetization, executeExportUpload]
   );
@@ -696,9 +758,14 @@ export default function App() {
         freeMaxKb: rules.freeMaxKb,
         freeQualityPercent: rules.freeQualityPercent,
       });
-      await executeExportUpload(authToken, opt.blob, opt.filename, opt.blob.type || mimeType, tool, 'download');
+      if (authToken) {
+        await executeExportUpload(authToken, opt.blob, opt.filename, opt.blob.type || mimeType, tool, 'download');
+      } else {
+        triggerBlobDownload(opt.blob, opt.filename);
+        flashBanner(`Downloaded "${opt.filename}" (${Math.max(0, (rules.guestFreeDownloadsLimit ?? 3) - nextMember.used)} free guest downloads left).`);
+      }
     },
-    [dlGateState, executeExportUpload]
+    [dlGateState, executeExportUpload, flashBanner]
   );
 
   const handleAuthenticated = async (newToken: string, newUser: AuthUser) => {
@@ -765,20 +832,32 @@ export default function App() {
 
       {/* Strict 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 h-14 md:h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-        <div className="h-full max-w-[1440px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-4 md:gap-8">
-          {/* Zone 1: Single-line Brand Wordmark + Optional Custom Logo */}
-          <a
-            href="/"
-            onClick={(e) => interceptNavClick(e, () => handleNavigate('home'))}
-            className="inline-flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {siteConfig.logoUrl && (
-              <img
-                src={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
-                alt={siteConfig.brandName}
-                className="h-7 w-auto max-w-[120px] object-contain rounded"
-              />
-            )}
+        <div className="h-full max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
+          {/* Zone 1: Left app drawer trigger (mobile) + Single-line Brand Wordmark */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                setMobileMenuOpen((v) => !v);
+              }}
+              className="md:hidden p-2 -ml-1 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all cursor-pointer"
+              aria-label="Open left navigation menu"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+            <a
+              href="/"
+              onClick={(e) => interceptNavClick(e, () => handleNavigate('home'))}
+              className="inline-flex items-center gap-2 text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {siteConfig.logoUrl && (
+                <img
+                  src={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+                  alt={siteConfig.brandName}
+                  className="h-7 w-auto max-w-[120px] object-contain rounded"
+                />
+              )}
             <span>
               {siteConfig.brandFirst}{' '}
               <span
@@ -798,6 +877,7 @@ export default function App() {
               </span>
             </span>
           </a>
+          </div>
 
           {/* Zone 2: Dynamic Admin-Editable Header Menu (drag/drop, icons, colors, fonts, custom links) */}
           <nav
@@ -951,23 +1031,32 @@ export default function App() {
               <div ref={accountMenuRef} className="relative flex flex-col items-end">
                 <button
                   type="button"
-                  onClick={() => setAccountMenuOpen((o) => !o)}
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setAccountMenuOpen((o) => !o);
+                  }}
                   title={user.name}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer leading-tight"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 md:py-1 rounded-xl md:rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer leading-tight"
+                  aria-label="Open account and admin menu"
                 >
-                  <span className="max-w-[130px] truncate">Hi, {user.name.split(/\s+/)[0] || user.name}</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span className="md:hidden w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                    {(user.name.trim()[0] || 'U').toUpperCase()}
+                  </span>
+                  <span className="max-w-[96px] sm:max-w-[130px] truncate">
+                    Hi, {user.name.split(/\s+/)[0] || user.name}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                 </button>
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline leading-tight whitespace-nowrap cursor-pointer"
+                  className="hidden md:inline-flex mt-0.5 items-center gap-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline leading-tight whitespace-nowrap cursor-pointer"
                 >
                   <LogOut className="w-3 h-3" />
                   Log out
                 </button>
                 {accountMenuOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50">
+                  <div className="hidden md:block absolute right-0 top-full mt-2 w-56 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50">
                     <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800">
                       <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                         Hi, {user.name}
@@ -1017,111 +1106,341 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthReason(undefined);
-                  setPendingAction(null);
-                  setAuthModalOpen(true);
-                }}
-                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Sign in
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className="md:hidden p-2 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              aria-label="Toggle navigation menu"
-            >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Drawer */}
-        {mobileMenuOpen && (
-          <div className="md:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-4 space-y-1 shadow-xl rounded-b-3xl max-h-[75dvh] overflow-y-auto">
-            {ensureCoreMenusInList(
-              Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
-                ? siteConfig.headerMenu
-                : DEFAULT_HEADER_MENU
-            )
-              .filter(
-                (it) =>
-                  it.visible !== false &&
-                  it.id !== 'nav-admin' &&
-                  String(it.url || '').replace(/\/+$/, '') !== '/admin'
-              )
-              .flatMap((it) => {
-                const kids = (it.children || []).filter(
-                  (c) =>
-                    c.visible !== false &&
-                    c.id !== 'nav-admin' &&
-                    String(c.url || '').replace(/\/+$/, '') !== '/admin'
-                );
-                return kids.length > 0 ? [it, ...kids] : [it];
-              })
-              .map((it) => {
-                const itemUrl = resolveSslUrl(it.url, siteConfig);
-                const isExt = /^https?:\/\//i.test(itemUrl) || Boolean(it.openInNewTab);
-                return (
-                  <a
-                    key={it.id}
-                    href={itemUrl}
-                    target={isExt ? '_blank' : undefined}
-                    rel={isExt ? 'noopener noreferrer' : undefined}
-                    style={{
-                      color: it.color || undefined,
-                      fontFamily: it.fontFamily ? `"${it.fontFamily}", sans-serif` : undefined,
-                      fontWeight: it.fontWeight || undefined,
-                    }}
-                    onClick={(e) => {
-                      if (!isExt && itemUrl.startsWith('/')) {
-                        interceptNavClick(e, () => {
-                          const r = resolveRoute(itemUrl, siteConfig.toolOverrides, cmsItems);
-                          handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
-                        });
-                      } else {
-                        setMobileMenuOpen(false);
-                      }
-                    }}
-                    className="flex items-center gap-2.5 w-full min-h-[44px] text-left px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200/70 dark:active:bg-slate-800 cursor-pointer"
-                  >
-                    {it.icon && <MenuIcon name={it.icon} className="w-4 h-4 shrink-0" />}
-                    {it.label}
-                  </a>
-                );
-              })}
-            {user && (
-              <div className="border-t border-slate-200 dark:border-slate-800 pt-2 mt-2 px-3 space-y-1">
-                <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  Hi, {user.name}
-                </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthReason(undefined);
+                    setPendingAction(null);
+                    setAuthModalOpen(true);
+                  }}
+                  className="px-3.5 sm:px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Sign in
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    void handleLogout();
+                    setAccountMenuOpen((o) => !o);
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  className="md:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  aria-label="Open quick menu"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Log out
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 </button>
               </div>
             )}
-            <div className="border-t border-slate-200 dark:border-slate-800 pt-3 mt-2 px-1">
-              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5 px-2">
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Left Slide-Over Navigation App Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Main navigation drawer"
+        >
+          <div
+            className="app-drawer-backdrop fixed inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="app-drawer-left relative z-10 w-[min(84vw,320px)] h-[100dvh] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col pt-safe">
+            <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="inline-flex items-center gap-2 min-w-0 font-bold text-slate-900 dark:text-slate-50">
+                {siteConfig.logoUrl && (
+                  <img
+                    src={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+                    alt={siteConfig.brandName}
+                    className="h-6 w-auto max-w-[96px] object-contain rounded"
+                  />
+                )}
+                <span className="truncate text-base">
+                  {siteConfig.brandFirst}{' '}
+                  <span className="text-rose-600">{siteConfig.brandAccent}</span>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1" aria-label="Mobile navigation">
+              {ensureCoreMenusInList(
+                Array.isArray(siteConfig.headerMenu) && siteConfig.headerMenu.length > 0
+                  ? siteConfig.headerMenu
+                  : DEFAULT_HEADER_MENU
+              )
+                .filter(
+                  (it) =>
+                    it.visible !== false &&
+                    it.id !== 'nav-admin' &&
+                    String(it.url || '').replace(/\/+$/, '') !== '/admin'
+                )
+                .flatMap((it) => {
+                  const kids = (it.children || []).filter(
+                    (c) =>
+                      c.visible !== false &&
+                      c.id !== 'nav-admin' &&
+                      String(c.url || '').replace(/\/+$/, '') !== '/admin'
+                  );
+                  return kids.length > 0
+                    ? [{ item: it, depth: 0 }, ...kids.map((c) => ({ item: c, depth: 1 }))]
+                    : [{ item: it, depth: 0 }];
+                })
+                .map(({ item: it, depth }) => {
+                  const itemUrl = resolveSslUrl(it.url, siteConfig);
+                  const isExt = /^https?:\/\//i.test(itemUrl) || Boolean(it.openInNewTab);
+                  const cleanUrl = itemUrl.replace(/\/+$/, '') || '/';
+                  const cleanCur =
+                    (typeof window !== 'undefined' ? window.location.pathname : '/').replace(
+                      /\/+$/,
+                      ''
+                    ) || '/';
+                  const isActive =
+                    !isExt &&
+                    (cleanUrl === '/'
+                      ? cleanCur === '/'
+                      : cleanCur === cleanUrl || cleanCur.startsWith(`${cleanUrl}/`));
+                  return (
+                    <a
+                      key={it.id}
+                      href={itemUrl}
+                      target={isExt ? '_blank' : undefined}
+                      rel={isExt ? 'noopener noreferrer' : undefined}
+                      style={{
+                        color: !isActive && it.color ? it.color : undefined,
+                        fontFamily: it.fontFamily ? `"${it.fontFamily}", sans-serif` : undefined,
+                        fontWeight: it.fontWeight || undefined,
+                      }}
+                      onClick={(e) => {
+                        if (!isExt && itemUrl.startsWith('/')) {
+                          interceptNavClick(e, () => {
+                            const r = resolveRoute(itemUrl, siteConfig.toolOverrides, cmsItems);
+                            handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
+                          });
+                        } else {
+                          setMobileMenuOpen(false);
+                        }
+                      }}
+                      className={`flex items-center justify-between gap-2 w-full min-h-[44px] text-left rounded-xl text-sm transition-colors cursor-pointer ${
+                        depth > 0 ? 'pl-8 pr-3 py-2' : 'px-3 py-2.5'
+                      } ${
+                        isActive
+                          ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold'
+                          : 'font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200/70'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        {it.icon && <MenuIcon name={it.icon} className="w-4 h-4 shrink-0" />}
+                        <span className="truncate">{it.label}</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 opacity-40 shrink-0" />
+                    </a>
+                  );
+                })}
+
+              {monetizationRules?.enableStorePage !== false && (
+                <a
+                  href="/pricing"
+                  onClick={(e) => interceptNavClick(e, () => handleNavigate('pricing'))}
+                  className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3 py-2.5 mt-2 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Crown className="w-4 h-4 text-rose-600" />
+                    {memberStatus?.isPremium ? memberStatus.planName : 'Pricing & Plans'}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-40" />
+                </a>
+              )}
+
+              {user?.role === 'admin' && (
+                <a
+                  href="/admin"
+                  onClick={(e) => interceptNavClick(e, () => handleNavigate('admin'))}
+                  className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-sm font-semibold hover:bg-slate-800 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-rose-400" />
+                    Admin Panel
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                </a>
+              )}
+            </nav>
+
+            <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 p-4 pb-safe space-y-2">
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 Display theme
               </div>
               <ThemeModeSwitcher mode={themeMode} onChange={setThemeMode} size="sm" fullWidth />
             </div>
-          </div>
-        )}
-      </header>
+          </aside>
+        </div>
+      )}
+
+      {/* Mobile Right Slide-Over Account & Admin App Drawer */}
+      {accountMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Account and admin drawer"
+        >
+          <div
+            className="app-drawer-backdrop fixed inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+            onClick={() => setAccountMenuOpen(false)}
+          />
+          <aside
+            ref={accountDrawerRef}
+            className="app-drawer-right relative z-10 w-[min(82vw,300px)] h-[100dvh] bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col pt-safe"
+          >
+            <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {user ? 'Account & Admin' : 'Quick Menu'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAccountMenuOpen(false)}
+                className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="Close right menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-2">
+              {user ? (
+                <>
+                  <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/70 p-3 flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-rose-600 text-white text-sm font-bold flex items-center justify-center shrink-0">
+                      {(user.name.trim()[0] || 'U').toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {user.name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {user.email}
+                      </div>
+                      <div className="mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-600 dark:text-rose-400">
+                        {user.role === 'admin'
+                          ? 'Administrator'
+                          : memberStatus?.isPremium
+                            ? memberStatus.planName
+                            : 'Member'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {user.role === 'admin' && (
+                    <a
+                      href="/admin"
+                      onClick={(e) => interceptNavClick(e, () => handleNavigate('admin'))}
+                      className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-900 dark:bg-rose-600 text-white text-sm font-semibold hover:opacity-95 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        <ShieldCheck className="w-4 h-4 shrink-0" />
+                        Open Admin Panel
+                      </span>
+                      <ChevronRight className="w-4 h-4 opacity-75" />
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('vault')}
+                    className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <Clock className="w-4 h-4 text-slate-500" />
+                      Wallet &amp; Files
+                    </span>
+                    <span className="font-mono text-xs tabular-nums text-slate-500">
+                      {vaultFiles.length}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    setAuthReason(undefined);
+                    setPendingAction(null);
+                    setAuthModalOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold cursor-pointer"
+                >
+                  Sign in / Create Account
+                </button>
+              )}
+
+              <a
+                href="/ats-checker"
+                onClick={(e) => interceptNavClick(e, () => handleNavigate('ats-checker'))}
+                className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl ats-shiny-btn text-sm font-semibold cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  Check Free ATS
+                </span>
+                <ChevronRight className="w-4 h-4 opacity-85" />
+              </a>
+
+              {monetizationRules?.enableStorePage !== false && (
+                <a
+                  href="/pricing"
+                  onClick={(e) => interceptNavClick(e, () => handleNavigate('pricing'))}
+                  className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Crown className="w-4 h-4 text-rose-600" />
+                    {memberStatus?.isPremium ? memberStatus.planName : 'Pricing & Plans'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 opacity-40" />
+                </a>
+              )}
+            </div>
+
+            <div className="shrink-0 border-t border-slate-200 dark:border-slate-800 p-4 pb-safe space-y-3">
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Display theme
+                </div>
+                <ThemeModeSwitcher
+                  mode={themeMode}
+                  onChange={(m) => {
+                    setThemeMode(m);
+                  }}
+                  size="sm"
+                  fullWidth
+                />
+              </div>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    void handleLogout();
+                  }}
+                  className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-sm font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Log out
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* Optional Admin Announcement Bar */}
       {tab !== 'admin' && siteConfig.announcementEnabled && siteConfig.announcementText && (
@@ -1215,6 +1534,9 @@ export default function App() {
             }}
             onProtectedExport={handleProtectedExport}
           />
+        )}
+        {tab === 'invoice' && (
+          <InvoiceMakerView onProtectedExport={handleProtectedExport} />
         )}
         {tab === 'converter' && (
           <ConverterHubView
@@ -1334,6 +1656,26 @@ export default function App() {
             />
           );
         })()}
+        {tab === 'contact' && (
+          <ContactPageView
+            siteConfig={siteConfig}
+            onOpenForum={() => handleNavigate('forum')}
+          />
+        )}
+        {tab === 'forum' && (
+          <ForumView
+            user={user}
+            token={token}
+            initialPageContext={
+              typeof window !== 'undefined'
+                ? new URLSearchParams(window.location.search).get('from') || '/'
+                : '/'
+            }
+            onAdminMagicLogin={(nextToken, nextUser) => {
+              handleAuthenticated(nextToken, nextUser);
+            }}
+          />
+        )}
         {tab === 'admin' && (
           <AdminPanelView
             user={user}
@@ -1520,6 +1862,15 @@ export default function App() {
             setDlGateState(null);
             handleNavigate(target);
           }}
+          onRequireLogin={() => {
+            setAuthReason('Sign in or create a free account to continue downloading or emailing files.');
+            setPendingAction(null);
+            setAuthModalOpen(true);
+          }}
+          onMemberUpdated={(nextMember) => {
+            setMemberStatus(nextMember);
+            setDlGateState((prev) => (prev ? { ...prev, member: nextMember } : prev));
+          }}
           onBuySingleUnlock={(kind) => {
             const r = dlGateState.rules;
             setDlGateState(null);
@@ -1529,8 +1880,15 @@ export default function App() {
               name:
                 kind === 'single_unlock'
                   ? r.singleUnlockLabel || 'One-Time HD File Unlock'
-                  : 'One-Time High Compression Unlock',
-              unitPrice: kind === 'single_unlock' ? r.oneTimeUnlockPrice : r.highCompressionPrice,
+                  : kind === 'multi_file_pack'
+                    ? `Multi-File Pack (${r.multiFilePackCount ?? 10} unlocks)`
+                    : 'One-Time High Compression Unlock',
+              unitPrice:
+                kind === 'single_unlock'
+                  ? r.oneTimeUnlockPrice
+                  : kind === 'multi_file_pack'
+                    ? r.multiFilePackPrice ?? 5.99
+                    : r.highCompressionPrice,
               quantity: 1,
             });
             handleNavigate('store');
@@ -1590,6 +1948,41 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Floating Forum / Raise Ticket button on every page (controlled in Admin -> Contact Form) */}
+      {tab !== 'admin' &&
+        tab !== 'forum' &&
+        siteConfig.contactConfig?.showForumButtonEveryPage !== false && (
+          <a
+            href={`/forum?new=1&from=${encodeURIComponent(
+              getTabHref(tab, converterCat, converterToolId, siteConfig.toolOverrides, cmsSlug)
+            )}`}
+            onClick={(e) => {
+              const fromPath = getTabHref(
+                tab,
+                converterCat,
+                converterToolId,
+                siteConfig.toolOverrides,
+                cmsSlug
+              );
+              interceptNavClick(e, () => {
+                window.history.pushState(
+                  {},
+                  '',
+                  `/forum?new=1&from=${encodeURIComponent(fromPath)}`
+                );
+                setTab('forum');
+              });
+            }}
+            className="print:hidden fixed bottom-[76px] md:bottom-5 right-4 z-40 inline-flex items-center gap-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2.5 text-xs font-bold shadow-lg shadow-indigo-600/30 transition-all hover:scale-105 active:scale-95"
+            title="Report an issue, request a change, or open the Community Forum"
+          >
+            <LifeBuoy className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">
+              {siteConfig.contactConfig?.forumButtonLabel || 'Raise Ticket'}
+            </span>
+          </a>
+        )}
     </div>
   );
 }

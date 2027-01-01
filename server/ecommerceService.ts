@@ -8,7 +8,32 @@ export type BillingInterval = 'free' | 'one_time' | 'day' | 'week' | 'month' | '
 export type QuotaPeriod = 'day' | 'week' | 'month';
 export type ProductType = 'product' | 'pack' | 'single_unlock';
 export type OrderStatus = 'pending' | 'paid' | 'cancelled' | 'refunded';
-export type PaymentMethodId = 'card' | 'upi' | 'paypal' | 'bank_transfer' | 'free';
+export type PaymentMethodId =
+  | 'razorpay'
+  | 'phonepe'
+  | 'paytm'
+  | 'cashfree'
+  | 'payu'
+  | 'instamojo'
+  | 'ccavenue'
+  | 'billdesk'
+  | 'upi'
+  | 'stripe'
+  | 'paypal'
+  | 'paddle'
+  | 'lemon_squeezy'
+  | 'wise'
+  | 'authorize_net'
+  | 'square'
+  | 'adyen'
+  | 'mollie'
+  | 'checkout_com'
+  | 'braintree'
+  | 'twocheckout'
+  | 'crypto'
+  | 'card'
+  | 'bank_transfer'
+  | 'free';
 
 export interface SubscriptionPlan {
   id: string;
@@ -67,7 +92,9 @@ export interface StoreProduct {
 
 export interface DownloadGateRules {
   enabled: boolean;
-  freeDownloadsLimit: number; // 0 = unlimited, or 1, 2, 3, 4, 5, etc.
+  guestFreeDownloadsLimit?: number; // First N downloads allowed without login (default 3)
+  loginRequiredAfterGuest?: boolean; // Require login after guest free downloads finish
+  freeDownloadsLimit: number; // Logged-in free quota: 0 = unlimited, or 1, 2, 3, 4, 5, etc.
   freePeriod: QuotaPeriod;
   allowFreeLowQuality: boolean;
   freeMaxKb: number; // target KB cap hint / compression target for images
@@ -76,17 +103,26 @@ export interface DownloadGateRules {
   requirePaidForHighCompression: boolean;
   oneTimeUnlockPrice: number;
   singleUnlockLabel: string;
+  multiFilePackPrice?: number;
+  multiFilePackCount?: number;
   highCompressionPrice: number;
   currencySymbol: string;
   currencyCode: string;
   instantDemoApproval: boolean; // explicit admin-controlled preview mode
   paymentInstructions: string;
+  enabledPaymentGateways?: PaymentMethodId[];
   enableStorePage: boolean;
   enableCartCheckout: boolean;
 }
 
 export interface OrderLineItem {
-  kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
+  kind:
+    | 'plan'
+    | 'product'
+    | 'product_subscription'
+    | 'single_unlock'
+    | 'multi_file_pack'
+    | 'high_compression_unlock';
   refId: string;
   name: string;
   unitPrice: number;
@@ -217,7 +253,9 @@ export interface SandboxStore {
 }
 
 const DEFAULT_RULES: DownloadGateRules = {
-  enabled: false, // off by default until admin enables, keeping existing flows smooth
+  enabled: true,
+  guestFreeDownloadsLimit: 3,
+  loginRequiredAfterGuest: true,
   freeDownloadsLimit: 3,
   freePeriod: 'day',
   allowFreeLowQuality: true,
@@ -227,12 +265,19 @@ const DEFAULT_RULES: DownloadGateRules = {
   requirePaidForHighCompression: true,
   oneTimeUnlockPrice: 1.99,
   singleUnlockLabel: 'Single File Unlock (HD + Max Compression)',
+  multiFilePackPrice: 5.99,
+  multiFilePackCount: 10,
   highCompressionPrice: 2.99,
   currencySymbol: '$',
   currencyCode: 'USD',
   instantDemoApproval: false,
   paymentInstructions:
-    'Complete your payment using UPI, Bank Transfer, PayPal, or your preferred gateway. Your order stays Pending until an administrator verifies and activates your plan or credits.',
+    'Pay securely using any Indian gateway (Razorpay, PhonePe, Paytm, Cashfree, PayU, Instamojo, CCAvenue, BillDesk, UPI) or International gateway (Stripe, PayPal, Paddle, Lemon Squeezy, Wise, Authorize.Net, Square, Adyen, Mollie, Checkout.com, Braintree, 2Checkout, Crypto, Bank Transfer). Your order activates once payment is confirmed.',
+  enabledPaymentGateways: [
+    'razorpay', 'phonepe', 'paytm', 'cashfree', 'payu', 'instamojo', 'ccavenue', 'billdesk', 'upi',
+    'stripe', 'paypal', 'paddle', 'lemon_squeezy', 'wise', 'authorize_net', 'square', 'adyen', 'mollie',
+    'checkout_com', 'braintree', 'twocheckout', 'crypto', 'card', 'bank_transfer',
+  ],
   enableStorePage: true,
   enableCartCheckout: true,
 };
@@ -461,12 +506,27 @@ function roundMoney(n: unknown, fallback = 0): number {
 const VALID_INTERVALS = new Set<BillingInterval>(['free', 'one_time', 'day', 'week', 'month', 'year']);
 const VALID_PERIODS = new Set<QuotaPeriod>(['day', 'week', 'month']);
 const VALID_PRODUCT_TYPES = new Set<ProductType>(['product', 'pack', 'single_unlock']);
-const VALID_PAYMENT_METHODS = new Set<PaymentMethodId>(['card', 'upi', 'paypal', 'bank_transfer', 'free']);
+const VALID_PAYMENT_METHODS = new Set<PaymentMethodId>([
+  'razorpay', 'phonepe', 'paytm', 'cashfree', 'payu', 'instamojo', 'ccavenue', 'billdesk', 'upi',
+  'stripe', 'paypal', 'paddle', 'lemon_squeezy', 'wise', 'authorize_net', 'square', 'adyen', 'mollie',
+  'checkout_com', 'braintree', 'twocheckout', 'crypto', 'card', 'bank_transfer', 'free',
+]);
 
 export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES): DownloadGateRules {
   const freePeriod: QuotaPeriod = VALID_PERIODS.has(raw?.freePeriod) ? raw.freePeriod : base.freePeriod;
+  const enabledPaymentGateways = Array.isArray(raw?.enabledPaymentGateways)
+    ? (raw.enabledPaymentGateways as PaymentMethodId[]).filter((id) => VALID_PAYMENT_METHODS.has(id) && id !== 'free')
+    : base.enabledPaymentGateways;
   return {
     enabled: raw?.enabled !== undefined ? Boolean(raw.enabled) : base.enabled,
+    guestFreeDownloadsLimit:
+      raw?.guestFreeDownloadsLimit !== undefined
+        ? Math.max(0, Math.min(100, Math.round(Number(raw.guestFreeDownloadsLimit) || 0)))
+        : base.guestFreeDownloadsLimit ?? 3,
+    loginRequiredAfterGuest:
+      raw?.loginRequiredAfterGuest !== undefined
+        ? Boolean(raw.loginRequiredAfterGuest)
+        : base.loginRequiredAfterGuest ?? true,
     freeDownloadsLimit:
       raw?.freeDownloadsLimit !== undefined
         ? Math.max(0, Math.min(1000, Math.round(Number(raw.freeDownloadsLimit) || 0)))
@@ -493,6 +553,14 @@ export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES)
     oneTimeUnlockPrice:
       raw?.oneTimeUnlockPrice !== undefined ? roundMoney(raw.oneTimeUnlockPrice, base.oneTimeUnlockPrice) : base.oneTimeUnlockPrice,
     singleUnlockLabel: cleanText(raw?.singleUnlockLabel, base.singleUnlockLabel, 100),
+    multiFilePackPrice:
+      raw?.multiFilePackPrice !== undefined
+        ? roundMoney(raw.multiFilePackPrice, base.multiFilePackPrice ?? 5.99)
+        : base.multiFilePackPrice ?? 5.99,
+    multiFilePackCount:
+      raw?.multiFilePackCount !== undefined
+        ? Math.max(2, Math.min(500, Math.round(Number(raw.multiFilePackCount) || 10)))
+        : base.multiFilePackCount ?? 10,
     highCompressionPrice:
       raw?.highCompressionPrice !== undefined
         ? roundMoney(raw.highCompressionPrice, base.highCompressionPrice)
@@ -501,7 +569,8 @@ export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES)
     currencyCode: cleanText(raw?.currencyCode, base.currencyCode, 8).toUpperCase(),
     instantDemoApproval:
       raw?.instantDemoApproval !== undefined ? Boolean(raw.instantDemoApproval) : base.instantDemoApproval,
-    paymentInstructions: cleanText(raw?.paymentInstructions, base.paymentInstructions, 600),
+    paymentInstructions: cleanText(raw?.paymentInstructions, base.paymentInstructions, 800),
+    enabledPaymentGateways: enabledPaymentGateways?.length ? enabledPaymentGateways : DEFAULT_RULES.enabledPaymentGateways,
     enableStorePage:
       raw?.enableStorePage !== undefined ? Boolean(raw.enableStorePage) : base.enableStorePage,
     enableCartCheckout:
@@ -1034,13 +1103,16 @@ export function computeMemberStatus(
     : isActiveMainPaid
       ? ent.downloadPeriod
       : store.rules.freePeriod;
+  const guestLimit = Math.max(0, store.rules.guestFreeDownloadsLimit ?? 3);
   const limit = activeOverride
     ? activeOverride.downloadsPerPeriod
     : isActiveMainPaid
       ? ent.downloadsPerPeriod
-      : store.rules.enabled
-        ? store.rules.freeDownloadsLimit
-        : 0;
+      : !userId
+        ? guestLimit
+        : store.rules.enabled
+          ? store.rules.freeDownloadsLimit
+          : 0;
 
   const { key: periodKey, resetAt } = getPeriodWindow(period, nowMs);
   const usageRec = store.usage[key];
@@ -1097,12 +1169,30 @@ export function consumeDownloadQuota(
     visitorId: string;
     tier: 'free-lite' | 'full-hd' | 'high-compression';
   }
-): { allowed: boolean; reason?: string; usedCredit?: boolean; status: EffectiveMemberStatus } {
+): { allowed: boolean; requireLogin?: boolean; reason?: string; usedCredit?: boolean; status: EffectiveMemberStatus } {
   const now = Date.now();
   const key = getMemberKey(params.userId, params.visitorId);
   const status = computeMemberStatus(store, params.userId, params.visitorId, now);
 
+  // Always enforce guest free download limit (default 3) -> require Sign In / Login after that
+  const guestLimit = Math.max(0, store.rules.guestFreeDownloadsLimit ?? 3);
+  const enforceGuestLogin = store.rules.loginRequiredAfterGuest !== false && guestLimit > 0;
+  if (!params.userId && enforceGuestLogin && status.used >= guestLimit) {
+    return {
+      allowed: false,
+      requireLogin: true,
+      reason: `You have used your ${guestLimit} free guest downloads. Please sign in or create a free account to continue downloading or emailing files.`,
+      status,
+    };
+  }
+
   if (!store.rules.enabled) {
+    // Still count guest downloads up to the 3-download login wall
+    if (!params.userId && enforceGuestLogin) {
+      const { key: periodKey } = getPeriodWindow(status.period, now);
+      store.usage[key] = { key, periodKey, period: status.period, count: status.used + 1, updatedAt: now };
+      return { allowed: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
+    }
     return { allowed: true, status };
   }
 
@@ -1306,6 +1396,9 @@ export function applyPaidOrderEntitlements(store: EcommerceStore, order: StoreOr
       }
     } else if (item.kind === 'single_unlock' || item.kind === 'high_compression_unlock') {
       ent.singleUnlockCredits += Math.max(1, item.quantity);
+    } else if (item.kind === 'multi_file_pack') {
+      const packCount = Math.max(2, store.rules.multiFilePackCount || 10);
+      ent.singleUnlockCredits += packCount * Math.max(1, item.quantity);
     }
   }
 
@@ -1387,6 +1480,17 @@ export function createOrderFromServerCatalog(
         kind: 'single_unlock',
         refId: 'single-file-unlock',
         name: store.rules.singleUnlockLabel || 'Single File Unlock',
+        unitPrice: price,
+        quantity: qty,
+        lineTotal: roundMoney(price * qty, 0),
+      });
+    } else if (kind === 'multi_file_pack') {
+      const price = store.rules.multiFilePackPrice ?? 5.99;
+      const count = store.rules.multiFilePackCount ?? 10;
+      resolved.push({
+        kind: 'multi_file_pack',
+        refId: 'multi-file-pack',
+        name: `Multi-File Pack (${count} unlocks)`,
         unitPrice: price,
         quantity: qty,
         lineTotal: roundMoney(price * qty, 0),

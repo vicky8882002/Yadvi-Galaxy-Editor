@@ -16,6 +16,7 @@ import {
   ShoppingBag,
   UserCheck,
   ShieldCheck,
+  Receipt,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import {
@@ -40,6 +41,7 @@ const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = 
   'word-studio': FileEdit,
   'resume-maker': UserCheck,
   'ats-checker': ShieldCheck,
+  invoice: Receipt,
   'bg-remover': Eraser,
   resizer: Maximize2,
   converter: Layers,
@@ -52,6 +54,8 @@ const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = 
   'privacy-policy': FileText,
   'terms-and-conditions': FileText,
   'refund-policy': FileText,
+  contact: FileText,
+  forum: ShieldCheck,
   admin: Layers,
   auth: Layers,
 };

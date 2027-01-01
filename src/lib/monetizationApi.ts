@@ -80,7 +80,13 @@ export async function apiFetchMemberStatus(
 export async function apiConsumeDownload(
   token: string | null | undefined,
   tier: DownloadTier
-): Promise<{ allowed: boolean; reason?: string; usedCredit?: boolean; member: EffectiveMemberStatus }> {
+): Promise<{
+  allowed: boolean;
+  requireLogin?: boolean;
+  reason?: string;
+  usedCredit?: boolean;
+  member: EffectiveMemberStatus;
+}> {
   const res = await fetch('/api/monetization/consume-download', {
     method: 'POST',
     credentials: 'include',
@@ -88,10 +94,60 @@ export async function apiConsumeDownload(
     body: JSON.stringify({ tier }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok && res.status !== 402 && res.status !== 429) {
+  if (!res.ok && res.status !== 401 && res.status !== 402 && res.status !== 429) {
     throw new Error((data as { error?: string }).error || 'Could not verify download quota.');
   }
-  return data as { allowed: boolean; reason?: string; usedCredit?: boolean; member: EffectiveMemberStatus };
+  return data as {
+    allowed: boolean;
+    requireLogin?: boolean;
+    reason?: string;
+    usedCredit?: boolean;
+    member: EffectiveMemberStatus;
+  };
+}
+
+export async function apiSendDownloadByEmail(
+  token: string | null | undefined,
+  payload: {
+    email: string;
+    filename: string;
+    mimeType: string;
+    fileBase64: string;
+    asZip: boolean;
+    tier: DownloadTier;
+  }
+): Promise<{
+  ok?: boolean;
+  allowed: boolean;
+  requireLogin?: boolean;
+  reason?: string;
+  emailedAsZip?: boolean;
+  filename?: string;
+  deliveryStatus?: 'sent' | 'captured' | 'failed';
+  deliveryNote?: string;
+  member: EffectiveMemberStatus;
+}> {
+  const res = await fetch('/api/downloads/send-email', {
+    method: 'POST',
+    credentials: 'include',
+    headers: authHeaders(token, true),
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && res.status !== 401 && res.status !== 402 && res.status !== 429) {
+    throw new Error((data as { error?: string }).error || 'Could not send file by email.');
+  }
+  return data as {
+    ok?: boolean;
+    allowed: boolean;
+    requireLogin?: boolean;
+    reason?: string;
+    emailedAsZip?: boolean;
+    filename?: string;
+    deliveryStatus?: 'sent' | 'captured' | 'failed';
+    deliveryNote?: string;
+    member: EffectiveMemberStatus;
+  };
 }
 
 export async function apiCreateOrderCheckout(
@@ -103,7 +159,7 @@ export async function apiCreateOrderCheckout(
     notes?: string;
     paymentMethod: PaymentMethodId;
     items: Array<{
-      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
+      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'multi_file_pack' | 'high_compression_unlock';
       refId: string;
       quantity?: number;
     }>;
@@ -298,7 +354,7 @@ export async function apiAdminSandboxCheckout(
     paymentMethod?: PaymentMethodId;
     autoApprove?: boolean;
     items: Array<{
-      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
+      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'multi_file_pack' | 'high_compression_unlock';
       refId: string;
       quantity?: number;
     }>;

@@ -108,6 +108,23 @@ export interface ResumeCustomSection {
   items: ResumeCustomItem[];
 }
 
+export type ResumeQrCodeType =
+  | 'disabled'
+  | 'vcard'
+  | 'website'
+  | 'social'
+  | 'phone'
+  | 'whatsapp'
+  | 'email'
+  | 'text';
+
+export interface ResumeQrConfig {
+  type: ResumeQrCodeType;
+  value?: string;
+  label?: string;
+  sizePx?: number;
+}
+
 export interface ResumeData {
   basics: ResumeBasics;
   sectionTitles: Record<ResumeCoreSectionId, string>;
@@ -119,6 +136,7 @@ export interface ResumeData {
   languages: ResumeLanguageItem[];
   awards: ResumeAwardItem[];
   customSections: ResumeCustomSection[];
+  qrCode?: ResumeQrConfig;
 }
 
 export interface ResumeLayoutState {
@@ -321,6 +339,7 @@ export interface ResumeStyleOptions {
   showIcons: boolean;
   showDividers: boolean;
   underlineLinks?: boolean;
+  headlineCase?: 'default' | 'uppercase' | 'title';
 }
 
 export interface ResumeDocumentSnapshot {

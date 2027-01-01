@@ -384,18 +384,7 @@ export async function resizeImageToBlob(
   const w = Math.max(1, Math.min(10000, Math.round(targetW)));
   const h = Math.max(1, Math.min(10000, Math.round(targetH)));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-
-  if (format === 'image/jpeg') {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, w, h);
-  }
-  ctx.drawImage(img, 0, 0, w, h);
+  const canvas = drawSteppedCanvas(img, w, h, format === 'image/jpeg');
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Resize failed'))), format, quality);
@@ -403,9 +392,252 @@ export async function resizeImageToBlob(
 
   return {
     blob,
-    dataUrl: canvas.toDataURL(format, quality),
+    dataUrl: await blobToDataUrl(blob),
     width: w,
     height: h,
+  };
+}
+
+export type TargetKbFormat = 'auto' | 'image/webp' | 'image/jpeg';
+
+export interface TargetKbOptions {
+  targetKb: number;
+  targetW?: number;
+  targetH?: number;
+  format: TargetKbFormat;
+  allowDimensionFallback?: boolean;
+  maxQuality?: number;
+  minQuality?: number;
+}
+
+export interface TargetKbResult {
+  blob: Blob;
+  dataUrl: string;
+  width: number;
+  height: number;
+  qualityUsed: number;
+  formatUsed: 'image/webp' | 'image/jpeg';
+  hitTarget: boolean;
+  resizedFallback: boolean;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not read encoded image.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function drawSteppedCanvas(
+  img: HTMLImageElement,
+  targetW: number,
+  targetH: number,
+  fillWhite: boolean
+): HTMLCanvasElement {
+  const w = Math.max(1, Math.min(10000, Math.round(targetW)));
+  const h = Math.max(1, Math.min(10000, Math.round(targetH)));
+  const srcW = img.naturalWidth || img.width || w;
+  const srcH = img.naturalHeight || img.height || h;
+
+  let currentSource: HTMLImageElement | HTMLCanvasElement = img;
+  let cw = srcW;
+  let ch = srcH;
+
+  // Multi-pass 2× stepped downscaling prevents aliasing and keeps fine detail crisp
+  while (cw * 0.5 > w && ch * 0.5 > h) {
+    cw = Math.max(w, Math.round(cw * 0.5));
+    ch = Math.max(h, Math.round(ch * 0.5));
+    const step = document.createElement('canvas');
+    step.width = cw;
+    step.height = ch;
+    const sctx = step.getContext('2d')!;
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(currentSource, 0, 0, cw, ch);
+    currentSource = step;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  if (fillWhite) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.drawImage(currentSource, 0, 0, w, h);
+  return canvas;
+}
+
+function canvasToBlobAsync(
+  canvas: HTMLCanvasElement,
+  mime: 'image/webp' | 'image/jpeg',
+  quality: number
+): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Compression failed'))),
+      mime,
+      quality
+    );
+  });
+}
+
+async function binarySearchQuality(
+  canvas: HTMLCanvasElement,
+  mime: 'image/webp' | 'image/jpeg',
+  targetBytes: number,
+  minQuality: number,
+  maxQuality: number
+): Promise<{ blob: Blob; quality: number; formatUsed: 'image/webp' | 'image/jpeg'; hit: boolean }> {
+  const highBlob = await canvasToBlobAsync(canvas, mime, maxQuality);
+  const actualMime: 'image/webp' | 'image/jpeg' =
+    highBlob.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+
+  if (highBlob.size <= targetBytes) {
+    return { blob: highBlob, quality: maxQuality, formatUsed: actualMime, hit: true };
+  }
+
+  const lowBlob = await canvasToBlobAsync(canvas, actualMime, minQuality);
+  if (lowBlob.size > targetBytes) {
+    return { blob: lowBlob, quality: minQuality, formatUsed: actualMime, hit: false };
+  }
+
+  let lo = minQuality;
+  let hi = maxQuality;
+  let bestBlob = lowBlob;
+  let bestQ = minQuality;
+
+  for (let i = 0; i < 9; i++) {
+    const mid = (lo + hi) / 2;
+    const blob = await canvasToBlobAsync(canvas, actualMime, mid);
+    if (blob.size <= targetBytes) {
+      bestBlob = blob;
+      bestQ = mid;
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+    if (hi - lo < 0.015) break;
+  }
+
+  return { blob: bestBlob, quality: Number(bestQ.toFixed(2)), formatUsed: actualMime, hit: true };
+}
+
+/**
+ * Compresses an image to fit under targetKb with the highest possible visual quality
+ * using stepped high-quality downscaling and binary-search quality optimization.
+ */
+export async function compressImageToTargetKb(
+  img: HTMLImageElement,
+  options: TargetKbOptions
+): Promise<TargetKbResult> {
+  const srcW = Math.max(1, img.naturalWidth || img.width);
+  const srcH = Math.max(1, img.naturalHeight || img.height);
+  const baseW = Math.max(1, Math.min(10000, Math.round(options.targetW ?? srcW)));
+  const baseH = Math.max(1, Math.min(10000, Math.round(options.targetH ?? srcH)));
+  const targetBytes = Math.max(4 * 1024, Math.round(Math.max(5, options.targetKb) * 1024));
+  const maxQ = options.maxQuality ?? 0.96;
+  const minQ = options.minQuality ?? (options.allowDimensionFallback ? 0.58 : 0.16);
+
+  const tryEncode = async (
+    w: number,
+    h: number,
+    qMin: number
+  ): Promise<{ blob: Blob; quality: number; formatUsed: 'image/webp' | 'image/jpeg'; hit: boolean }> => {
+    if (options.format === 'auto') {
+      const webpCanvas = drawSteppedCanvas(img, w, h, false);
+      const webpRes = await binarySearchQuality(webpCanvas, 'image/webp', targetBytes, qMin, maxQ);
+      // If WebP already hits at high quality (>=0.82), return it immediately for speed
+      if (webpRes.hit && webpRes.quality >= 0.82) {
+        return webpRes;
+      }
+      const jpgCanvas = drawSteppedCanvas(img, w, h, true);
+      const jpgRes = await binarySearchQuality(jpgCanvas, 'image/jpeg', targetBytes, qMin, maxQ);
+      if (webpRes.hit && !jpgRes.hit) return webpRes;
+      if (jpgRes.hit && !webpRes.hit) return jpgRes;
+      if (webpRes.hit && jpgRes.hit) {
+        return webpRes.quality >= jpgRes.quality ? webpRes : jpgRes;
+      }
+      return webpRes.blob.size <= jpgRes.blob.size ? webpRes : jpgRes;
+    }
+
+    const canvas = drawSteppedCanvas(img, w, h, options.format === 'image/jpeg');
+    return await binarySearchQuality(canvas, options.format, targetBytes, qMin, maxQ);
+  };
+
+  // Pass 1: try exact dimensions (preserving crispness)
+  let best = await tryEncode(baseW, baseH, minQ);
+  if (best.hit || !options.allowDimensionFallback) {
+    // In dual mode if still over target, already searched down to minQ (0.16)
+    return {
+      blob: best.blob,
+      dataUrl: await blobToDataUrl(best.blob),
+      width: baseW,
+      height: baseH,
+      qualityUsed: best.quality,
+      formatUsed: best.formatUsed,
+      hitTarget: best.hit,
+      resizedFallback: false,
+    };
+  }
+
+  // Pass 2 (KB-only mode): try slightly lower quality (down to 0.42) before shrinking dimensions
+  const lowerQ = await tryEncode(baseW, baseH, 0.42);
+  if (lowerQ.hit) {
+    return {
+      blob: lowerQ.blob,
+      dataUrl: await blobToDataUrl(lowerQ.blob),
+      width: baseW,
+      height: baseH,
+      qualityUsed: lowerQ.quality,
+      formatUsed: lowerQ.formatUsed,
+      hitTarget: true,
+      resizedFallback: false,
+    };
+  }
+
+  // Pass 3 (KB-only fallback for very tight targets like 20 KB on huge photos):
+  // gently downscale while keeping sharp encoding quality (>= 0.62)
+  const scaleSteps = [0.9, 0.8, 0.72, 0.64, 0.56, 0.48, 0.4, 0.32, 0.25, 0.18];
+  for (const s of scaleSteps) {
+    const sw = Math.max(64, Math.round(baseW * s));
+    const sh = Math.max(64, Math.round(baseH * s));
+    if (sw === baseW && sh === baseH) continue;
+    const candidate = await tryEncode(sw, sh, 0.62);
+    best = candidate;
+    if (candidate.hit) {
+      return {
+        blob: candidate.blob,
+        dataUrl: await blobToDataUrl(candidate.blob),
+        width: sw,
+        height: sh,
+        qualityUsed: candidate.quality,
+        formatUsed: candidate.formatUsed,
+        hitTarget: true,
+        resizedFallback: true,
+      };
+    }
+  }
+
+  // Final pass at smallest reasonable scale + low quality
+  const finalW = Math.max(64, Math.round(baseW * 0.18));
+  const finalH = Math.max(64, Math.round(baseH * 0.18));
+  const last = await tryEncode(finalW, finalH, 0.25);
+  return {
+    blob: last.blob,
+    dataUrl: await blobToDataUrl(last.blob),
+    width: finalW,
+    height: finalH,
+    qualityUsed: last.quality,
+    formatUsed: last.formatUsed,
+    hitTarget: last.hit,
+    resizedFallback: true,
   };
 }
 

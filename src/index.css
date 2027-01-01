@@ -117,6 +117,102 @@
   display: none;
 }
 
+/* Glossy shimmer CTA for Free ATS Checker buttons */
+@keyframes ats-sheen {
+  0% {
+    transform: translateX(-135%) skewX(-22deg);
+  }
+  52%,
+  100% {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+.ats-shiny-btn {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(125deg, #059669 0%, #0d9488 46%, #047857 100%);
+  color: #ffffff;
+  box-shadow:
+    0 8px 22px -6px rgba(5, 150, 105, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease;
+}
+
+.ats-shiny-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 42%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.48) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-135%) skewX(-22deg);
+  animation: ats-sheen 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+.ats-shiny-btn:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 12px 28px -6px rgba(5, 150, 105, 0.64),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.16);
+}
+
+.ats-shiny-btn:active {
+  transform: translateY(0);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@keyframes app-drawer-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes app-drawer-left-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes app-drawer-right-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.app-drawer-backdrop {
+  animation: app-drawer-backdrop-in 180ms ease-out both;
+}
+
+.app-drawer-left {
+  animation: app-drawer-left-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.app-drawer-right {
+  animation: app-drawer-right-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

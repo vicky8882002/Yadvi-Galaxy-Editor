@@ -4,6 +4,7 @@ export type AppTab =
   | 'word-studio'
   | 'resume-maker'
   | 'ats-checker'
+  | 'invoice'
   | 'converter'
   | 'bg-remover'
   | 'resizer'
@@ -16,6 +17,8 @@ export type AppTab =
   | 'privacy-policy'
   | 'terms-and-conditions'
   | 'refund-policy'
+  | 'contact'
+  | 'forum'
   | 'admin'
   | 'auth';
 
@@ -153,6 +156,7 @@ export interface SiteConfig {
   brandAccent: string;
   accentColor: 'rose' | 'indigo' | 'emerald' | 'amber' | 'slate';
   logoUrl: string;
+  faviconUrl?: string;
   announcementEnabled: boolean;
   announcementText: string;
   announcementUrl: string;
@@ -168,6 +172,8 @@ export interface SiteConfig {
   footerLinks: FooterLinkItem[];
   seoDefaultTitle: string;
   seoDefaultDescription: string;
+  seoPageOverrides?: Record<string, SeoPageOverride>;
+  contactConfig?: ContactFormConfig;
   adsenseEnabled: boolean;
   adsenseClientId: string;
   adsTxtContent?: string;
@@ -413,7 +419,32 @@ export type BillingInterval = 'free' | 'one_time' | 'day' | 'week' | 'month' | '
 export type QuotaPeriod = 'day' | 'week' | 'month';
 export type ProductType = 'product' | 'pack' | 'single_unlock';
 export type OrderStatus = 'pending' | 'paid' | 'cancelled' | 'refunded';
-export type PaymentMethodId = 'card' | 'upi' | 'paypal' | 'bank_transfer' | 'free';
+export type PaymentMethodId =
+  | 'razorpay'
+  | 'phonepe'
+  | 'paytm'
+  | 'cashfree'
+  | 'payu'
+  | 'instamojo'
+  | 'ccavenue'
+  | 'billdesk'
+  | 'upi'
+  | 'stripe'
+  | 'paypal'
+  | 'paddle'
+  | 'lemon_squeezy'
+  | 'wise'
+  | 'authorize_net'
+  | 'square'
+  | 'adyen'
+  | 'mollie'
+  | 'checkout_com'
+  | 'braintree'
+  | 'twocheckout'
+  | 'crypto'
+  | 'card'
+  | 'bank_transfer'
+  | 'free';
 
 export interface SubscriptionPlan {
   id: string;
@@ -472,6 +503,8 @@ export interface StoreProduct {
 
 export interface DownloadGateRules {
   enabled: boolean;
+  guestFreeDownloadsLimit?: number;
+  loginRequiredAfterGuest?: boolean;
   freeDownloadsLimit: number;
   freePeriod: QuotaPeriod;
   allowFreeLowQuality: boolean;
@@ -481,17 +514,26 @@ export interface DownloadGateRules {
   requirePaidForHighCompression: boolean;
   oneTimeUnlockPrice: number;
   singleUnlockLabel: string;
+  multiFilePackPrice?: number;
+  multiFilePackCount?: number;
   highCompressionPrice: number;
   currencySymbol: string;
   currencyCode: string;
   instantDemoApproval: boolean;
   paymentInstructions: string;
+  enabledPaymentGateways?: PaymentMethodId[];
   enableStorePage: boolean;
   enableCartCheckout: boolean;
 }
 
 export interface OrderLineItem {
-  kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'high_compression_unlock';
+  kind:
+    | 'plan'
+    | 'product'
+    | 'product_subscription'
+    | 'single_unlock'
+    | 'multi_file_pack'
+    | 'high_compression_unlock';
   refId: string;
   name: string;
   unitPrice: number;
@@ -697,3 +739,113 @@ export interface PopupBoxConfig {
   customBgColor?: string;
   customTextColor?: string;
 }
+
+export interface SeoPageOverride {
+  title?: string;
+  description?: string;
+  keywords?: string;
+  canonicalUrl?: string;
+  heading?: string;
+  content?: string;
+  contentText?: string;
+  robots?: 'index, follow' | 'noindex, follow' | 'index, nofollow' | 'noindex, nofollow';
+}
+
+export type ContactFieldType = 'text' | 'email' | 'phone' | 'textarea' | 'dropdown' | 'checkbox';
+
+export interface ContactFormField {
+  id: string;
+  label: string;
+  type: ContactFieldType;
+  placeholder?: string;
+  required: boolean;
+  enabled?: boolean;
+  options?: string[]; // used by dropdown
+}
+
+export interface ContactFormConfig {
+  enabled: boolean;
+  heading: string;
+  subheading: string;
+  recipientEmails: string; // comma-separated recipient emails (defaults to siteConfig.contactEmail)
+  phoneNumber: string;
+  whatsappNumber: string;
+  whatsappDefaultMessage?: string;
+  address: string;
+  officeHours: string;
+  submitLabel: string;
+  successMessage: string;
+  showForumButtonEveryPage: boolean;
+  forumButtonLabel: string;
+  fields: ContactFormField[];
+}
+
+export type ForumTicketStatus = 'open' | 'closed' | 'permanently_closed';
+
+export interface ForumAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  sha256: string;
+  scanStatus: 'clean' | 'blocked';
+  scanEngine: string;
+  scanDetail: string;
+  scannedAt: number;
+  isImage: boolean;
+  downloadUrl: string;
+}
+
+export interface ForumReply {
+  id: string;
+  ticketId: string;
+  authorName: string;
+  authorEmail?: string;
+  authorRole: 'admin' | 'customer' | 'guest';
+  message: string;
+  suggestion?: string;
+  attachments: ForumAttachment[];
+  createdAt: number;
+}
+
+export interface ForumTicket {
+  id: string;
+  ticketNumber: string;
+  title: string;
+  category: string;
+  description: string;
+  pageUrl?: string;
+  authorName: string;
+  authorEmail?: string;
+  authorUserId?: string;
+  authorRole: 'admin' | 'customer' | 'guest';
+  status: ForumTicketStatus;
+  pinned?: boolean;
+  attachments: ForumAttachment[];
+  repliesCount: number;
+  createdAt: number;
+  updatedAt: number;
+  closedBy?: 'admin' | 'author';
+  closedAt?: number;
+}
+
+export interface ForumTicketDetail extends ForumTicket {
+  replies: ForumReply[];
+}
+
+export interface ForumCategoryOption {
+  id: string;
+  label: string;
+  description: string;
+  color: 'rose' | 'emerald' | 'amber' | 'indigo' | 'slate' | 'sky';
+}
+
+export interface ContactSubmissionRecord {
+  id: string;
+  fields: Record<string, string>;
+  recipientEmails: string[];
+  createdAt: number;
+  emailed: boolean;
+  emailNote?: string;
+}
+

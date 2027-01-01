@@ -91,6 +91,17 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
       'Upload your resume PDF or Word file to check ATS rank across 36 job sites including Naukri.com, Foundit, Shine.com, Workday, LinkedIn, and Indeed, increase your score, and edit instantly.',
   },
   {
+    id: 'invoice',
+    tab: 'invoice',
+    defaultSlug: 'invoice',
+    path: '/invoice',
+    label: 'Invoice Generator',
+    shortDesc: 'Create live GST/VAT invoices with logo, terms library, signature & PSD/PDF/DOCX exports.',
+    title: 'Free Invoice Generator (PDF, Word, PSD, Image) | Yadvi Galaxy',
+    description:
+      'Build customized business invoices with logo upload & sizing, colors, GST/VAT tax table, worldwide Terms & Conditions library, signature upload/draw, and export to PDF, Word (.docx), PNG, JPG, WEBP, PSD, CSV & ZIP.',
+  },
+  {
     id: 'bg-remover',
     tab: 'bg-remover',
     defaultSlug: 'background-remover',
@@ -180,6 +191,8 @@ export function getTabHref(
   if (tab === 'privacy-policy') return '/privacy-policy';
   if (tab === 'terms-and-conditions') return '/terms-and-conditions';
   if (tab === 'refund-policy') return '/refund-policy';
+  if (tab === 'contact') return '/contact';
+  if (tab === 'forum') return '/forum';
 
   const core = CORE_TOOL_ROUTES.find((c) => c.tab === tab);
   if (tab === 'converter') {
@@ -377,6 +390,43 @@ export function resolveRoute(
     };
   }
 
+  // Contact Us
+  if (clean === '/contact' || clean === '/contact-us') {
+    return {
+      tab: 'contact',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: '/contact',
+      title: 'Contact Us | Yadvi Galaxy',
+      description: 'Reach the Yadvi Galaxy team by email, phone, WhatsApp, or contact form.',
+      keywords: 'contact, support, email, whatsapp, yadvi galaxy',
+      heading: 'Contact Us',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Contact', path: '/contact' },
+      ],
+    };
+  }
+
+  // Community Forum & Support Tickets
+  if (clean === '/forum' || clean === '/tickets' || clean === '/support') {
+    return {
+      tab: 'forum',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: '/forum',
+      title: 'Community Forum & Support Tickets | Yadvi Galaxy',
+      description:
+        'Raise a ticket, report an issue, suggest changes, share scanned attachments, and discuss platform updates with everyone.',
+      keywords: 'forum, support tickets, feature request, bug report, community, yadvi galaxy',
+      heading: 'Forum & Tickets',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Forum', path: '/forum' },
+      ],
+    };
+  }
+
   // Blog index
   if (clean === '/blog') {
     return {
@@ -434,6 +484,25 @@ export function resolveRoute(
       breadcrumbs: [
         { name: 'Home', path: '/' },
         { name: 'ATS Checker', path: '/ats-checker' },
+      ],
+    };
+  }
+
+  // Direct aliases for Invoice Generator
+  if (clean === '/invoice-maker' || clean === '/invoice-generator' || clean === '/billing') {
+    return {
+      tab: 'invoice',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: '/invoice',
+      title: 'Free Invoice Generator (PDF, Word, PSD, Image) | Yadvi Galaxy',
+      description:
+        'Build customized business invoices with logo upload & sizing, colors, GST/VAT tax table, worldwide Terms & Conditions library, signature upload/draw, and export to PDF, Word (.docx), PNG, JPG, WEBP, PSD, CSV & ZIP.',
+      keywords: 'invoice generator, gst invoice maker, free invoice builder, invoice pdf docx psd',
+      heading: 'Invoice Generator',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Invoice Generator', path: '/invoice' },
       ],
     };
   }
@@ -629,6 +698,20 @@ export function getAllSeoRoutes(
       title: 'Refund Policy (No Refunds) | Yadvi Galaxy',
       description: 'Strict no-refund policy for subscriptions, credits, unlocks, and digital products.',
     },
+    {
+      path: '/contact',
+      priority: '0.7',
+      changefreq: 'monthly',
+      title: 'Contact Us | Yadvi Galaxy',
+      description: 'Contact the Yadvi Galaxy team by email, phone, WhatsApp, or direct form.',
+    },
+    {
+      path: '/forum',
+      priority: '0.75',
+      changefreq: 'daily',
+      title: 'Community Forum & Support Tickets | Yadvi Galaxy',
+      description: 'Raise support tickets, suggest changes, and report issues on Yadvi Galaxy.',
+    },
   ];
 
   for (const core of CORE_TOOL_ROUTES) {
@@ -696,6 +779,7 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   'word-studio': ['docx-to-pdf', 'pdf-to-docx', 'docx-to-html', 'docx-to-md', 'docx-to-odt', 'docx-to-epub', 'docx-to-rtf', 'docx-to-txt'],
   'resume-maker': ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable', 'jpg-to-pdf'],
   'ats-checker': ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'ocr-searchable', 'util-merge', 'jpg-to-pdf'],
+  invoice: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-protect', 'pdf-to-jpg', 'xlsx-to-pdf'],
   'bg-remover': ['png-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-ico', 'svg-to-png', 'images-to-pptx'],
   resizer: ['jpg-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-avif', 'heic-to-jpg', 'img-to-ico'],
   converter: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'ocr-searchable', 'audio-to-mp3', 'video-to-gif', 'zip-targz', 'html-to-pdf'],
@@ -708,6 +792,8 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   'privacy-policy': [],
   'terms-and-conditions': [],
   'refund-policy': [],
+  contact: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge'],
+  forum: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge'],
   admin: [],
   auth: [],
 };
