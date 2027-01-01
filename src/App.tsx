@@ -103,44 +103,246 @@ function interceptNavClick(e: React.MouseEvent<HTMLAnchorElement>, fn: () => voi
 function ensureCoreMenusInList(
   rawMenu: typeof DEFAULT_HEADER_MENU
 ): typeof DEFAULT_HEADER_MENU {
-  let next = [...rawMenu];
-  const hasHome = next.some(
-    (it) =>
-      it.id === 'nav-home' ||
-      String(it.url || '').trim().replace(/\/+$/, '') === '' ||
-      String(it.url || '').trim() === '/'
-  );
-  if (!hasHome) {
+  const next = rawMenu.map((it) => ({
+    ...it,
+    children: it.children ? [...it.children] : [],
+  }));
+
+  const norm = (u: string | undefined) => String(u || '').trim().replace(/\/+$/, '') || '/';
+  const hasUrlOrId = (id: string, url: string) => {
+    const target = norm(url);
+    return next.some(
+      (it) =>
+        it.id === id ||
+        norm(it.url) === target ||
+        (it.children || []).some((c) => c.id === id || norm(c.url) === target)
+    );
+  };
+
+  // Ensure Home is first if missing
+  if (!hasUrlOrId('nav-home', '/')) {
     const homeEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-home');
-    if (homeEntry) {
-      next = [homeEntry, ...next];
-    }
+    if (homeEntry) next.unshift({ ...homeEntry, children: [] });
   }
-  const hasResume = next.some(
-    (it) =>
-      it.id === 'nav-resume-maker' ||
-      String(it.url || '').replace(/\/+$/, '') === '/resume-maker' ||
-      (it.children || []).some(
-        (c) =>
-          c.id === 'nav-resume-maker' ||
-          String(c.url || '').replace(/\/+$/, '') === '/resume-maker'
-      )
-  );
-  if (!hasResume) {
-    const resumeEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-resume-maker');
-    if (resumeEntry) {
-      const wordIdx = next.findIndex(
+
+  // Gather missing core tool/page links cleanly
+  const requiredTools: Array<{
+    groupIds: string[];
+    groupLabel: string;
+    groupIcon: string;
+    groupUrl: string;
+    item: { id: string; label: string; url: string; icon: string; description: string; visible: boolean; openInNewTab: boolean };
+  }> = [
+    {
+      groupIds: ['nav-documents', 'nav-pdf-editor'],
+      groupLabel: 'Documents',
+      groupIcon: 'FileText',
+      groupUrl: '/pdf-editor',
+      item: {
+        id: 'nav-pdf-editor',
+        label: 'PDF Editor',
+        url: '/pdf-editor',
+        icon: 'FileEdit',
+        description: 'Edit text, images, signatures & export PDF',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+    {
+      groupIds: ['nav-documents'],
+      groupLabel: 'Documents',
+      groupIcon: 'FileText',
+      groupUrl: '/pdf-editor',
+      item: {
+        id: 'nav-word-studio',
+        label: 'Word Studio',
+        url: '/word-studio',
+        icon: 'FileText',
+        description: 'Edit .docx files with auto font matching',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+    {
+      groupIds: ['nav-documents'],
+      groupLabel: 'Documents',
+      groupIcon: 'FileText',
+      groupUrl: '/pdf-editor',
+      item: {
+        id: 'nav-invoice',
+        label: 'Invoice Generator',
+        url: '/invoice',
+        icon: 'Receipt',
+        description: 'Create, import & export PDF, DOCX, PSD invoices',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+    {
+      groupIds: ['nav-documents'],
+      groupLabel: 'Documents',
+      groupIcon: 'FileText',
+      groupUrl: '/pdf-editor',
+      item: {
+        id: 'nav-converters',
+        label: 'All Converters',
+        url: '/converters',
+        icon: 'Layers',
+        description: '78 file, audio, image & OCR converters',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+    {
+      groupIds: ['nav-resume-group'],
+      groupLabel: 'Resume & ATS',
+      groupIcon: 'Sparkles',
+      groupUrl: '/resume-maker',
+      item: {
+        id: 'nav-resume-maker',
+        label: 'Resume Maker',
+        url: '/resume-maker',
+        icon: 'FileEdit',
+        description: 'Build ATS-ready resumes with live preview',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+    {
+      groupIds: ['nav-resume-group'],
+      groupLabel: 'Resume & ATS',
+      groupIcon: 'Sparkles',
+      groupUrl: '/resume-maker',
+      item: {
+        id: 'nav-ats-checker',
+        label: 'ATS Resume Checker',
+        url: '/ats-checker',
+        icon: 'ShieldCheck',
+        description: 'Check score across 36 job portals & boost',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+    {
+      groupIds: ['nav-image-tools'],
+      groupLabel: 'Image Tools',
+      groupIcon: 'Image',
+      groupUrl: '/background-remover',
+      item: {
+        id: 'nav-bg-remover',
+        label: 'Background Remover',
+        url: '/background-remover',
+        icon: 'Eraser',
+        description: 'Batch transparent PNG cutouts',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+    {
+      groupIds: ['nav-image-tools'],
+      groupLabel: 'Image Tools',
+      groupIcon: 'Image',
+      groupUrl: '/background-remover',
+      item: {
+        id: 'nav-image-resizer',
+        label: 'Image Resizer',
+        url: '/image-resizer',
+        icon: 'Maximize2',
+        description: 'Resize by px, cm, inch, mm, % & KB',
+        visible: true,
+        openInNewTab: false,
+      },
+    },
+  ];
+
+  // Append missing Invoice Generator directly into Documents (if present) or after PDF/Word
+  for (const entry of requiredTools) {
+    if (hasUrlOrId(entry.item.id, entry.item.url)) continue;
+    const parent = next.find((it) => entry.groupIds.includes(it.id) && (it.children?.length || 0) > 0);
+    if (parent) {
+      parent.children = [...(parent.children || []), entry.item];
+    } else if (entry.item.id === 'nav-invoice') {
+      const insertAfter = next.findIndex(
         (it) =>
+          it.id === 'nav-resume-maker' ||
           it.id === 'nav-word-studio' ||
-          String(it.url || '').replace(/\/+$/, '') === '/word-studio'
+          it.id === 'nav-pdf-editor'
       );
-      if (wordIdx >= 0) {
-        next.splice(wordIdx + 1, 0, resumeEntry);
+      const topInvoice = {
+        id: 'nav-invoice',
+        label: 'Invoice Generator',
+        url: '/invoice',
+        icon: 'Receipt',
+        color: '',
+        activeColor: '',
+        fontFamily: '',
+        fontSize: 14,
+        fontWeight: 500,
+        openInNewTab: false,
+        visible: true,
+        children: [],
+      };
+      if (insertAfter >= 0) next.splice(insertAfter + 1, 0, topInvoice);
+      else next.push(topInvoice);
+    } else {
+      const moreGroup = next.find((it) => it.id === 'nav-more');
+      if (moreGroup) {
+        moreGroup.children = [...(moreGroup.children || []), entry.item];
       } else {
-        next.splice(1, 0, resumeEntry);
+        next.push({
+          ...entry.item,
+          color: '',
+          activeColor: '',
+          fontFamily: '',
+          fontSize: 14,
+          fontWeight: 500,
+          children: [],
+        });
       }
     }
   }
+
+  // Ensure Wallet is present
+  if (!hasUrlOrId('nav-vault', '/vault')) {
+    const vaultEntry = DEFAULT_HEADER_MENU.find((it) => it.id === 'nav-vault');
+    if (vaultEntry) next.push({ ...vaultEntry, children: [] });
+  }
+
+  // Ensure secondary pages (Pricing, Store, Blog, Forum, Contact, Legal) live inside "More" submenu if missing
+  const secondaryPages = [
+    { id: 'nav-blog', label: 'Blog & Tutorials', url: '/blog', icon: 'Newspaper', description: 'Guides, updates & document tips', visible: true, openInNewTab: false },
+    { id: 'nav-pricing', label: 'Pricing & Plans', url: '/pricing', icon: 'Tag', description: 'Free & premium subscription plans', visible: true, openInNewTab: false },
+    { id: 'nav-store', label: 'Store & Credit Packs', url: '/store', icon: 'Zap', description: 'Buy credit packs & single-file unlocks', visible: true, openInNewTab: false },
+    { id: 'nav-forum', label: 'Forum & Support Tickets', url: '/forum', icon: 'MessageSquare', description: 'Raise tickets, report issues & suggest updates', visible: true, openInNewTab: false },
+    { id: 'nav-contact', label: 'Contact Us', url: '/contact', icon: 'Mail', description: 'Email, phone, WhatsApp & inquiry form', visible: true, openInNewTab: false },
+    { id: 'nav-privacy-policy', label: 'Privacy Policy', url: '/privacy-policy', icon: 'Lock', description: 'DPDP Act & GDPR data protection', visible: true, openInNewTab: false },
+    { id: 'nav-terms', label: 'Terms & Conditions', url: '/terms-and-conditions', icon: 'BookOpen', description: 'Usage rules & file retention policy', visible: true, openInNewTab: false },
+    { id: 'nav-refund-policy', label: 'Refund Policy', url: '/refund-policy', icon: 'Info', description: 'Billing & no-refund terms', visible: true, openInNewTab: false },
+  ];
+
+  const missingSecondary = secondaryPages.filter((sp) => !hasUrlOrId(sp.id, sp.url));
+  if (missingSecondary.length > 0) {
+    let moreGroup = next.find((it) => it.id === 'nav-more');
+    if (!moreGroup) {
+      moreGroup = {
+        id: 'nav-more',
+        label: 'More',
+        url: '/blog',
+        icon: 'LayoutGrid',
+        color: '',
+        activeColor: '',
+        fontFamily: '',
+        fontSize: 14,
+        fontWeight: 500,
+        openInNewTab: false,
+        visible: true,
+        children: [],
+      };
+      next.push(moreGroup);
+    }
+    moreGroup.children = [...(moreGroup.children || []), ...missingSecondary];
+  }
+
   return next;
 }
 
@@ -168,6 +370,7 @@ export default function App() {
   const [adminSlug, setAdminSlug] = useState<string>('admin');
   const adminRouteVerifiedRef = useRef<string | null>(null);
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const [expandedMobileMenus, setExpandedMobileMenus] = useState<Record<string, boolean>>({});
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   // Auth state hydrated from server HttpOnly session cookie (never persisted in localStorage)
@@ -981,7 +1184,7 @@ export default function App() {
                           <ChevronDown className="w-3.5 h-3.5" />
                         </button>
                         {isOpen && (
-                          <div className="absolute left-0 top-full mt-2 w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50">
+                          <div className="absolute left-0 top-full mt-2 w-72 max-h-[75vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl p-1.5 z-50">
                             {visibleChildren.map((child) => {
                               const childUrl = resolveSslUrl(child.url, siteConfig);
                               const childExt =
@@ -1230,31 +1433,140 @@ export default function App() {
                     it.id !== 'nav-admin' &&
                     String(it.url || '').replace(/\/+$/, '') !== '/admin'
                 )
-                .flatMap((it) => {
+                .map((it) => {
                   const kids = (it.children || []).filter(
                     (c) =>
                       c.visible !== false &&
                       c.id !== 'nav-admin' &&
                       String(c.url || '').replace(/\/+$/, '') !== '/admin'
                   );
-                  return kids.length > 0
-                    ? [{ item: it, depth: 0 }, ...kids.map((c) => ({ item: c, depth: 1 }))]
-                    : [{ item: it, depth: 0 }];
-                })
-                .map(({ item: it, depth }) => {
-                  const itemUrl = resolveSslUrl(it.url, siteConfig);
-                  const isExt = /^https?:\/\//i.test(itemUrl) || Boolean(it.openInNewTab);
-                  const cleanUrl = itemUrl.replace(/\/+$/, '') || '/';
                   const cleanCur =
                     (typeof window !== 'undefined' ? window.location.pathname : '/').replace(
                       /\/+$/,
                       ''
                     ) || '/';
-                  const isActive =
-                    !isExt &&
-                    (cleanUrl === '/'
+                  const isUrlActive = (rawUrl: string) => {
+                    const itemUrl = resolveSslUrl(rawUrl, siteConfig);
+                    const isExt = /^https?:\/\//i.test(itemUrl) || Boolean(it.openInNewTab);
+                    if (isExt) return false;
+                    const cleanUrl = itemUrl.replace(/\/+$/, '') || '/';
+                    return cleanUrl === '/'
                       ? cleanCur === '/'
-                      : cleanCur === cleanUrl || cleanCur.startsWith(`${cleanUrl}/`));
+                      : cleanCur === cleanUrl || cleanCur.startsWith(`${cleanUrl}/`);
+                  };
+
+                  // Expandable submenu group on mobile
+                  if (kids.length > 0) {
+                    const hasActiveChild = kids.some((c) => isUrlActive(c.url));
+                    const isExpanded =
+                      expandedMobileMenus[it.id] !== undefined
+                        ? expandedMobileMenus[it.id]
+                        : hasActiveChild;
+                    return (
+                      <div key={it.id} className="space-y-1">
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedMobileMenus((prev) => ({
+                              ...prev,
+                              [it.id]: !isExpanded,
+                            }))
+                          }
+                          style={{
+                            color: !hasActiveChild && it.color ? it.color : undefined,
+                            fontFamily: it.fontFamily ? `"${it.fontFamily}", sans-serif` : undefined,
+                            fontWeight: it.fontWeight || undefined,
+                          }}
+                          className={`flex items-center justify-between gap-2 w-full min-h-[44px] px-3 py-2.5 text-left rounded-xl text-sm transition-colors cursor-pointer ${
+                            hasActiveChild
+                              ? 'bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 font-semibold'
+                              : 'font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2.5 min-w-0">
+                            {it.icon && <MenuIcon name={it.icon} className="w-4 h-4 shrink-0" />}
+                            <span className="truncate">{it.label}</span>
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                              {kids.length}
+                            </span>
+                          </span>
+                          <ChevronDown
+                            className={`w-4 h-4 opacity-60 shrink-0 transition-transform duration-200 ${
+                              isExpanded ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                        {isExpanded && (
+                          <div className="ml-4 pl-2.5 border-l-2 border-slate-200 dark:border-slate-700 space-y-0.5 pb-1">
+                            {kids.map((child) => {
+                              const childUrl = resolveSslUrl(child.url, siteConfig);
+                              const childExt =
+                                /^https?:\/\//i.test(childUrl) || Boolean(child.openInNewTab);
+                              const cleanChildUrl = childUrl.replace(/\/+$/, '') || '/';
+                              const childActive =
+                                !childExt &&
+                                (cleanChildUrl === '/'
+                                  ? cleanCur === '/'
+                                  : cleanCur === cleanChildUrl ||
+                                    cleanCur.startsWith(`${cleanChildUrl}/`));
+                              return (
+                                <a
+                                  key={child.id}
+                                  href={childUrl}
+                                  target={childExt ? '_blank' : undefined}
+                                  rel={childExt ? 'noopener noreferrer' : undefined}
+                                  onClick={(e) => {
+                                    if (!childExt && childUrl.startsWith('/')) {
+                                      interceptNavClick(e, () => {
+                                        const r = resolveRoute(
+                                          childUrl,
+                                          siteConfig.toolOverrides,
+                                          cmsItems
+                                        );
+                                        handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
+                                      });
+                                    } else {
+                                      setMobileMenuOpen(false);
+                                    }
+                                  }}
+                                  className={`flex items-start justify-between gap-2 w-full min-h-[42px] px-3 py-2 text-left rounded-xl transition-colors cursor-pointer ${
+                                    childActive
+                                      ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold'
+                                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
+                                >
+                                  <span className="inline-flex items-start gap-2.5 min-w-0">
+                                    {child.icon && (
+                                      <MenuIcon
+                                        name={child.icon}
+                                        className="w-4 h-4 mt-0.5 shrink-0 text-rose-600 dark:text-rose-400"
+                                      />
+                                    )}
+                                    <span className="min-w-0">
+                                      <span className="block text-[13px] leading-snug truncate">
+                                        {child.label}
+                                      </span>
+                                      {child.description && (
+                                        <span className="block text-[10px] font-normal text-slate-500 dark:text-slate-400 truncate">
+                                          {child.description}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </span>
+                                  <ChevronRight className="w-3.5 h-3.5 mt-1 opacity-40 shrink-0" />
+                                </a>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  const itemUrl = resolveSslUrl(it.url, siteConfig);
+                  const isExt = /^https?:\/\//i.test(itemUrl) || Boolean(it.openInNewTab);
+                  const isActive = isUrlActive(it.url);
                   return (
                     <a
                       key={it.id}
@@ -1276,9 +1588,7 @@ export default function App() {
                           setMobileMenuOpen(false);
                         }
                       }}
-                      className={`flex items-center justify-between gap-2 w-full min-h-[44px] text-left rounded-xl text-sm transition-colors cursor-pointer ${
-                        depth > 0 ? 'pl-8 pr-3 py-2' : 'px-3 py-2.5'
-                      } ${
+                      className={`flex items-center justify-between gap-2 w-full min-h-[44px] px-3 py-2.5 text-left rounded-xl text-sm transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 font-semibold'
                           : 'font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:bg-slate-200/70'

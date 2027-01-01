@@ -29,6 +29,8 @@ import {
   Lock,
   LayoutGrid,
   Settings,
+  Receipt,
+  MessageSquare,
 } from 'lucide-react';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
@@ -61,6 +63,8 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string; style?:
   Lock,
   LayoutGrid,
   Settings,
+  Receipt,
+  MessageSquare,
 };
 
 export const MenuIcon: React.FC<{
