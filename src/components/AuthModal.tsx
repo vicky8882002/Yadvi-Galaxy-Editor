@@ -13,10 +13,17 @@ interface AuthModalProps {
   brandFirst?: string;
   brandAccent?: string;
   logoUrl?: string;
+  logoImageEnabled?: boolean;
   logoTextEnabled?: boolean;
   logoTextPosition?: 'left' | 'right' | 'top' | 'bottom';
   logoTextFirstColor?: string;
   logoTextAccentColor?: string;
+  logoFontFamily?: string;
+  logoFontSize?: number;
+  logoFontWeight?: '500' | '600' | '700' | '800' | '900';
+  logoTaglineEnabled?: boolean;
+  logoTaglineText?: string;
+  logoTaglineColor?: string;
   onClose: () => void;
   onAuthenticated: (token: string, user: AuthUser) => void;
 }
@@ -41,10 +48,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   brandFirst,
   brandAccent,
   logoUrl,
+  logoImageEnabled = true,
   logoTextEnabled = true,
   logoTextPosition = 'right',
   logoTextFirstColor,
   logoTextAccentColor,
+  logoFontFamily,
+  logoFontSize,
+  logoFontWeight,
+  logoTaglineEnabled,
+  logoTaglineText,
+  logoTaglineColor,
   onClose,
   onAuthenticated,
 }) => {
@@ -96,10 +110,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             brandFirst={brandFirst}
             brandAccent={brandAccent}
             logoUrl={logoUrl}
+            logoImageEnabled={logoImageEnabled}
             logoTextEnabled={logoTextEnabled}
             logoTextPosition={logoTextPosition}
             logoTextFirstColor={logoTextFirstColor}
             logoTextAccentColor={logoTextAccentColor}
+            logoFontFamily={logoFontFamily}
+            logoFontSize={logoFontSize}
+            logoFontWeight={logoFontWeight}
+            logoTaglineEnabled={logoTaglineEnabled}
+            logoTaglineText={logoTaglineText}
+            logoTaglineColor={logoTaglineColor}
             subtitle={reason}
             compactModal
             onAuthenticated={onAuthenticated}

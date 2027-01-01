@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export const BACKUP_RETENTION_DAYS = 30;
@@ -562,29 +563,39 @@ export function saveFailoverStore(
   fo: FailoverConfigStore,
   opts?: { preserveUpdatedAt?: boolean }
 ): void {
-  const fp = failoverFile(dataDir);
   if (!opts?.preserveUpdatedAt) {
     fo.updatedAt = Date.now();
   }
   const payload = JSON.stringify(fo, null, 2);
-  const tmp = `${fp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  try {
-    fs.mkdirSync(path.dirname(fp), { recursive: true });
-    fs.writeFileSync(tmp, payload, 'utf8');
+  const tryWrite = (dir: string): boolean => {
+    const fp = failoverFile(dir);
+    const tmp = `${fp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
-      fs.renameSync(tmp, fp);
+      fs.mkdirSync(path.dirname(fp), { recursive: true });
+      fs.writeFileSync(tmp, payload, 'utf8');
+      try {
+        fs.renameSync(tmp, fp);
+      } catch {
+        fs.writeFileSync(fp, payload, 'utf8');
+      }
+      return true;
     } catch {
-      fs.writeFileSync(fp, payload, 'utf8');
+      return false;
+    } finally {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        // ignore
+      }
     }
-  } catch (err) {
-    console.warn(`[failover] Could not persist failover config (${err instanceof Error ? err.message : err})`);
-  } finally {
-    try {
-      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
-    } catch {
-      // ignore
-    }
+  };
+
+  if (tryWrite(dataDir)) return;
+  const fallbackDir = path.resolve(os.tmpdir(), 'yadvi-galaxy-data');
+  if (path.resolve(dataDir) !== fallbackDir && tryWrite(fallbackDir)) {
+    return;
   }
+  console.warn(`[failover] Could not persist failover config to "${dataDir}" or fallback folder.`);
 }
 
 export function logFailoverEvent(

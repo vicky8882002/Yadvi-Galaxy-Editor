@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_FORUM_CATEGORIES } from '../src/data/defaultSiteExtras.ts';
 import type {
@@ -88,13 +89,33 @@ export function createForumService(dataDir: string) {
   };
 
   const saveJson = (file: string, payload: unknown) => {
-    try {
-      const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
-      fs.renameSync(tmp, file);
-    } catch (err) {
-      console.error('[forum] Failed saving file:', file, err);
-    }
+    const serialized = JSON.stringify(payload, null, 2);
+    const tryWrite = (targetFile: string): boolean => {
+      const tmp = `${targetFile}.${process.pid}.tmp`;
+      try {
+        fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+        fs.writeFileSync(tmp, serialized, 'utf8');
+        try {
+          fs.renameSync(tmp, targetFile);
+        } catch {
+          fs.writeFileSync(targetFile, serialized, 'utf8');
+        }
+        return true;
+      } catch {
+        return false;
+      } finally {
+        try {
+          if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    if (tryWrite(file)) return;
+    const fallbackFile = path.resolve(os.tmpdir(), 'yadvi-galaxy-data', path.basename(file));
+    if (fallbackFile !== file && tryWrite(fallbackFile)) return;
+    console.error('[forum] Failed saving file:', file);
   };
 
   let tickets: StoredForumTicket[] = loadJson<StoredForumTicket[]>(forumFile, []);

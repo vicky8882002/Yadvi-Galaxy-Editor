@@ -156,10 +156,17 @@ export interface SiteConfig {
   brandAccent: string;
   accentColor: 'rose' | 'indigo' | 'emerald' | 'amber' | 'slate';
   logoUrl: string;
+  logoImageEnabled?: boolean;
   logoTextEnabled?: boolean;
   logoTextPosition?: 'left' | 'right' | 'top' | 'bottom';
   logoTextFirstColor?: string;
   logoTextAccentColor?: string;
+  logoFontFamily?: string;
+  logoFontSize?: number;
+  logoFontWeight?: '500' | '600' | '700' | '800' | '900';
+  logoTaglineEnabled?: boolean;
+  logoTaglineText?: string;
+  logoTaglineColor?: string;
   faviconUrl?: string;
   announcementEnabled: boolean;
   announcementText: string;

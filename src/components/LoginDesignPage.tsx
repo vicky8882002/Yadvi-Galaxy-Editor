@@ -29,6 +29,7 @@ import {
   apiVerifyEmailOtp,
 } from '../lib/api';
 import { apiRequestAdminLink } from '../lib/adminApi';
+import { loadGoogleFont } from '../data/googleFonts';
 
 export type AuthViewMode = 'login' | 'signup' | 'forgot' | 'reset' | 'otp' | 'admin-link';
 
@@ -149,10 +150,17 @@ interface LoginDesignPageProps {
   brandFirst?: string;
   brandAccent?: string;
   logoUrl?: string;
+  logoImageEnabled?: boolean;
   logoTextEnabled?: boolean;
   logoTextPosition?: 'left' | 'right' | 'top' | 'bottom';
   logoTextFirstColor?: string;
   logoTextAccentColor?: string;
+  logoFontFamily?: string;
+  logoFontSize?: number;
+  logoFontWeight?: '500' | '600' | '700' | '800' | '900';
+  logoTaglineEnabled?: boolean;
+  logoTaglineText?: string;
+  logoTaglineColor?: string;
   initialMode?: AuthViewMode;
   resetToken?: string;
   compactModal?: boolean;
@@ -169,10 +177,17 @@ export function LoginDesignPage({
   brandFirst,
   brandAccent,
   logoUrl,
+  logoImageEnabled = true,
   logoTextEnabled = true,
   logoTextPosition = 'right',
   logoTextFirstColor,
   logoTextAccentColor,
+  logoFontFamily,
+  logoFontSize,
+  logoFontWeight = '700',
+  logoTaglineEnabled = false,
+  logoTaglineText,
+  logoTaglineColor,
   initialMode = 'login',
   resetToken: initialResetToken = '',
   compactModal = false,
@@ -199,6 +214,12 @@ export function LoginDesignPage({
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (logoFontFamily?.trim()) {
+      loadGoogleFont(logoFontFamily.trim(), Number(logoFontWeight || 700));
+    }
+  }, [logoFontFamily, logoFontWeight]);
 
   useEffect(() => {
     const onMessage = async (event: MessageEvent) => {
@@ -340,46 +361,67 @@ export function LoginDesignPage({
     <div className={`w-full ${compactModal ? '' : 'p-6 sm:p-9'}`}>
       <div className="mb-5">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <div
-            className={`flex items-center justify-center ${
-              logoTextPosition === 'top'
-                ? 'flex-col-reverse gap-1'
-                : logoTextPosition === 'bottom'
-                ? 'flex-col gap-1'
-                : logoTextPosition === 'left'
-                ? 'flex-row-reverse gap-2.5'
-                : 'flex-row gap-2.5'
-            }`}
-          >
-            {logoUrl ? (
-              <img src={logoUrl} alt={brandName} className="h-7 w-auto object-contain rounded" />
-            ) : (
-              <span
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-xs font-extrabold"
-                style={{ backgroundColor: design.primaryColor, color: design.buttonText }}
-              >
-                YG
-              </span>
-            )}
-            {(logoTextEnabled !== false || !logoUrl) && (
-              <span className="text-sm font-bold tracking-tight" style={{ color: design.textColor }}>
-                {brandFirst || brandAccent ? (
-                  <>
-                    <span style={logoTextFirstColor ? { color: logoTextFirstColor } : undefined}>
-                      {brandFirst}
-                    </span>
-                    {brandFirst && brandAccent ? ' ' : ''}
-                    {brandAccent && (
-                      <span style={logoTextAccentColor ? { color: logoTextAccentColor } : undefined}>
-                        {brandAccent}
+          <div className="flex flex-col items-start">
+            <div
+              className={`flex items-center justify-center ${
+                logoTextPosition === 'top'
+                  ? 'flex-col-reverse gap-1'
+                  : logoTextPosition === 'bottom'
+                  ? 'flex-col gap-1'
+                  : logoTextPosition === 'left'
+                  ? 'flex-row-reverse gap-2.5'
+                  : 'flex-row gap-2.5'
+              }`}
+            >
+              {logoUrl && logoImageEnabled !== false ? (
+                <img src={logoUrl} alt={brandName} className="h-7 w-auto object-contain rounded" />
+              ) : logoImageEnabled !== false ? (
+                <span
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-xs font-extrabold"
+                  style={{ backgroundColor: design.primaryColor, color: design.buttonText }}
+                >
+                  YG
+                </span>
+              ) : null}
+              {(logoTextEnabled !== false || !(logoUrl && logoImageEnabled !== false)) && (
+                <span
+                  className="text-sm font-bold tracking-tight"
+                  style={{
+                    color: design.textColor,
+                    fontFamily: logoFontFamily ? `"${logoFontFamily}", sans-serif` : undefined,
+                    fontWeight: logoFontWeight ? Number(logoFontWeight) : undefined,
+                    fontSize: logoFontSize && logoFontSize > 0 ? `${Math.min(24, logoFontSize)}px` : undefined,
+                  }}
+                >
+                  {brandFirst || brandAccent ? (
+                    <>
+                      <span style={logoTextFirstColor ? { color: logoTextFirstColor } : undefined}>
+                        {brandFirst}
                       </span>
-                    )}
-                  </>
-                ) : (
-                  <span style={logoTextFirstColor ? { color: logoTextFirstColor } : undefined}>
-                    {brandName}
-                  </span>
-                )}
+                      {brandFirst && brandAccent ? ' ' : ''}
+                      {brandAccent && (
+                        <span style={logoTextAccentColor ? { color: logoTextAccentColor } : undefined}>
+                          {brandAccent}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span style={logoTextFirstColor ? { color: logoTextFirstColor } : undefined}>
+                      {brandName}
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
+            {logoTaglineEnabled && logoTaglineText?.trim() && (
+              <span
+                className="mt-0.5 text-[11px] font-medium opacity-80"
+                style={{
+                  color: logoTaglineColor || design.textColor,
+                  fontFamily: logoFontFamily ? `"${logoFontFamily}", sans-serif` : undefined,
+                }}
+              >
+                {logoTaglineText.trim()}
               </span>
             )}
           </div>

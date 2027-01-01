@@ -561,20 +561,84 @@ const rebuildStoragePermissionWarning = () => {
 const vaultResolved = resolveStorageDir(process.env.YADVI_VAULT_DIR, 'tmp_vault');
 const dataResolved = resolveStorageDir(process.env.YADVI_DATA_DIR, 'data', ['backups', 'backups/archive']);
 const VAULT_DIR = vaultResolved.dir;
-const DATA_DIR = dataResolved.dir;
+let DATA_DIR = dataResolved.dir;
 const forumService = createForumService(DATA_DIR);
 vaultDirWritable = !vaultResolved.fallbackUsed;
 dataDirWritable = !dataResolved.fallbackUsed;
 rebuildStoragePermissionWarning();
-const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
-const SITE_CONFIG_FILE = path.resolve(DATA_DIR, 'site_config.json');
-const CMS_CONTENT_FILE = path.resolve(DATA_DIR, 'cms_content.json');
-const ERROR_LOGS_FILE = path.resolve(DATA_DIR, 'error_logs.json');
-const AUTH_EMAIL_CONFIG_FILE = path.resolve(DATA_DIR, 'auth_email_config.json');
-const EMAIL_OUTBOX_FILE = path.resolve(DATA_DIR, 'email_outbox.json');
-const SESSIONS_FILE = path.resolve(DATA_DIR, 'sessions.json');
-const VAULT_INDEX_FILE = path.resolve(DATA_DIR, '_index.json');
+let USERS_FILE = path.resolve(DATA_DIR, 'users.json');
+let SITE_CONFIG_FILE = path.resolve(DATA_DIR, 'site_config.json');
+let CMS_CONTENT_FILE = path.resolve(DATA_DIR, 'cms_content.json');
+let ERROR_LOGS_FILE = path.resolve(DATA_DIR, 'error_logs.json');
+let AUTH_EMAIL_CONFIG_FILE = path.resolve(DATA_DIR, 'auth_email_config.json');
+let EMAIL_OUTBOX_FILE = path.resolve(DATA_DIR, 'email_outbox.json');
+let SESSIONS_FILE = path.resolve(DATA_DIR, 'sessions.json');
+let VAULT_INDEX_FILE = path.resolve(DATA_DIR, '_index.json');
 const SESSION_COOKIE = 'yg_session';
+
+function syncDataFilePaths(dir: string) {
+  DATA_DIR = dir;
+  USERS_FILE = path.resolve(dir, 'users.json');
+  SITE_CONFIG_FILE = path.resolve(dir, 'site_config.json');
+  CMS_CONTENT_FILE = path.resolve(dir, 'cms_content.json');
+  ERROR_LOGS_FILE = path.resolve(dir, 'error_logs.json');
+  AUTH_EMAIL_CONFIG_FILE = path.resolve(dir, 'auth_email_config.json');
+  EMAIL_OUTBOX_FILE = path.resolve(dir, 'email_outbox.json');
+  SESSIONS_FILE = path.resolve(dir, 'sessions.json');
+  VAULT_INDEX_FILE = path.resolve(dir, '_index.json');
+}
+
+function writeDataFileAtomic(
+  fileName: string,
+  payload: string,
+  opts?: { mode?: number }
+): void {
+  const tryDir = (dir: string): boolean => {
+    const target = path.resolve(dir, fileName);
+    const tmp = `${target}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(tmp, payload, opts?.mode ? { encoding: 'utf8', mode: opts.mode } : 'utf8');
+      try {
+        fs.renameSync(tmp, target);
+      } catch {
+        fs.writeFileSync(target, payload, opts?.mode ? { encoding: 'utf8', mode: opts.mode } : 'utf8');
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  if (tryDir(DATA_DIR)) return;
+
+  const fallbackDir = path.resolve(os.tmpdir(), 'yadvi-galaxy-data');
+  if (path.resolve(DATA_DIR) !== fallbackDir && tryDir(fallbackDir)) {
+    const prevDir = DATA_DIR;
+    try {
+      fs.mkdirSync(path.resolve(fallbackDir, 'backups', 'archive'), { recursive: true });
+      copyJsonTreeSafe(prevDir, fallbackDir);
+    } catch {
+      // ignore
+    }
+    syncDataFilePaths(fallbackDir);
+    dataResolved.fallbackUsed = true;
+    dataDirWritable = false;
+    rebuildStoragePermissionWarning();
+    console.warn(
+      `[storage] Data directory "${prevDir}" became unavailable at runtime; switched active storage to "${fallbackDir}" so the site keeps running.`
+    );
+    return;
+  }
+
+  throw new Error(`Could not write ${fileName} to "${DATA_DIR}" or fallback storage.`);
+}
 
 try {
   fs.mkdirSync(VAULT_DIR, { recursive: true });
@@ -743,9 +807,8 @@ function loadAuthEmailConfig() {
 
 function saveAuthEmailConfig() {
   try {
-    const tmp = path.resolve(DATA_DIR, 'auth_email_config.json.tmp');
-    fs.writeFileSync(
-      tmp,
+    writeDataFileAtomic(
+      'auth_email_config.json',
       JSON.stringify(
         {
           authMethods: authMethodsConfig,
@@ -754,10 +817,8 @@ function saveAuthEmailConfig() {
         },
         null,
         2
-      ),
-      'utf8'
+      )
     );
-    fs.renameSync(tmp, AUTH_EMAIL_CONFIG_FILE);
   } catch {
     // Ignore persistence error
   }
@@ -767,9 +828,7 @@ function recordOutboxEntry(entry: EmailOutboxEntry) {
   emailOutbox.unshift(entry);
   if (emailOutbox.length > MAX_OUTBOX_ENTRIES) emailOutbox.length = MAX_OUTBOX_ENTRIES;
   try {
-    const tmp = path.resolve(DATA_DIR, 'email_outbox.json.tmp');
-    fs.writeFileSync(tmp, JSON.stringify(emailOutbox), 'utf8');
-    fs.renameSync(tmp, EMAIL_OUTBOX_FILE);
+    writeDataFileAtomic('email_outbox.json', JSON.stringify(emailOutbox));
   } catch {
     // Ignore outbox persistence error
   }
@@ -1037,7 +1096,6 @@ function loadSessions() {
 
 function saveSessions() {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
     const now = Date.now();
     const sessionsObj: Record<string, StoredSession> = {};
     for (const [hash, s] of sessionsByHash.entries()) {
@@ -1047,13 +1105,11 @@ function saveSessions() {
     for (const [key, exp] of revokedSessionKeys.entries()) {
       if (exp > now) revokedObj[key] = exp;
     }
-    const tmp = path.resolve(DATA_DIR, 'sessions.json.tmp');
-    fs.writeFileSync(
-      tmp,
+    writeDataFileAtomic(
+      'sessions.json',
       JSON.stringify({ version: 2, sessions: sessionsObj, revoked: revokedObj }),
-      { encoding: 'utf8', mode: 0o600 }
+      { mode: 0o600 }
     );
-    fs.renameSync(tmp, SESSIONS_FILE);
   } catch (err) {
     console.error('[auth] Failed to persist sessions to disk:', err);
   }
@@ -1281,9 +1337,7 @@ function loadErrorLogs() {
 
 function saveErrorLogs() {
   try {
-    const tmp = path.resolve(DATA_DIR, 'error_logs.json.tmp');
-    fs.writeFileSync(tmp, JSON.stringify(errorLogs.slice(0, MAX_ERROR_LOGS)), 'utf8');
-    fs.renameSync(tmp, ERROR_LOGS_FILE);
+    writeDataFileAtomic('error_logs.json', JSON.stringify(errorLogs.slice(0, MAX_ERROR_LOGS)));
   } catch {
     // ignore log persistence failure
   }
@@ -1556,6 +1610,10 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
     brandAccent,
     accentColor,
     logoUrl: raw?.logoUrl !== undefined ? sanitizeSafeUrl(raw.logoUrl, true) : base.logoUrl,
+    logoImageEnabled:
+      raw?.logoImageEnabled !== undefined
+        ? Boolean(raw.logoImageEnabled)
+        : base.logoImageEnabled !== false,
     logoTextEnabled:
       raw?.logoTextEnabled !== undefined
         ? Boolean(raw.logoTextEnabled)
@@ -1572,6 +1630,42 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
       raw?.logoTextAccentColor !== undefined
         ? sanitizeHexOrEmpty(raw.logoTextAccentColor, '')
         : sanitizeHexOrEmpty(base.logoTextAccentColor, ''),
+    logoFontFamily: (() => {
+      const f = cleanStr(
+        raw?.logoFontFamily !== undefined ? raw.logoFontFamily : base.logoFontFamily || '',
+        '',
+        60
+      );
+      return /^[a-zA-Z0-9 .,'-]+$/.test(f) ? f : '';
+    })(),
+    logoFontSize: (() => {
+      const n = Number(
+        raw?.logoFontSize !== undefined ? raw.logoFontSize : base.logoFontSize || 0
+      );
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Math.max(12, Math.min(36, Math.round(n)));
+    })(),
+    logoFontWeight: (() => {
+      const w = String(
+        raw?.logoFontWeight !== undefined ? raw.logoFontWeight : base.logoFontWeight || '700'
+      );
+      return w === '500' || w === '600' || w === '700' || w === '800' || w === '900'
+        ? w
+        : '700';
+    })(),
+    logoTaglineEnabled:
+      raw?.logoTaglineEnabled !== undefined
+        ? Boolean(raw.logoTaglineEnabled)
+        : Boolean(base.logoTaglineEnabled),
+    logoTaglineText: cleanStr(
+      raw?.logoTaglineText !== undefined ? raw.logoTaglineText : base.logoTaglineText || '',
+      '',
+      90
+    ),
+    logoTaglineColor:
+      raw?.logoTaglineColor !== undefined
+        ? sanitizeHexOrEmpty(raw.logoTaglineColor, '')
+        : sanitizeHexOrEmpty(base.logoTaglineColor, ''),
     announcementEnabled:
       raw?.announcementEnabled !== undefined ? Boolean(raw.announcementEnabled) : base.announcementEnabled,
     announcementText: cleanStr(raw?.announcementText, base.announcementText, 180),
@@ -1751,9 +1845,7 @@ function loadSiteConfig() {
 
 function saveSiteConfig() {
   try {
-    const tmp = path.resolve(DATA_DIR, 'site_config.json.tmp');
-    fs.writeFileSync(tmp, JSON.stringify(siteConfig, null, 2), 'utf8');
-    fs.renameSync(tmp, SITE_CONFIG_FILE);
+    writeDataFileAtomic('site_config.json', JSON.stringify(siteConfig, null, 2));
   } catch (err) {
     console.error('Failed to save site config:', err);
   }
@@ -1814,10 +1906,8 @@ function loadCmsContent() {
 
 function saveCmsContent() {
   try {
-    const tmp = path.resolve(DATA_DIR, 'cms_content.json.tmp');
     const arr = Array.from(cmsItems.values());
-    fs.writeFileSync(tmp, JSON.stringify(arr, null, 2), 'utf8');
-    fs.renameSync(tmp, CMS_CONTENT_FILE);
+    writeDataFileAtomic('cms_content.json', JSON.stringify(arr, null, 2));
   } catch (err) {
     console.error('Failed to save CMS content:', err);
   }
@@ -1916,10 +2006,7 @@ function loadUsers() {
 
 function saveUsers() {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmpPath = path.resolve(DATA_DIR, 'users.json.tmp');
-    fs.writeFileSync(tmpPath, JSON.stringify(Array.from(usersById.values()), null, 2), 'utf8');
-    fs.renameSync(tmpPath, USERS_FILE);
+    writeDataFileAtomic('users.json', JSON.stringify(Array.from(usersById.values()), null, 2));
   } catch (err) {
     console.error('Failed to persist user accounts:', err);
   }
@@ -1933,24 +2020,10 @@ function safeVaultPath(id: string): string | null {
 }
 
 function saveVaultIndex() {
-  const payload = JSON.stringify(Array.from(vaultFiles.values()));
-  const tmpPath = path.resolve(DATA_DIR, '_index.json.tmp');
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(tmpPath, payload, 'utf8');
-    try {
-      fs.renameSync(tmpPath, VAULT_INDEX_FILE);
-    } catch {
-      fs.writeFileSync(VAULT_INDEX_FILE, payload, 'utf8');
-    }
+    writeDataFileAtomic('_index.json', JSON.stringify(Array.from(vaultFiles.values())));
   } catch (err) {
     console.error('Failed to save vault index:', err);
-  } finally {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore
-    }
   }
 }
 
@@ -7708,6 +7781,13 @@ async function startServer() {
     );
   });
 }
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[server] Unhandled promise rejection (caught safely):', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[server] Uncaught exception (caught safely):', err);
+});
 
 startServer().catch((err) => {
   console.error('Failed to start server:', err);

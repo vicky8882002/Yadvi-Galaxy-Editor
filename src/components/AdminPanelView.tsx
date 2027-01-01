@@ -48,6 +48,7 @@ import { AdminPhpExportPanel } from './AdminPhpExportPanel';
 import { AdminBackupRestoreFailoverPanel } from './AdminBackupRestoreFailoverPanel';
 import { LogoCropModal } from './LogoCropModal';
 import { BrandLogo, type LogoTextPosition } from './BrandLogo';
+import { FontPicker } from './FontPicker';
 import { optimizeLogoFile, optimizeFaviconFile, formatBytesCompact } from '../lib/logoOptimizer';
 import { AdminContactPanel } from './AdminContactPanel';
 import { AdminForumPanel } from './AdminForumPanel';
@@ -1482,6 +1483,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   >
                     <BrandLogo
                       logoUrl={draft.logoUrl}
+                      logoImageEnabled={draft.logoImageEnabled}
                       brandName={draft.brandName}
                       brandFirst={draft.brandFirst}
                       brandAccent={draft.brandAccent}
@@ -1490,6 +1492,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       logoTextPosition={draft.logoTextPosition}
                       logoTextFirstColor={draft.logoTextFirstColor}
                       logoTextAccentColor={draft.logoTextAccentColor}
+                      logoFontFamily={draft.logoFontFamily}
+                      logoFontSize={draft.logoFontSize}
+                      logoFontWeight={draft.logoFontWeight}
+                      logoTaglineEnabled={draft.logoTaglineEnabled}
+                      logoTaglineText={draft.logoTaglineText}
+                      logoTaglineColor={draft.logoTaglineColor}
                       variant="preview"
                       forceLightText={logoPreviewDark}
                     />
@@ -1497,13 +1505,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </div>
               </div>
 
-              {/* Logo Text Position, Disable & Custom Colors */}
+              {/* Independent Toggles, Side Placement & Custom Colors */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-slate-700 dark:text-slate-300">
-                      Text Around Logo
-                    </span>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-950 px-3 py-2 border border-slate-200 dark:border-slate-800">
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={draft.logoImageEnabled !== false}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, logoImageEnabled: e.target.checked }))
+                        }
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                      <span className="font-medium text-slate-700 dark:text-slate-200">
+                        Show Logo Image
+                      </span>
+                    </label>
                     <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                       <input
                         type="checkbox"
@@ -1513,42 +1531,48 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         }
                         className="accent-rose-600 w-4 h-4"
                       />
-                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                        {draft.logoTextEnabled === false ? 'Text Disabled (Logo only)' : 'Show Brand Text'}
+                      <span className="font-medium text-slate-700 dark:text-slate-200">
+                        Show Brand Text
                       </span>
                     </label>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {(
-                      [
-                        { id: 'left', label: 'Left' },
-                        { id: 'right', label: 'Right' },
-                        { id: 'top', label: 'Top' },
-                        { id: 'bottom', label: 'Bottom' },
-                      ] as { id: LogoTextPosition; label: string }[]
-                    ).map((pos) => {
-                      const active = (draft.logoTextPosition || 'right') === pos.id;
-                      const disabled = draft.logoTextEnabled === false;
-                      return (
-                        <button
-                          key={pos.id}
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => setDraft((d) => ({ ...d, logoTextPosition: pos.id }))}
-                          className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                            active && !disabled
-                              ? 'bg-rose-600 text-white border-rose-600'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          {pos.label}
-                        </button>
-                      );
-                    })}
+
+                  <div className="space-y-1.5">
+                    <span className="font-medium text-slate-700 dark:text-slate-300 block">
+                      Text Position Around Logo
+                    </span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'left', label: 'Left' },
+                          { id: 'right', label: 'Right' },
+                          { id: 'top', label: 'Top' },
+                          { id: 'bottom', label: 'Bottom' },
+                        ] as { id: LogoTextPosition; label: string }[]
+                      ).map((pos) => {
+                        const active = (draft.logoTextPosition || 'right') === pos.id;
+                        const disabled = draft.logoTextEnabled === false;
+                        return (
+                          <button
+                            key={pos.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => setDraft((d) => ({ ...d, logoTextPosition: pos.id }))}
+                            className={`px-2.5 py-2 rounded-lg border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                              active && !disabled
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            {pos.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                  {draft.logoTextEnabled === false && !draft.logoUrl && (
+                  {draft.logoImageEnabled === false && draft.logoTextEnabled === false && !(draft.logoTaglineEnabled && draft.logoTaglineText?.trim()) && (
                     <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                      Upload a logo image to display logo-only mode (text stays visible until a logo is uploaded).
+                      Turn on Logo Image, Brand Text, or Tagline—otherwise Brand Text remains visible as fallback.
                     </p>
                   )}
                 </div>
@@ -1631,6 +1655,166 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                           </button>
                         )}
                       </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Logo Font Editor & Tagline Below Logo */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Logo Font Editor
+                    </span>
+                    {draft.logoFontFamily && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((d) => ({
+                            ...d,
+                            logoFontFamily: '',
+                            logoFontSize: 0,
+                            logoFontWeight: '700',
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" /> Reset Font
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-500">Font Family</span>
+                      <FontPicker
+                        value={draft.logoFontFamily || 'Plus Jakarta Sans'}
+                        onChange={(family) =>
+                          setDraft((d) => ({ ...d, logoFontFamily: family }))
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-500">Font Weight</span>
+                      <select
+                        value={draft.logoFontWeight || '700'}
+                        onChange={(e) =>
+                          setDraft((d) => ({
+                            ...d,
+                            logoFontWeight: e.target.value as '500' | '600' | '700' | '800' | '900',
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                      >
+                        <option value="500">Medium (500)</option>
+                        <option value="600">SemiBold (600)</option>
+                        <option value="700">Bold (700)</option>
+                        <option value="800">ExtraBold (800)</option>
+                        <option value="900">Black (900)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span>Font Size</span>
+                      <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                        {draft.logoFontSize && draft.logoFontSize > 0
+                          ? `${draft.logoFontSize}px`
+                          : 'Auto'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min={14}
+                        max={32}
+                        step={1}
+                        value={draft.logoFontSize && draft.logoFontSize > 0 ? draft.logoFontSize : 20}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, logoFontSize: Number(e.target.value) }))
+                        }
+                        className="flex-1 accent-rose-600"
+                      />
+                      {Boolean(draft.logoFontSize && draft.logoFontSize > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => setDraft((d) => ({ ...d, logoFontSize: 0 }))}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Tagline Below Logo
+                    </span>
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(draft.logoTaglineEnabled)}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, logoTaglineEnabled: e.target.checked }))
+                        }
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                      <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                        {draft.logoTaglineEnabled ? 'On' : 'Off'}
+                      </span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    value={draft.logoTaglineText || ''}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, logoTaglineText: e.target.value }))
+                    }
+                    placeholder="e.g. ATS Resume · PDF & Converter Studio"
+                    maxLength={90}
+                    disabled={!draft.logoTaglineEnabled}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 disabled:opacity-50"
+                  />
+                  <div className="space-y-1">
+                    <span className="text-[11px] text-slate-500">Tagline Text Color</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        disabled={!draft.logoTaglineEnabled}
+                        value={
+                          /^#[0-9a-fA-F]{6}$/.test(draft.logoTaglineColor || '')
+                            ? draft.logoTaglineColor
+                            : '#64748b'
+                        }
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, logoTaglineColor: e.target.value }))
+                        }
+                        className="w-8 h-8 rounded border border-slate-200 dark:border-slate-700 bg-transparent cursor-pointer p-0.5 shrink-0 disabled:opacity-50"
+                        aria-label="Tagline custom color"
+                      />
+                      <input
+                        type="text"
+                        disabled={!draft.logoTaglineEnabled}
+                        value={draft.logoTaglineColor || ''}
+                        onChange={(e) =>
+                          setDraft((d) => ({ ...d, logoTaglineColor: e.target.value }))
+                        }
+                        placeholder="Default muted"
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-[11px] disabled:opacity-50"
+                      />
+                      {draft.logoTaglineColor && (
+                        <button
+                          type="button"
+                          onClick={() => setDraft((d) => ({ ...d, logoTaglineColor: '' }))}
+                          className="p-1.5 rounded text-slate-400 hover:text-rose-600 cursor-pointer"
+                          title="Reset tagline color"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -751,6 +751,9 @@ export default function App() {
         families.add(it.fontFamily.trim());
       }
     }
+    if (siteConfig.logoFontFamily && /^[a-zA-Z0-9 .,'-]+$/.test(siteConfig.logoFontFamily)) {
+      families.add(siteConfig.logoFontFamily.trim());
+    }
     if (families.size === 0) return;
     const href = `https://fonts.googleapis.com/css2?${Array.from(families)
       .map((f) => `family=${encodeURIComponent(f)}:wght@100;200;300;400;500;600;700;800;900`)
@@ -764,7 +767,7 @@ export default function App() {
       document.head.appendChild(link);
     }
     if (link.href !== href) link.href = href;
-  }, [siteConfig.headerMenu]);
+  }, [siteConfig.headerMenu, siteConfig.logoFontFamily]);
 
   // Close dropdown menus on outside click & Escape; lock body scroll for mobile sidebars
   useEffect(() => {
@@ -1212,6 +1215,7 @@ export default function App() {
             >
               <BrandLogo
                 logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+                logoImageEnabled={siteConfig.logoImageEnabled}
                 brandName={siteConfig.brandName}
                 brandFirst={siteConfig.brandFirst}
                 brandAccent={siteConfig.brandAccent}
@@ -1220,6 +1224,12 @@ export default function App() {
                 logoTextPosition={siteConfig.logoTextPosition}
                 logoTextFirstColor={siteConfig.logoTextFirstColor}
                 logoTextAccentColor={siteConfig.logoTextAccentColor}
+                logoFontFamily={siteConfig.logoFontFamily}
+                logoFontSize={siteConfig.logoFontSize}
+                logoFontWeight={siteConfig.logoFontWeight}
+                logoTaglineEnabled={siteConfig.logoTaglineEnabled}
+                logoTaglineText={siteConfig.logoTaglineText}
+                logoTaglineColor={siteConfig.logoTaglineColor}
                 variant="header"
               />
             </a>
@@ -1617,6 +1627,7 @@ export default function App() {
               <div className="inline-flex items-center min-w-0">
                 <BrandLogo
                   logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+                  logoImageEnabled={siteConfig.logoImageEnabled}
                   brandName={siteConfig.brandName}
                   brandFirst={siteConfig.brandFirst}
                   brandAccent={siteConfig.brandAccent}
@@ -1625,6 +1636,12 @@ export default function App() {
                   logoTextPosition={siteConfig.logoTextPosition}
                   logoTextFirstColor={siteConfig.logoTextFirstColor}
                   logoTextAccentColor={siteConfig.logoTextAccentColor}
+                  logoFontFamily={siteConfig.logoFontFamily}
+                  logoFontSize={siteConfig.logoFontSize}
+                  logoFontWeight={siteConfig.logoFontWeight}
+                  logoTaglineEnabled={siteConfig.logoTaglineEnabled}
+                  logoTaglineText={siteConfig.logoTaglineText}
+                  logoTaglineColor={siteConfig.logoTaglineColor}
                   variant="mobile"
                 />
               </div>
@@ -2180,10 +2197,17 @@ export default function App() {
               brandFirst={siteConfig.brandFirst}
               brandAccent={siteConfig.brandAccent}
               logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+              logoImageEnabled={siteConfig.logoImageEnabled}
               logoTextEnabled={siteConfig.logoTextEnabled}
               logoTextPosition={siteConfig.logoTextPosition}
               logoTextFirstColor={siteConfig.logoTextFirstColor}
               logoTextAccentColor={siteConfig.logoTextAccentColor}
+              logoFontFamily={siteConfig.logoFontFamily}
+              logoFontSize={siteConfig.logoFontSize}
+              logoFontWeight={siteConfig.logoFontWeight}
+              logoTaglineEnabled={siteConfig.logoTaglineEnabled}
+              logoTaglineText={siteConfig.logoTaglineText}
+              logoTaglineColor={siteConfig.logoTaglineColor}
               initialMode={initialMode}
               resetToken={resetTok}
               onAuthenticated={(nextToken, nextUser) => {
@@ -2384,10 +2408,17 @@ export default function App() {
         brandFirst={siteConfig.brandFirst}
         brandAccent={siteConfig.brandAccent}
         logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+        logoImageEnabled={siteConfig.logoImageEnabled}
         logoTextEnabled={siteConfig.logoTextEnabled}
         logoTextPosition={siteConfig.logoTextPosition}
         logoTextFirstColor={siteConfig.logoTextFirstColor}
         logoTextAccentColor={siteConfig.logoTextAccentColor}
+        logoFontFamily={siteConfig.logoFontFamily}
+        logoFontSize={siteConfig.logoFontSize}
+        logoFontWeight={siteConfig.logoFontWeight}
+        logoTaglineEnabled={siteConfig.logoTaglineEnabled}
+        logoTaglineText={siteConfig.logoTaglineText}
+        logoTaglineColor={siteConfig.logoTaglineColor}
         onClose={() => {
           setAuthModalOpen(false);
           setPendingAction(null);
