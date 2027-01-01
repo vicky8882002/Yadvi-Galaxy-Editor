@@ -11,6 +11,7 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import JSZip from 'jszip';
+import { parseInvoiceWithGemini } from './server/invoiceParserService.ts';
 
 const execFileAsync = promisify(execFile);
 import { getAllSeoRoutes, resolveRoute } from './src/data/routes.ts';
@@ -215,11 +216,79 @@ function getBaseOrigin(req: Request): string {
   return `${proto}://${host}`;
 }
 
+const RESERVED_ADMIN_SLUGS = new Set([
+  'login',
+  'signup',
+  'forgot-password',
+  'reset-password',
+  'pricing',
+  'store',
+  'invoice',
+  'invoice-maker',
+  'invoice-generator',
+  'billing',
+  'pdf-editor',
+  'word-studio',
+  'resume-maker',
+  'ats-checker',
+  'ats-resume-checker',
+  'background-remover',
+  'image-resizer',
+  'converters',
+  'convert',
+  'vault',
+  'blog',
+  'contact',
+  'contact-us',
+  'forum',
+  'tickets',
+  'support',
+  'privacy-policy',
+  'terms-and-conditions',
+  'refund-policy',
+  'api',
+  'assets',
+  'robots.txt',
+  'sitemap.xml',
+  'ads.txt',
+  'favicon.ico',
+]);
+
+function normalizeAdminSlugInput(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function validateAdminSlug(raw: unknown): { ok: true; slug: string } | { ok: false; error: string } {
+  const slug = normalizeAdminSlugInput(raw);
+  if (!slug || slug.length < 3 || slug.length > 48) {
+    return { ok: false, error: 'Admin link slug must be 3–48 characters using lowercase letters, numbers, or hyphens.' };
+  }
+  if (RESERVED_ADMIN_SLUGS.has(slug)) {
+    return { ok: false, error: `"/${slug}" is reserved for an existing page. Choose a different slug.` };
+  }
+  if (slug.includes('/')) {
+    return { ok: false, error: 'Admin link slug must be a single path segment without slashes.' };
+  }
+  return { ok: true, slug };
+}
+
+function getActiveAdminSlug(): string {
+  const checked = validateAdminSlug(siteConfig?.adminSlug || 'admin');
+  return checked.ok ? checked.slug : 'admin';
+}
+
 function getPublicSiteConfigForClient(): SiteConfig {
+  const { adminSlug: _omitAdminSlug, ...publicCfg } = siteConfig;
   const upgrade = Boolean(siteConfig.forceSsl && siteConfig.sslUpgradeAssets);
-  if (!upgrade) return siteConfig;
+  if (!upgrade) return publicCfg as SiteConfig;
   return {
-    ...siteConfig,
+    ...publicCfg,
     logoUrl: upgradeUrlIfSsl(siteConfig.logoUrl, true),
     announcementUrl: upgradeUrlIfSsl(siteConfig.announcementUrl, true),
     heroImageUrl: upgradeUrlIfSsl(siteConfig.heroImageUrl, true),
@@ -231,7 +300,7 @@ function getPublicSiteConfigForClient(): SiteConfig {
       ...s,
       houseUrl: s.houseUrl ? upgradeUrlIfSsl(s.houseUrl, true) : s.houseUrl,
     })),
-  };
+  } as SiteConfig;
 }
 
 function injectRouteSeo(html: string, reqPath: string, origin: string): string {
@@ -1639,6 +1708,17 @@ function mergeAndSanitizeSiteConfig(raw: any, base: SiteConfig): SiteConfig {
         fields: fields.length > 0 ? fields : defC.fields,
       } satisfies ContactFormConfig;
     })(),
+    adminSlug: (() => {
+      if (typeof raw?.adminSlug === 'string' && raw.adminSlug.trim()) {
+        const check = validateAdminSlug(raw.adminSlug);
+        if (check.ok) return check.slug;
+      }
+      if (typeof base?.adminSlug === 'string' && base.adminSlug.trim()) {
+        const check = validateAdminSlug(base.adminSlug);
+        if (check.ok) return check.slug;
+      }
+      return 'admin';
+    })(),
     updatedAt: Date.now(),
   };
 }
@@ -3015,6 +3095,129 @@ async function startServer() {
     res.json({ config: getPublicSiteConfigForClient() });
   });
 
+  // --- Invoice AI Format, Color & Image Importer (Gemini Interactions API) ---
+  app.post('/api/invoice/parse', express.json({ limit: '16mb' }), async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`invoice-parse:${ip}`, 15, 60_000)) {
+      res.status(429).json({ error: 'Too many invoice analysis requests. Please wait a minute and try again.' });
+      return;
+    }
+    try {
+      const base64Data = String(req.body?.base64Data || '');
+      const mimeType = String(req.body?.mimeType || 'image/png');
+      const parsed = await parseInvoiceWithGemini({ base64Data, mimeType });
+      res.json(parsed);
+    } catch (err: any) {
+      const status =
+        typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
+          ? err.statusCode
+          : typeof err?.status === 'number' && err.status >= 400 && err.status < 600
+            ? err.status
+            : 502;
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not analyze the uploaded invoice right now.';
+      logSystemError('error', 'server', `Invoice parse failed: ${msg}`, '/api/invoice/parse');
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // --- Private Admin Link Route Verification & Recovery ---
+  app.post('/api/auth/check-admin-route', jsonParser, (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`check-admin-route:${ip}`, 60, 60_000)) {
+      res.json({ isAdminRoute: false });
+      return;
+    }
+    const rawPath = String(req.body?.path || '').split('?')[0].split('#')[0].replace(/^\/+|\/+$/g, '').toLowerCase();
+    if (!rawPath || rawPath.includes('/')) {
+      res.json({ isAdminRoute: false });
+      return;
+    }
+    const activeSlug = getActiveAdminSlug();
+    const a = Buffer.from(rawPath, 'utf8');
+    const b = Buffer.from(activeSlug, 'utf8');
+    const isMatch = a.length === b.length && crypto.timingSafeEqual(a, b);
+    res.json({ isAdminRoute: isMatch });
+  });
+
+  app.post('/api/auth/request-admin-link', jsonParser, async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkRateLimit(`request-admin-link:${ip}`, 5, 10 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many requests. Please wait a few minutes before requesting the admin link again.',
+      });
+      return;
+    }
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email || !isValidEmail(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    const safeMessage =
+      'If that email belongs to an administrator, the current Admin Panel link has been sent to your inbox.';
+
+    const adminEmails = new Set<string>();
+    if (ADMIN_ENV_EMAIL && isValidEmail(ADMIN_ENV_EMAIL)) {
+      adminEmails.add(ADMIN_ENV_EMAIL.toLowerCase());
+    }
+    if (siteConfig?.contactEmail && isValidEmail(siteConfig.contactEmail)) {
+      adminEmails.add(siteConfig.contactEmail.toLowerCase());
+    }
+    for (const u of usersById.values()) {
+      if (getUserRole(u) === 'admin' && isValidEmail(u.email)) {
+        adminEmails.add(u.email.toLowerCase());
+      }
+    }
+
+    if (adminEmails.has(email)) {
+      const origin = getExpectedOrigin(req);
+      const slug = getActiveAdminSlug();
+      const adminUrl = `${origin}/${slug}`;
+      try {
+        await sendNotificationEmailSafe({
+          to: email,
+          subject: `Your Admin Panel Link — ${siteConfig.brandName || 'Yadvi Galaxy'}`,
+          badgeText: 'Admin Recovery',
+          heading: 'Admin Panel Access Link',
+          bodyText: `Someone requested the current Admin Panel link for ${siteConfig.brandName || 'Yadvi Galaxy'}.\n\nAdmin URL: ${adminUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+          secondaryText: 'Keep this URL private. You can update it anytime inside Admin Panel → Home & Branding.',
+          ctaLabel: 'Open Admin Panel',
+          actionUrl: adminUrl,
+        });
+      } catch (err: any) {
+        logSystemError('warn', 'server', err?.message || 'Admin link email failed', '/api/auth/request-admin-link');
+      }
+    }
+
+    res.json({ ok: true, message: safeMessage });
+  });
+
+  app.get('/api/admin/admin-slug', requireAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ adminSlug: getActiveAdminSlug() });
+  });
+
+  app.put('/api/admin/admin-slug', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+    const check = validateAdminSlug(req.body?.adminSlug);
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+    siteConfig = { ...siteConfig, adminSlug: check.slug, updatedAt: Date.now() };
+    saveSiteConfig();
+    scheduleExternalDbSync();
+    logSystemError(
+      'info',
+      'admin',
+      `Admin page link updated to /${check.slug} by ${req.user!.email}`,
+      '/api/admin/admin-slug'
+    );
+    res.json({ ok: true, adminSlug: check.slug });
+  });
+
   app.get('/api/cms/public', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ items: getPublishedCmsItems() });
@@ -3143,7 +3346,7 @@ async function startServer() {
           bodyText: bodyLines,
           secondaryText: cfg.phoneNumber || cfg.whatsappNumber ? `Admin replies can also be sent via your configured email/WhatsApp.` : '',
           ctaLabel: 'Open Admin Inbox',
-          actionUrl: `${origin}/admin?section=contact-form`,
+          actionUrl: `${origin}/${getActiveAdminSlug()}?section=contact-form`,
         });
         if (result.ok) emailed = true;
         if (result.note) emailNote = result.note;
@@ -3611,7 +3814,7 @@ async function startServer() {
       saveSiteConfig();
       scheduleExternalDbSync();
       logSystemError('info', 'admin', `Site settings updated by ${req.user!.email}`, '/api/admin/settings');
-      res.json({ config: siteConfig });
+      res.json({ config: getPublicSiteConfigForClient() });
     } catch (err: any) {
       logSystemError('error', 'admin', err?.message || 'Failed to update site settings', '/api/admin/settings');
       res.status(400).json({ error: 'Could not save site settings.' });
@@ -5581,7 +5784,13 @@ async function startServer() {
     }
     const rawPath = String(req.body?.path || '/').split('?')[0].slice(0, 200) || '/';
     // Never pollute visitor analytics with admin or API paths
-    if (rawPath.startsWith('/admin') || rawPath.startsWith('/api/')) {
+    const activeAdminSlug = getActiveAdminSlug();
+    if (
+      rawPath.startsWith('/admin') ||
+      rawPath === `/${activeAdminSlug}` ||
+      rawPath.startsWith(`/${activeAdminSlug}/`) ||
+      rawPath.startsWith('/api/')
+    ) {
       res.json({ ok: true, skipped: true });
       return;
     }

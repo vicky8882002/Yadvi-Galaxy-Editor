@@ -52,6 +52,8 @@ import {
   apiFetchPublicCms,
   apiFetchPublicSiteConfig,
   apiReportClientError,
+  apiCheckAdminRoute,
+  apiAdminGetAdminSlug,
 } from './lib/adminApi';
 import { apiFetchMemberStatus } from './lib/monetizationApi';
 import { optimizeBlobForTier, type DownloadTier } from './lib/downloadOptimizer';
@@ -156,13 +158,15 @@ export default function App() {
   const initialRoute = resolveRoute(
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
-  const [tab, setTab] = useState<AppTab>(initialRoute.tab);
+  const [tab, setTab] = useState<AppTab>(initialRoute.tab === 'admin' ? 'home' : initialRoute.tab);
   const [converterCat, setConverterCat] = useState<ConverterCategoryId>(initialRoute.categoryId);
   const [converterToolId, setConverterToolId] = useState<string | null>(initialRoute.toolId);
   const [resumeInitialMode, setResumeInitialMode] = useState<'content' | 'import' | 'ats' | undefined>(undefined);
   const [cmsSlug, setCmsSlug] = useState<string | null>(initialRoute.cmsSlug || null);
   const [cmsItems, setCmsItems] = useState<CmsContentItem[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [adminSlug, setAdminSlug] = useState<string>('admin');
+  const adminRouteVerifiedRef = useRef<string | null>(null);
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
@@ -372,15 +376,58 @@ export default function App() {
     }
   }, [siteConfig.forceSsl, siteConfig.sslUpgradeAssets]);
 
+  // Fetch private admin slug only for authenticated admins
+  useEffect(() => {
+    if (!token || user?.role !== 'admin') {
+      setAdminSlug('admin');
+      return;
+    }
+    apiAdminGetAdminSlug(token)
+      .then((slug) => setAdminSlug(slug))
+      .catch(() => undefined);
+  }, [token, user?.role]);
+
+  // Verify /admin or unknown single-segment path against server-side custom admin slug
+  const verifyAndApplyRoute = useCallback(
+    async (pathname: string) => {
+      const clean = (pathname || '/').split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
+      const resolved = resolveRoute(clean, siteConfig.toolOverrides, cmsItems);
+      const isSingleSegment = clean !== '/' && !clean.slice(1).includes('/');
+      const shouldCheckAdmin =
+        resolved.tab === 'admin' || (isSingleSegment && resolved.tab === 'home');
+
+      if (shouldCheckAdmin) {
+        const isMatch = await apiCheckAdminRoute(clean);
+        if (isMatch) {
+          adminRouteVerifiedRef.current = clean;
+          setTab('admin');
+          setConverterToolId(null);
+          setCmsSlug(null);
+          return;
+        }
+        if (resolved.tab === 'admin') {
+          // Old /admin link requested while a custom slug is active -> send back to home
+          if (window.location.pathname !== '/') {
+            window.history.replaceState({}, '', '/');
+          }
+          setTab('home');
+          return;
+        }
+      }
+
+      setTab(resolved.tab);
+      setConverterCat(resolved.categoryId);
+      setConverterToolId(resolved.toolId);
+      setCmsSlug(resolved.cmsSlug || null);
+    },
+    [siteConfig.toolOverrides, cmsItems]
+  );
+
   // Re-resolve current URL once toolOverrides or published CMS posts/pages load
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const resolved = resolveRoute(window.location.pathname, siteConfig.toolOverrides, cmsItems);
-    setTab(resolved.tab);
-    setConverterCat(resolved.categoryId);
-    setConverterToolId(resolved.toolId);
-    setCmsSlug(resolved.cmsSlug || null);
-  }, [siteConfig.toolOverrides, cmsItems]);
+    void verifyAndApplyRoute(window.location.pathname);
+  }, [verifyAndApplyRoute]);
 
   // Load any custom Google Fonts referenced in the admin Header Menu Builder
   useEffect(() => {
@@ -478,18 +525,14 @@ export default function App() {
   // Keep app state in sync with browser Back/Forward
   useEffect(() => {
     const onPopState = () => {
-      const next = resolveRoute(window.location.pathname, siteConfig.toolOverrides, cmsItems);
-      setTab(next.tab);
-      setConverterCat(next.categoryId);
-      setConverterToolId(next.toolId);
-      setCmsSlug(next.cmsSlug || null);
+      void verifyAndApplyRoute(window.location.pathname);
       setMobileMenuOpen(false);
       setOpenDropdownId(null);
       setAccountMenuOpen(false);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [siteConfig.toolOverrides, cmsItems]);
+  }, [verifyAndApplyRoute]);
 
   // Dynamically sync SEO title, description, canonical, OpenGraph, Twitter & JSON-LD
   useEffect(() => {
@@ -636,7 +679,10 @@ export default function App() {
     ) => {
       const nextCat = category ?? (nextTab === 'converter' ? converterCat : 'pdf-office');
       const nextTool = toolId !== undefined ? toolId : null;
-      const targetPath = getTabHref(nextTab, category, nextTool, siteConfig.toolOverrides, nextCmsSlug);
+      const targetPath =
+        nextTab === 'admin'
+          ? `/${adminSlug || 'admin'}`
+          : getTabHref(nextTab, category, nextTool, siteConfig.toolOverrides, nextCmsSlug);
 
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
@@ -655,7 +701,7 @@ export default function App() {
       setAccountMenuOpen(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [converterCat, siteConfig.toolOverrides]
+    [converterCat, siteConfig.toolOverrides, adminSlug]
   );
 
   const handleConverterRouteChange = useCallback(
@@ -1075,7 +1121,7 @@ export default function App() {
                     </button>
                     {user.role === 'admin' && (
                       <a
-                        href="/admin"
+                        href={`/${adminSlug || 'admin'}`}
                         onClick={(e) => interceptNavClick(e, () => handleNavigate('admin'))}
                         className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                       >
@@ -1263,7 +1309,7 @@ export default function App() {
 
               {user?.role === 'admin' && (
                 <a
-                  href="/admin"
+                  href={`/${adminSlug || 'admin'}`}
                   onClick={(e) => interceptNavClick(e, () => handleNavigate('admin'))}
                   className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white text-sm font-semibold hover:bg-slate-800 cursor-pointer"
                 >
@@ -1342,7 +1388,7 @@ export default function App() {
 
                   {user.role === 'admin' && (
                     <a
-                      href="/admin"
+                      href={`/${adminSlug || 'admin'}`}
                       onClick={(e) => interceptNavClick(e, () => handleNavigate('admin'))}
                       className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-900 dark:bg-rose-600 text-white text-sm font-semibold hover:opacity-95 cursor-pointer"
                     >
@@ -1648,6 +1694,7 @@ export default function App() {
                   forgot: '/forgot-password',
                   reset: '/reset-password',
                   otp: '/login',
+                  'admin-link': '/login',
                 };
                 if (typeof window !== 'undefined' && window.location.pathname !== routeMap[nextMode]) {
                   window.history.pushState({}, '', routeMap[nextMode]);
@@ -1693,6 +1740,7 @@ export default function App() {
               setAuthModalOpen(true);
             }}
             onBackToSite={() => handleNavigate('home')}
+            onAdminSlugChanged={(newSlug) => setAdminSlug(newSlug)}
             onMonetizationUpdated={(newDef) => {
               if (newDef) {
                 const upper = newDef.toUpperCase();

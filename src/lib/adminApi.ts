@@ -769,3 +769,51 @@ export async function apiAdminClearAnalytics(token: string): Promise<{ ok: boole
     headers: { Authorization: `Bearer ${token}` },
   });
 }
+
+export async function apiCheckAdminRoute(pathname: string): Promise<boolean> {
+  try {
+    const res = await fetch('/api/auth/check-admin-route', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: pathname }),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { isAdminRoute?: boolean };
+    return Boolean(data.isAdminRoute);
+  } catch {
+    return false;
+  }
+}
+
+export async function apiRequestAdminLink(
+  email: string
+): Promise<{ ok: boolean; message: string }> {
+  return reqJson<{ ok: boolean; message: string }>('/api/auth/request-admin-link', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function apiAdminGetAdminSlug(token: string): Promise<string> {
+  const data = await reqJson<{ adminSlug: string }>('/api/admin/admin-slug', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return data.adminSlug || 'admin';
+}
+
+export async function apiAdminUpdateAdminSlug(
+  token: string,
+  adminSlug: string
+): Promise<string> {
+  const data = await reqJson<{ ok: boolean; adminSlug: string }>('/api/admin/admin-slug', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ adminSlug }),
+  });
+  return data.adminSlug;
+}
+

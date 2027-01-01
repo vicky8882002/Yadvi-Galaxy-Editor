@@ -73,6 +73,8 @@ import {
   apiAdminStatus,
   apiAdminUpdateCustomer,
   apiAdminUpdateSettings,
+  apiAdminGetAdminSlug,
+  apiAdminUpdateAdminSlug,
   type AdminOverviewStats,
   type AdminStatusResponse,
 } from '../lib/adminApi';
@@ -169,6 +171,7 @@ interface AdminPanelViewProps {
   onRequireLogin: () => void;
   onBackToSite: () => void;
   onMonetizationUpdated?: (newDefaultCode?: string) => void;
+  onAdminSlugChanged?: (newSlug: string) => void;
 }
 
 const ACCENT_OPTIONS: Array<{ id: SiteConfig['accentColor']; label: string; swatch: string }> = [
@@ -192,6 +195,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   onRequireLogin,
   onBackToSite,
   onMonetizationUpdated,
+  onAdminSlugChanged,
 }) => {
   const [section, setSectionState] = useState<AdminSection>(readInitialAdminSection);
   const [status, setStatus] = useState<AdminStatusResponse | null>(null);
@@ -202,6 +206,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [logoCropSrc, setLogoCropSrc] = useState<{ src: string; name: string } | null>(null);
   const [selectedSeoPath, setSelectedSeoPath] = useState('/');
   const faviconInputRef = useRef<HTMLInputElement>(null);
+  const [adminSlugCurrent, setAdminSlugCurrent] = useState('admin');
+  const [adminSlugDraft, setAdminSlugDraft] = useState('admin');
+  const [adminSlugBusy, setAdminSlugBusy] = useState(false);
+  const [adminSlugCopied, setAdminSlugCopied] = useState(false);
 
   const setSection = useCallback((next: AdminSection) => {
     setSectionState(next);
@@ -246,6 +254,53 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       // ignore
     }
   }, [section]);
+
+  useEffect(() => {
+    if (!token || user?.role !== 'admin') return;
+    apiAdminGetAdminSlug(token)
+      .then((slug) => {
+        setAdminSlugCurrent(slug);
+        setAdminSlugDraft(slug);
+        onAdminSlugChanged?.(slug);
+      })
+      .catch(() => undefined);
+  }, [token, user?.role, onAdminSlugChanged]);
+
+  const handleSaveAdminSlug = async () => {
+    if (!token) return;
+    const cleaned = adminSlugDraft
+      .trim()
+      .toLowerCase()
+      .replace(/^\/+|\/+$/g, '')
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!cleaned || cleaned.length < 3) {
+      flash('Admin page link must be at least 3 characters (letters, numbers, or hyphens).', 'err');
+      return;
+    }
+    setAdminSlugBusy(true);
+    try {
+      const saved = await apiAdminUpdateAdminSlug(token, cleaned);
+      setAdminSlugCurrent(saved);
+      setAdminSlugDraft(saved);
+      onAdminSlugChanged?.(saved);
+      try {
+        const url = new URL(window.location.href);
+        url.pathname = `/${saved}`;
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      } catch {
+        // ignore history errors
+      }
+      flash(
+        `Admin link updated to /${saved}. Old link disabled. Bookmark this URL — you can also request it via "Forgot Admin Link?" on Sign In.`
+      );
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Could not update admin link.', 'err');
+    } finally {
+      setAdminSlugBusy(false);
+    }
+  };
 
   useEffect(() => {
     const onPop = () => {
@@ -1452,6 +1507,69 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 text-xs">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-rose-600" />
+                    Admin Page Link (Custom Secret URL)
+                  </h2>
+                  <p className="text-slate-500 mt-0.5">
+                    Change your private Admin Panel URL so only you know where to open it. If you ever forget it, use &ldquo;Forgot Admin Link?&rdquo; on the Sign In page to email it to your admin email.
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                  Active: /{adminSlugCurrent}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <label className="md:col-span-8 space-y-1">
+                  <span className="font-medium text-slate-700 dark:text-slate-300">Custom Admin URL Slug</span>
+                  <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 overflow-hidden">
+                    <span className="px-3 py-2 text-slate-500 border-r border-slate-200 dark:border-slate-700 font-mono whitespace-nowrap">
+                      {typeof window !== 'undefined' ? window.location.origin : ''}/
+                    </span>
+                    <input
+                      type="text"
+                      value={adminSlugDraft}
+                      onChange={(e) => setAdminSlugDraft(e.target.value)}
+                      placeholder="my-control-panel"
+                      className="w-full px-3 py-2 bg-transparent font-mono focus:outline-none"
+                    />
+                  </div>
+                </label>
+                <div className="md:col-span-4 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={adminSlugBusy}
+                    onClick={() => void handleSaveAdminSlug()}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {adminSlugBusy ? 'Updating…' : 'Update Link'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fullUrl = `${window.location.origin}/${adminSlugCurrent}`;
+                      navigator.clipboard?.writeText(fullUrl).then(() => {
+                        setAdminSlugCopied(true);
+                        window.setTimeout(() => setAdminSlugCopied(false), 1800);
+                      }).catch(() => undefined);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                    title="Copy current Admin URL"
+                  >
+                    {adminSlugCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    {adminSlugCopied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-lg px-3 py-2">
+                When changed from <span className="font-mono">/admin</span>, visiting <span className="font-mono">/admin</span> will immediately stop opening the Admin Panel. Recovery emails use your configured Admin / Contact email (<span className="font-mono">{draft.contactEmail || user?.email || 'not set'}</span>).
+              </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 text-xs">

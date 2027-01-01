@@ -28,8 +28,9 @@ import {
   apiResetPassword,
   apiVerifyEmailOtp,
 } from '../lib/api';
+import { apiRequestAdminLink } from '../lib/adminApi';
 
-export type AuthViewMode = 'login' | 'signup' | 'forgot' | 'reset' | 'otp';
+export type AuthViewMode = 'login' | 'signup' | 'forgot' | 'reset' | 'otp' | 'admin-link';
 
 function getBgStyle(design: LoginDesignSpec): React.CSSProperties {
   const { pageBg, primaryColor, secondaryColor, bgPattern, isDark } = design;
@@ -278,6 +279,9 @@ export function LoginDesignPage({
       } else if (mode === 'forgot') {
         const res = await apiForgotPassword(email.trim());
         setInfo(res.message);
+      } else if (mode === 'admin-link') {
+        const res = await apiRequestAdminLink(email.trim());
+        setInfo(res.message);
       } else if (mode === 'reset') {
         const res = await apiResetPassword(initialResetToken, newPassword);
         setInfo(res.message);
@@ -317,6 +321,7 @@ export function LoginDesignPage({
     forgot: 'Forgot password?',
     reset: 'Set a new password',
     otp: 'Sign in with email code',
+    'admin-link': 'Request Admin Link',
   };
 
   const formContent = (
@@ -453,7 +458,7 @@ export function LoginDesignPage({
           </div>
         )}
 
-        {mode !== 'reset' && (authConfig.emailPasswordEnabled || mode === 'signup' || mode === 'otp' || mode === 'forgot') && (
+        {mode !== 'reset' && (authConfig.emailPasswordEnabled || mode === 'signup' || mode === 'otp' || mode === 'forgot' || mode === 'admin-link') && (
           <div>
             <label className="mb-1 block text-xs font-medium" style={{ color: design.mutedColor }}>
               Email address
@@ -479,15 +484,27 @@ export function LoginDesignPage({
               <label className="text-xs font-medium" style={{ color: design.mutedColor }}>
                 Password
               </label>
-              {mode === 'login' && authConfig.forgotPasswordEnabled && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('forgot')}
-                  className="text-xs font-medium hover:underline"
-                  style={{ color: design.primaryColor }}
-                >
-                  Forgot password?
-                </button>
+              {mode === 'login' && (
+                <div className="flex items-center gap-2.5">
+                  {authConfig.forgotPasswordEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => switchMode('forgot')}
+                      className="text-xs font-medium hover:underline"
+                      style={{ color: design.primaryColor }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => switchMode('admin-link')}
+                    className="text-xs font-medium opacity-80 hover:opacity-100 hover:underline"
+                    style={{ color: design.mutedColor }}
+                  >
+                    Forgot admin link?
+                  </button>
+                </div>
               )}
             </div>
             <div className="relative">
@@ -584,11 +601,12 @@ export function LoginDesignPage({
           {mode === 'login' && 'Sign In'}
           {mode === 'signup' && 'Create Account'}
           {mode === 'forgot' && 'Send Reset Link'}
+          {mode === 'admin-link' && 'Email Admin Panel Link'}
           {mode === 'reset' && 'Update Password'}
           {mode === 'otp' && (otpSent ? 'Verify & Sign In' : 'Send 6-Digit Code')}
         </button>
 
-        {(mode === 'forgot' || mode === 'reset') && (
+        {(mode === 'forgot' || mode === 'reset' || mode === 'admin-link') && (
           <button
             type="button"
             onClick={() => switchMode('login')}

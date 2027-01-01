@@ -186,6 +186,7 @@ export interface SiteConfig {
   loginDesignId?: string;
   topBarConfig?: TopBarConfig;
   popupConfig?: PopupBoxConfig;
+  adminSlug?: string;
   updatedAt: number;
 }
 

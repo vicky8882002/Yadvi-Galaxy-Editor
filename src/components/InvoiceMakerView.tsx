@@ -22,6 +22,10 @@ import {
   Image as ImageIcon,
   Layers,
   X,
+  Loader2,
+  Columns2,
+  FileUp,
+  AlertCircle,
 } from 'lucide-react';
 import type {
   InvoiceData,
@@ -52,6 +56,7 @@ import {
   exportInvoiceZipBlob,
   safeInvoiceFilename,
 } from '../lib/invoiceExport';
+import { importInvoiceFromFile } from '../lib/invoiceImporter';
 import { InvoiceCanvas } from './InvoiceCanvas';
 
 interface InvoiceMakerViewProps {
@@ -95,6 +100,14 @@ export const InvoiceMakerView: React.FC<InvoiceMakerViewProps> = ({ onProtectedE
   // Signature draw canvas
   const sigCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingRef = useRef(false);
+
+  // Invoice PDF / Image AI import state
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSummary, setImportSummary] = useState<string | null>(null);
+  const [originalPreviewUrl, setOriginalPreviewUrl] = useState<string | null>(null);
+  const [compareOriginal, setCompareOriginal] = useState(false);
 
   const totals = useMemo(() => calculateInvoiceTotals(data), [data]);
 
@@ -384,7 +397,40 @@ export const InvoiceMakerView: React.FC<InvoiceMakerViewProps> = ({ onProtectedE
 
   const handleReset = () => {
     setData(createDefaultInvoice());
+    setOriginalPreviewUrl(null);
+    setCompareOriginal(false);
+    setImportSummary(null);
+    setImportError(null);
     showToast('Invoice reset to default sample');
+  };
+
+  const handleImportInvoiceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    setImportError(null);
+    setImportSummary(null);
+    try {
+      const result = await importInvoiceFromFile(file, data);
+      setData(result.invoice);
+      setOriginalPreviewUrl(result.originalPreviewUrl);
+      setCompareOriginal(true);
+      const extras = [
+        result.logoExtracted ? 'logo cropped' : null,
+        result.signatureExtracted ? 'signature cropped' : null,
+      ]
+        .filter(Boolean)
+        .join(' & ');
+      const msg = extras ? `${result.summary} (${extras})` : result.summary;
+      setImportSummary(msg);
+      setSection('edit');
+      showToast('Invoice recreated with matched style & colors!');
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Failed to analyze invoice file.');
+    } finally {
+      setImporting(false);
+    }
   };
 
   const inputCls =
@@ -414,6 +460,26 @@ export const InvoiceMakerView: React.FC<InvoiceMakerViewProps> = ({ onProtectedE
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={importInputRef}
+            type="file"
+            accept="application/pdf,image/png,image/jpeg,image/webp"
+            onChange={(e) => void handleImportInvoiceFile(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={importing || busyFormat !== null}
+            onClick={() => importInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            {importing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileUp className="w-3.5 h-3.5" />
+            )}
+            {importing ? 'Analyzing Invoice…' : 'Import PDF / Image'}
+          </button>
           <button
             type="button"
             onClick={handleReset}
@@ -442,6 +508,49 @@ export const InvoiceMakerView: React.FC<InvoiceMakerViewProps> = ({ onProtectedE
           </button>
         </div>
       </div>
+
+      {importing && (
+        <div className="rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/30 px-4 py-3 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2.5">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>Reading invoice layout, colors, line items, terms, logo, and signature to build an editable copy…</span>
+        </div>
+      )}
+
+      {importError && (
+        <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-4 py-3 text-xs text-rose-700 dark:text-rose-300 flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{importError}</span>
+          </div>
+          <button type="button" onClick={() => setImportError(null)} className="cursor-pointer opacity-70 hover:opacity-100">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {importSummary && !importing && (
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0 text-emerald-600" />
+            <span>{importSummary}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {originalPreviewUrl && (
+              <button
+                type="button"
+                onClick={() => setCompareOriginal((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer"
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+                {compareOriginal ? 'Hide Original' : 'Compare Original'}
+              </button>
+            )}
+            <button type="button" onClick={() => setImportSummary(null)} className="cursor-pointer opacity-70 hover:opacity-100">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-20 md:bottom-6 right-4 z-50 rounded-xl bg-slate-900 text-white px-4 py-2.5 text-xs font-semibold shadow-xl flex items-center gap-2">
@@ -486,6 +595,27 @@ export const InvoiceMakerView: React.FC<InvoiceMakerViewProps> = ({ onProtectedE
           {/* EDIT TAB */}
           {section === 'edit' && (
             <div className="space-y-4">
+              {/* Quick Clone Existing Invoice Card */}
+              <div className="rounded-2xl border border-dashed border-indigo-300 dark:border-indigo-700 bg-indigo-50/50 dark:bg-indigo-950/20 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                    <FileUp className="w-3.5 h-3.5" />
+                    Have an existing invoice PDF or photo?
+                  </div>
+                  <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5">
+                    Upload it to auto-recreate its text, colors, logo, signature, and layout for editing.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={() => importInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {importing ? 'Analyzing…' : 'Upload & Recreate'}
+                </button>
+              </div>
+
               {/* Header Logo & Meta */}
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
                 <div className="flex items-center justify-between">
@@ -1254,17 +1384,70 @@ export const InvoiceMakerView: React.FC<InvoiceMakerViewProps> = ({ onProtectedE
 
         {/* RIGHT LIVE PREVIEW */}
         <div
-          className={`lg:col-span-7 xl:col-span-7 lg:sticky lg:top-20 ${
+          className={`lg:col-span-7 xl:col-span-7 lg:sticky lg:top-20 space-y-3 ${
             section === 'preview' ? 'block' : 'hidden lg:block'
           }`}
         >
-          <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">Live Preview</span>
-            <span className="font-mono">
-              {INVOICE_TEMPLATES.find((t) => t.id === data.templateId)?.name} · {data.currencyCode}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span className="font-semibold text-slate-700 dark:text-slate-300">
+              {compareOriginal && originalPreviewUrl ? 'Original vs. Editable Recreation' : 'Live Preview'}
             </span>
+            <div className="flex items-center gap-2">
+              {originalPreviewUrl && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCompareOriginal((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                      compareOriginal
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Columns2 className="w-3 h-3" />
+                    {compareOriginal ? 'Full Preview' : 'Compare Original'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOriginalPreviewUrl(null);
+                      setCompareOriginal(false);
+                    }}
+                    className="p-1 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
+                    title="Dismiss original reference"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+              <span className="font-mono">
+                {INVOICE_TEMPLATES.find((t) => t.id === data.templateId)?.name} · {data.currencyCode}
+              </span>
+            </div>
           </div>
-          <InvoiceCanvas data={data} />
+
+          {compareOriginal && originalPreviewUrl ? (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 items-start">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
+                  Uploaded Original
+                </div>
+                <img
+                  src={originalPreviewUrl}
+                  alt="Uploaded original invoice reference"
+                  className="w-full rounded-xl border border-slate-100 dark:border-slate-800 object-contain"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 px-1">
+                  Recreated (Live Editable)
+                </div>
+                <InvoiceCanvas data={data} />
+              </div>
+            </div>
+          ) : (
+            <InvoiceCanvas data={data} />
+          )}
         </div>
       </div>
     </div>
