@@ -146,12 +146,16 @@ export interface FullDbSyncDataset {
     message: string;
     timestamp: number;
   }>;
+  backupSyncComplete?: boolean;
   backupSnapshots: Array<{
     id: string;
     reason: string;
     label?: string;
     sizeBytes?: number;
     createdAt: number;
+    expiresAt?: number;
+    tableCounts?: Record<string, number>;
+    snapshotJson?: string;
   }>;
   dbSyncSettings?: {
     enabled: boolean;
@@ -159,6 +163,12 @@ export interface FullDbSyncDataset {
     dailyTimes: string[];
     sourceTargetId: string;
     targetsMeta: Array<Record<string, any>>;
+    history?: Array<Record<string, any>>;
+    lastBackupAt?: number | null;
+    lastSyncAt?: number | null;
+    lastSyncSummary?: string;
+    lastScheduledRunAt?: number | null;
+    lastDailySlotKey?: string;
     updatedAt?: number;
   };
   failoverSettings?: {
@@ -169,6 +179,9 @@ export interface FullDbSyncDataset {
     failureThreshold: number;
     autoFailback: boolean;
     checkIntervalSeconds: number;
+    lastAutoBackupAt?: number | null;
+    health?: Record<string, any>;
+    events?: Array<Record<string, any>>;
     updatedAt?: number;
   };
   analyticsEvents?: Array<{
@@ -885,7 +898,10 @@ export async function syncFullSchemaToMysql(
       reason VARCHAR(64) NOT NULL DEFAULT 'manual',
       label VARCHAR(255) NOT NULL DEFAULT '',
       size_bytes BIGINT NOT NULL DEFAULT 0,
-      created_at BIGINT NOT NULL
+      created_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL DEFAULT 0,
+      table_counts_json TEXT NULL,
+      snapshot_json LONGTEXT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
     `CREATE TABLE IF NOT EXISTS db_sync_settings (
@@ -895,6 +911,12 @@ export async function syncFullSchemaToMysql(
       daily_times_json TEXT NULL,
       source_target_id VARCHAR(128) NOT NULL DEFAULT 'local',
       targets_meta_json LONGTEXT NULL,
+      history_json LONGTEXT NULL,
+      last_backup_at BIGINT NULL,
+      last_sync_at BIGINT NULL,
+      last_sync_summary VARCHAR(255) NOT NULL DEFAULT '',
+      last_scheduled_run_at BIGINT NULL,
+      last_daily_slot_key VARCHAR(64) NOT NULL DEFAULT '',
       updated_at BIGINT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
@@ -907,6 +929,9 @@ export async function syncFullSchemaToMysql(
       failure_threshold INT NOT NULL DEFAULT 2,
       auto_failback TINYINT(1) NOT NULL DEFAULT 1,
       check_interval_seconds INT NOT NULL DEFAULT 60,
+      last_auto_backup_at BIGINT NULL,
+      health_json LONGTEXT NULL,
+      events_json LONGTEXT NULL,
       updated_at BIGINT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
@@ -993,6 +1018,19 @@ export async function syncFullSchemaToMysql(
   await ensureMysqlColumn(conn, 'cms_items', 'author', "VARCHAR(120) NOT NULL DEFAULT 'Admin'");
   await ensureMysqlColumn(conn, 'cms_items', 'show_in_footer', 'TINYINT(1) NOT NULL DEFAULT 0');
   await ensureMysqlColumn(conn, 'cms_items', 'created_at', 'BIGINT NOT NULL DEFAULT 0');
+
+  await ensureMysqlColumn(conn, 'backup_snapshots', 'expires_at', 'BIGINT NOT NULL DEFAULT 0');
+  await ensureMysqlColumn(conn, 'backup_snapshots', 'table_counts_json', 'TEXT NULL');
+  await ensureMysqlColumn(conn, 'backup_snapshots', 'snapshot_json', 'LONGTEXT NULL');
+  await ensureMysqlColumn(conn, 'db_sync_settings', 'history_json', 'LONGTEXT NULL');
+  await ensureMysqlColumn(conn, 'db_sync_settings', 'last_backup_at', 'BIGINT NULL');
+  await ensureMysqlColumn(conn, 'db_sync_settings', 'last_sync_at', 'BIGINT NULL');
+  await ensureMysqlColumn(conn, 'db_sync_settings', 'last_sync_summary', "VARCHAR(255) NOT NULL DEFAULT ''");
+  await ensureMysqlColumn(conn, 'db_sync_settings', 'last_scheduled_run_at', 'BIGINT NULL');
+  await ensureMysqlColumn(conn, 'db_sync_settings', 'last_daily_slot_key', "VARCHAR(64) NOT NULL DEFAULT ''");
+  await ensureMysqlColumn(conn, 'backup_failover_settings', 'last_auto_backup_at', 'BIGINT NULL');
+  await ensureMysqlColumn(conn, 'backup_failover_settings', 'health_json', 'LONGTEXT NULL');
+  await ensureMysqlColumn(conn, 'backup_failover_settings', 'events_json', 'LONGTEXT NULL');
 
   const siteUpdated = num(sc.updatedAt, now);
 
@@ -1751,36 +1789,63 @@ export async function syncFullSchemaToMysql(
   }
   rowCounts.error_logs = logs.length;
 
-  // 22. backup_snapshots metadata
-  for (const bk of data.backupSnapshots || []) {
-    if (!bk?.id) continue;
-    await conn.execute(
-      `INSERT INTO backup_snapshots (id, reason, label, size_bytes, created_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE reason=VALUES(reason), label=VALUES(label), size_bytes=VALUES(size_bytes);`,
-      [
-        str(bk.id, 128),
-        str(bk.reason || 'manual', 64),
-        str(bk.label || '', 255),
-        Math.round(num(bk.sizeBytes, 0)),
-        num(bk.createdAt, now),
-      ]
-    );
+  // 22. backup_snapshots metadata + full restoreable payload
+  await conn.execute(`DELETE FROM backup_snapshots WHERE expires_at > 0 AND expires_at <= ?`, [now]);
+  const bkListMysql = (data.backupSnapshots || []).filter((bk) => bk?.id && (num(bk.expiresAt, 0) === 0 || num(bk.expiresAt, 0) > now));
+  let syncedBkMysql = 0;
+  for (const bk of bkListMysql) {
+    try {
+      await conn.execute(
+        `INSERT INTO backup_snapshots (id, reason, label, size_bytes, created_at, expires_at, table_counts_json, snapshot_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+           reason=VALUES(reason), label=VALUES(label), size_bytes=VALUES(size_bytes),
+           expires_at=VALUES(expires_at), table_counts_json=VALUES(table_counts_json),
+           snapshot_json=COALESCE(NULLIF(VALUES(snapshot_json), ''), snapshot_json);`,
+        [
+          str(bk.id, 128),
+          str(bk.reason || 'manual', 64),
+          str(bk.label || '', 255),
+          Math.round(num(bk.sizeBytes, 0)),
+          num(bk.createdAt, now),
+          num(bk.expiresAt, num(bk.createdAt, now) + 30 * 24 * 60 * 60 * 1000),
+          safeJson(bk.tableCounts || {}),
+          bk.snapshotJson ? String(bk.snapshotJson) : '',
+        ]
+      );
+      syncedBkMysql += 1;
+    } catch (err) {
+      console.warn('[DB Sync] Skipping oversized/unwritable backup_snapshot row:', bk.id, err instanceof Error ? err.message : err);
+    }
   }
-  rowCounts.backup_snapshots = (data.backupSnapshots || []).length;
+  if (data.backupSyncComplete) {
+    const activeBkIds = bkListMysql.map((bk) => str(bk.id, 128));
+    if (activeBkIds.length > 0) {
+      const ph = activeBkIds.map(() => '?').join(',');
+      await conn.execute(`DELETE FROM backup_snapshots WHERE id NOT IN (${ph})`, activeBkIds);
+    } else {
+      await conn.execute(`DELETE FROM backup_snapshots`);
+    }
+  }
+  rowCounts.backup_snapshots = syncedBkMysql;
 
-  // 23. db_sync_settings (non-secret schedule & mirror toggles — NO passwords)
+  // 23. db_sync_settings (non-secret schedule, targets, history & mirror toggles — NO passwords)
   if (data.dbSyncSettings) {
     const ds = data.dbSyncSettings;
     await conn.execute(
       `INSERT INTO db_sync_settings (
         id, schedule_enabled, default_interval_minutes, daily_times_json,
-        source_target_id, targets_meta_json, updated_at
-      ) VALUES (?,?,?,?,?,?,?)
+        source_target_id, targets_meta_json, history_json,
+        last_backup_at, last_sync_at, last_sync_summary,
+        last_scheduled_run_at, last_daily_slot_key, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON DUPLICATE KEY UPDATE
         schedule_enabled=VALUES(schedule_enabled), default_interval_minutes=VALUES(default_interval_minutes),
         daily_times_json=VALUES(daily_times_json), source_target_id=VALUES(source_target_id),
-        targets_meta_json=VALUES(targets_meta_json), updated_at=VALUES(updated_at);`,
+        targets_meta_json=VALUES(targets_meta_json), history_json=VALUES(history_json),
+        last_backup_at=VALUES(last_backup_at), last_sync_at=VALUES(last_sync_at),
+        last_sync_summary=VALUES(last_sync_summary), last_scheduled_run_at=VALUES(last_scheduled_run_at),
+        last_daily_slot_key=VALUES(last_daily_slot_key), updated_at=VALUES(updated_at);`,
       [
         'primary',
         ds.enabled ? 1 : 0,
@@ -1788,25 +1853,33 @@ export async function syncFullSchemaToMysql(
         safeJson(ds.dailyTimes || []),
         str(ds.sourceTargetId || 'local', 128),
         safeJson(ds.targetsMeta || []),
+        safeJson((ds.history || []).slice(0, 60)),
+        ds.lastBackupAt ?? null,
+        ds.lastSyncAt ?? null,
+        str(ds.lastSyncSummary || '', 255),
+        ds.lastScheduledRunAt ?? null,
+        str(ds.lastDailySlotKey || '', 64),
         num(ds.updatedAt, now),
       ]
     );
     rowCounts.db_sync_settings = 1;
   }
 
-  // 24. backup_failover_settings (Failover Guard toggles & thresholds)
+  // 24. backup_failover_settings (Failover Guard toggles, health, events & thresholds)
   if (data.failoverSettings) {
     const fo = data.failoverSettings;
     await conn.execute(
       `INSERT INTO backup_failover_settings (
         id, enabled, primary_target_id, active_target_id, standby_order_json,
-        failure_threshold, auto_failback, check_interval_seconds, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?)
+        failure_threshold, auto_failback, check_interval_seconds,
+        last_auto_backup_at, health_json, events_json, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
       ON DUPLICATE KEY UPDATE
         enabled=VALUES(enabled), primary_target_id=VALUES(primary_target_id),
         active_target_id=VALUES(active_target_id), standby_order_json=VALUES(standby_order_json),
         failure_threshold=VALUES(failure_threshold), auto_failback=VALUES(auto_failback),
-        check_interval_seconds=VALUES(check_interval_seconds), updated_at=VALUES(updated_at);`,
+        check_interval_seconds=VALUES(check_interval_seconds), last_auto_backup_at=VALUES(last_auto_backup_at),
+        health_json=VALUES(health_json), events_json=VALUES(events_json), updated_at=VALUES(updated_at);`,
       [
         'primary',
         fo.enabled ? 1 : 0,
@@ -1816,6 +1889,9 @@ export async function syncFullSchemaToMysql(
         Math.round(num(fo.failureThreshold, 2)),
         fo.autoFailback !== false ? 1 : 0,
         Math.round(num(fo.checkIntervalSeconds, 60)),
+        fo.lastAutoBackupAt ?? null,
+        safeJson(fo.health || {}),
+        safeJson((fo.events || []).slice(0, 100)),
         num(fo.updatedAt, now),
       ]
     );
@@ -2261,12 +2337,15 @@ export async function syncFullSchemaToPostgres(
     );`,
     `CREATE TABLE IF NOT EXISTS backup_snapshots (
       id TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT 'manual', label TEXT NOT NULL DEFAULT '',
-      size_bytes BIGINT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL
+      size_bytes BIGINT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL DEFAULT 0, table_counts_json TEXT, snapshot_json TEXT
     );`,
     `CREATE TABLE IF NOT EXISTS db_sync_settings (
       id TEXT PRIMARY KEY, schedule_enabled BOOLEAN NOT NULL DEFAULT FALSE,
       default_interval_minutes INT NOT NULL DEFAULT 15, daily_times_json TEXT,
-      source_target_id TEXT NOT NULL DEFAULT 'local', targets_meta_json TEXT, updated_at BIGINT NOT NULL
+      source_target_id TEXT NOT NULL DEFAULT 'local', targets_meta_json TEXT,
+      history_json TEXT, last_backup_at BIGINT, last_sync_at BIGINT, last_sync_summary TEXT NOT NULL DEFAULT '',
+      last_scheduled_run_at BIGINT, last_daily_slot_key TEXT NOT NULL DEFAULT '', updated_at BIGINT NOT NULL
     );`,
     `CREATE TABLE IF NOT EXISTS backup_failover_settings (
       id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT FALSE,
@@ -2274,7 +2353,7 @@ export async function syncFullSchemaToPostgres(
       active_target_id TEXT NOT NULL DEFAULT 'local-nodejs-primary',
       standby_order_json TEXT, failure_threshold INT NOT NULL DEFAULT 2,
       auto_failback BOOLEAN NOT NULL DEFAULT TRUE, check_interval_seconds INT NOT NULL DEFAULT 60,
-      updated_at BIGINT NOT NULL
+      last_auto_backup_at BIGINT, health_json TEXT, events_json TEXT, updated_at BIGINT NOT NULL
     );`,
     `CREATE TABLE IF NOT EXISTS analytics_events (
       id TEXT PRIMARY KEY, visitor_hash TEXT NOT NULL DEFAULT '', event_type TEXT NOT NULL DEFAULT 'pageview',
@@ -2333,6 +2412,18 @@ export async function syncFullSchemaToPostgres(
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_fields_json TEXT;`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at BIGINT NOT NULL DEFAULT 0;`,
+    `ALTER TABLE backup_snapshots ADD COLUMN IF NOT EXISTS expires_at BIGINT NOT NULL DEFAULT 0;`,
+    `ALTER TABLE backup_snapshots ADD COLUMN IF NOT EXISTS table_counts_json TEXT;`,
+    `ALTER TABLE backup_snapshots ADD COLUMN IF NOT EXISTS snapshot_json TEXT;`,
+    `ALTER TABLE db_sync_settings ADD COLUMN IF NOT EXISTS history_json TEXT;`,
+    `ALTER TABLE db_sync_settings ADD COLUMN IF NOT EXISTS last_backup_at BIGINT;`,
+    `ALTER TABLE db_sync_settings ADD COLUMN IF NOT EXISTS last_sync_at BIGINT;`,
+    `ALTER TABLE db_sync_settings ADD COLUMN IF NOT EXISTS last_sync_summary TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE db_sync_settings ADD COLUMN IF NOT EXISTS last_scheduled_run_at BIGINT;`,
+    `ALTER TABLE db_sync_settings ADD COLUMN IF NOT EXISTS last_daily_slot_key TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE backup_failover_settings ADD COLUMN IF NOT EXISTS last_auto_backup_at BIGINT;`,
+    `ALTER TABLE backup_failover_settings ADD COLUMN IF NOT EXISTS health_json TEXT;`,
+    `ALTER TABLE backup_failover_settings ADD COLUMN IF NOT EXISTS events_json TEXT;`,
   ];
   for (const stmt of pgAlterStatements) {
     try {
@@ -2875,32 +2966,75 @@ export async function syncFullSchemaToPostgres(
   rowCounts.error_logs = logs.length;
 
   // 22. backup_snapshots
-  for (const bk of data.backupSnapshots || []) {
-    if (!bk?.id) continue;
-    await client.query(
-      `INSERT INTO backup_snapshots (id, reason, label, size_bytes, created_at)
-       VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (id) DO UPDATE SET reason=EXCLUDED.reason, label=EXCLUDED.label, size_bytes=EXCLUDED.size_bytes;`,
-      [str(bk.id, 128), str(bk.reason || 'manual', 64), str(bk.label || '', 255), Math.round(num(bk.sizeBytes, 0)), num(bk.createdAt, now)]
-    );
+  await client.query(`DELETE FROM backup_snapshots WHERE expires_at > 0 AND expires_at <= $1`, [now]);
+  const bkListPg = (data.backupSnapshots || []).filter((bk) => bk?.id && (num(bk.expiresAt, 0) === 0 || num(bk.expiresAt, 0) > now));
+  let syncedBkPg = 0;
+  for (const bk of bkListPg) {
+    try {
+      await client.query(
+        `INSERT INTO backup_snapshots (id, reason, label, size_bytes, created_at, expires_at, table_counts_json, snapshot_json)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (id) DO UPDATE SET
+           reason=EXCLUDED.reason, label=EXCLUDED.label, size_bytes=EXCLUDED.size_bytes,
+           expires_at=EXCLUDED.expires_at, table_counts_json=EXCLUDED.table_counts_json,
+           snapshot_json=COALESCE(NULLIF(EXCLUDED.snapshot_json, ''), backup_snapshots.snapshot_json);`,
+        [
+          str(bk.id, 128),
+          str(bk.reason || 'manual', 64),
+          str(bk.label || '', 255),
+          Math.round(num(bk.sizeBytes, 0)),
+          num(bk.createdAt, now),
+          num(bk.expiresAt, num(bk.createdAt, now) + 30 * 24 * 60 * 60 * 1000),
+          safeJson(bk.tableCounts || {}),
+          bk.snapshotJson ? String(bk.snapshotJson) : '',
+        ]
+      );
+      syncedBkPg += 1;
+    } catch (err) {
+      console.warn('[DB Sync] Skipping oversized/unwritable PG backup_snapshot row:', bk.id, err instanceof Error ? err.message : err);
+    }
   }
-  rowCounts.backup_snapshots = (data.backupSnapshots || []).length;
+  if (data.backupSyncComplete) {
+    const activeBkIdsPg = bkListPg.map((bk) => str(bk.id, 128));
+    if (activeBkIdsPg.length > 0) {
+      const ph = activeBkIdsPg.map((_, i) => `$${i + 1}`).join(',');
+      await client.query(`DELETE FROM backup_snapshots WHERE id NOT IN (${ph})`, activeBkIdsPg);
+    } else {
+      await client.query(`DELETE FROM backup_snapshots`);
+    }
+  }
+  rowCounts.backup_snapshots = syncedBkPg;
 
   if (data.dbSyncSettings) {
     const ds = data.dbSyncSettings;
     await client.query(
       `INSERT INTO db_sync_settings (
         id, schedule_enabled, default_interval_minutes, daily_times_json,
-        source_target_id, targets_meta_json, updated_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+        source_target_id, targets_meta_json, history_json,
+        last_backup_at, last_sync_at, last_sync_summary,
+        last_scheduled_run_at, last_daily_slot_key, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
       ON CONFLICT (id) DO UPDATE SET
         schedule_enabled=EXCLUDED.schedule_enabled, default_interval_minutes=EXCLUDED.default_interval_minutes,
         daily_times_json=EXCLUDED.daily_times_json, source_target_id=EXCLUDED.source_target_id,
-        targets_meta_json=EXCLUDED.targets_meta_json, updated_at=EXCLUDED.updated_at;`,
+        targets_meta_json=EXCLUDED.targets_meta_json, history_json=EXCLUDED.history_json,
+        last_backup_at=EXCLUDED.last_backup_at, last_sync_at=EXCLUDED.last_sync_at,
+        last_sync_summary=EXCLUDED.last_sync_summary, last_scheduled_run_at=EXCLUDED.last_scheduled_run_at,
+        last_daily_slot_key=EXCLUDED.last_daily_slot_key, updated_at=EXCLUDED.updated_at;`,
       [
-        'primary', Boolean(ds.enabled), Math.round(num(ds.defaultIntervalMinutes, 15)),
-        safeJson(ds.dailyTimes || []), str(ds.sourceTargetId || 'local', 128),
-        safeJson(ds.targetsMeta || []), num(ds.updatedAt, now),
+        'primary',
+        Boolean(ds.enabled),
+        Math.round(num(ds.defaultIntervalMinutes, 15)),
+        safeJson(ds.dailyTimes || []),
+        str(ds.sourceTargetId || 'local', 128),
+        safeJson(ds.targetsMeta || []),
+        safeJson((ds.history || []).slice(0, 60)),
+        ds.lastBackupAt ?? null,
+        ds.lastSyncAt ?? null,
+        str(ds.lastSyncSummary || '', 255),
+        ds.lastScheduledRunAt ?? null,
+        str(ds.lastDailySlotKey || '', 64),
+        num(ds.updatedAt, now),
       ]
     );
     rowCounts.db_sync_settings = 1;
@@ -2911,18 +3045,28 @@ export async function syncFullSchemaToPostgres(
     await client.query(
       `INSERT INTO backup_failover_settings (
         id, enabled, primary_target_id, active_target_id, standby_order_json,
-        failure_threshold, auto_failback, check_interval_seconds, updated_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        failure_threshold, auto_failback, check_interval_seconds,
+        last_auto_backup_at, health_json, events_json, updated_at
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       ON CONFLICT (id) DO UPDATE SET
         enabled=EXCLUDED.enabled, primary_target_id=EXCLUDED.primary_target_id,
         active_target_id=EXCLUDED.active_target_id, standby_order_json=EXCLUDED.standby_order_json,
         failure_threshold=EXCLUDED.failure_threshold, auto_failback=EXCLUDED.auto_failback,
-        check_interval_seconds=EXCLUDED.check_interval_seconds, updated_at=EXCLUDED.updated_at;`,
+        check_interval_seconds=EXCLUDED.check_interval_seconds, last_auto_backup_at=EXCLUDED.last_auto_backup_at,
+        health_json=EXCLUDED.health_json, events_json=EXCLUDED.events_json, updated_at=EXCLUDED.updated_at;`,
       [
-        'primary', Boolean(fo.enabled), str(fo.primaryTargetId || 'local-nodejs-primary', 128),
-        str(fo.activeTargetId || 'local-nodejs-primary', 128), safeJson(fo.standbyOrder || []),
-        Math.round(num(fo.failureThreshold, 2)), fo.autoFailback !== false,
-        Math.round(num(fo.checkIntervalSeconds, 60)), num(fo.updatedAt, now),
+        'primary',
+        Boolean(fo.enabled),
+        str(fo.primaryTargetId || 'local-nodejs-primary', 128),
+        str(fo.activeTargetId || 'local-nodejs-primary', 128),
+        safeJson(fo.standbyOrder || []),
+        Math.round(num(fo.failureThreshold, 2)),
+        fo.autoFailback !== false,
+        Math.round(num(fo.checkIntervalSeconds, 60)),
+        fo.lastAutoBackupAt ?? null,
+        safeJson(fo.health || {}),
+        safeJson((fo.events || []).slice(0, 100)),
+        num(fo.updatedAt, now),
       ]
     );
     rowCounts.backup_failover_settings = 1;
@@ -3176,12 +3320,28 @@ export interface LoadedFullDbState {
     entitlements?: Record<string, any>;
     maxUpdatedAt: number;
   };
+  backupSnapshots?: Array<{
+    id: string;
+    reason: string;
+    label: string;
+    sizeBytes: number;
+    createdAt: number;
+    expiresAt: number;
+    tableCounts: Record<string, number>;
+    snapshotJson?: string;
+  }>;
   dbSyncSettings?: {
     enabled: boolean;
     defaultIntervalMinutes: number;
     dailyTimes: string[];
     sourceTargetId: string;
     targetsMeta: Array<Record<string, any>>;
+    history?: Array<Record<string, any>>;
+    lastBackupAt?: number | null;
+    lastSyncAt?: number | null;
+    lastSyncSummary?: string;
+    lastScheduledRunAt?: number | null;
+    lastDailySlotKey?: string;
     updatedAt: number;
   };
   failoverSettings?: {
@@ -3192,6 +3352,9 @@ export interface LoadedFullDbState {
     failureThreshold: number;
     autoFailback: boolean;
     checkIntervalSeconds: number;
+    lastAutoBackupAt?: number | null;
+    health?: Record<string, any>;
+    events?: Array<Record<string, any>>;
     updatedAt: number;
   };
   analyticsEvents?: Array<Record<string, any>>;
@@ -3786,6 +3949,12 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
         dailyTimes: safeParseJson<string[]>(row.daily_times_json, []),
         sourceTargetId: String(row.source_target_id || 'local'),
         targetsMeta: safeParseJson<Array<Record<string, any>>>(row.targets_meta_json, []),
+        history: safeParseJson<Array<Record<string, any>>>(row.history_json, []),
+        lastBackupAt: row.last_backup_at !== null && row.last_backup_at !== undefined ? num(row.last_backup_at, 0) || null : null,
+        lastSyncAt: row.last_sync_at !== null && row.last_sync_at !== undefined ? num(row.last_sync_at, 0) || null : null,
+        lastSyncSummary: String(row.last_sync_summary || ''),
+        lastScheduledRunAt: row.last_scheduled_run_at !== null && row.last_scheduled_run_at !== undefined ? num(row.last_scheduled_run_at, 0) || null : null,
+        lastDailySlotKey: String(row.last_daily_slot_key || ''),
         updatedAt: num(row.updated_at, 0),
       };
       out.hasAnyData = true;
@@ -3806,9 +3975,36 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
         failureThreshold: Math.round(num(row.failure_threshold, 2)),
         autoFailback: parseBool(row.auto_failback),
         checkIntervalSeconds: Math.round(num(row.check_interval_seconds, 60)),
+        lastAutoBackupAt: row.last_auto_backup_at !== null && row.last_auto_backup_at !== undefined ? num(row.last_auto_backup_at, 0) || null : null,
+        health: safeParseJson<Record<string, any>>(row.health_json, {}),
+        events: safeParseJson<Array<Record<string, any>>>(row.events_json, []),
         updatedAt: num(row.updated_at, 0),
       };
       out.hasAnyData = true;
+    }
+  } catch {
+    // table may not exist yet
+  }
+
+  try {
+    const [rows] = (await conn.execute(
+      `SELECT * FROM backup_snapshots ORDER BY created_at DESC LIMIT 60`
+    )) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      const nowMs = Date.now();
+      out.backupSnapshots = rows
+        .filter((r: any) => r?.id && (num(r.expires_at, 0) === 0 || num(r.expires_at, 0) > nowMs))
+        .map((r: any) => ({
+          id: String(r.id),
+          reason: String(r.reason || 'manual'),
+          label: String(r.label || r.id),
+          sizeBytes: num(r.size_bytes, 0),
+          createdAt: num(r.created_at, nowMs),
+          expiresAt: num(r.expires_at, num(r.created_at, nowMs) + 30 * 24 * 60 * 60 * 1000),
+          tableCounts: safeParseJson<Record<string, number>>(r.table_counts_json, {}),
+          snapshotJson: typeof r.snapshot_json === 'string' && r.snapshot_json ? r.snapshot_json : undefined,
+        }));
+      if (out.backupSnapshots.length > 0) out.hasAnyData = true;
     }
   } catch {
     // table may not exist yet
@@ -4558,6 +4754,12 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
         dailyTimes: safeParseJson<string[]>(row.daily_times_json, []),
         sourceTargetId: String(row.source_target_id || 'local'),
         targetsMeta: safeParseJson<Array<Record<string, any>>>(row.targets_meta_json, []),
+        history: safeParseJson<Array<Record<string, any>>>(row.history_json, []),
+        lastBackupAt: row.last_backup_at !== null && row.last_backup_at !== undefined ? num(row.last_backup_at, 0) || null : null,
+        lastSyncAt: row.last_sync_at !== null && row.last_sync_at !== undefined ? num(row.last_sync_at, 0) || null : null,
+        lastSyncSummary: String(row.last_sync_summary || ''),
+        lastScheduledRunAt: row.last_scheduled_run_at !== null && row.last_scheduled_run_at !== undefined ? num(row.last_scheduled_run_at, 0) || null : null,
+        lastDailySlotKey: String(row.last_daily_slot_key || ''),
         updatedAt: num(row.updated_at, 0),
       };
       out.hasAnyData = true;
@@ -4578,9 +4780,34 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
         failureThreshold: Math.round(num(row.failure_threshold, 2)),
         autoFailback: parseBool(row.auto_failback),
         checkIntervalSeconds: Math.round(num(row.check_interval_seconds, 60)),
+        lastAutoBackupAt: row.last_auto_backup_at !== null && row.last_auto_backup_at !== undefined ? num(row.last_auto_backup_at, 0) || null : null,
+        health: safeParseJson<Record<string, any>>(row.health_json, {}),
+        events: safeParseJson<Array<Record<string, any>>>(row.events_json, []),
         updatedAt: num(row.updated_at, 0),
       };
       out.hasAnyData = true;
+    }
+  } catch {
+    // skip
+  }
+
+  try {
+    const r = await client.query(`SELECT * FROM backup_snapshots ORDER BY created_at DESC LIMIT 60`);
+    if (r.rows.length > 0) {
+      const nowMs = Date.now();
+      out.backupSnapshots = r.rows
+        .filter((row: any) => row?.id && (num(row.expires_at, 0) === 0 || num(row.expires_at, 0) > nowMs))
+        .map((row: any) => ({
+          id: String(row.id),
+          reason: String(row.reason || 'manual'),
+          label: String(row.label || row.id),
+          sizeBytes: num(row.size_bytes, 0),
+          createdAt: num(row.created_at, nowMs),
+          expiresAt: num(row.expires_at, num(row.created_at, nowMs) + 30 * 24 * 60 * 60 * 1000),
+          tableCounts: safeParseJson<Record<string, number>>(row.table_counts_json, {}),
+          snapshotJson: typeof row.snapshot_json === 'string' && row.snapshot_json ? row.snapshot_json : undefined,
+        }));
+      if (out.backupSnapshots.length > 0) out.hasAnyData = true;
     }
   } catch {
     // skip

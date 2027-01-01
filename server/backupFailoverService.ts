@@ -306,6 +306,75 @@ export function loadBackupSnapshot(dataDir: string, rawId: string): BackupSnapsh
   }
 }
 
+export function restoreBackupSnapshotFromDb(
+  dataDir: string,
+  rawSnap: Partial<BackupSnapshotFile>
+): boolean {
+  const id = safeBackupId(String(rawSnap?.id || ''));
+  if (!id || !rawSnap?.tables || typeof rawSnap.tables !== 'object') return false;
+  const createdAt = Number(rawSnap.createdAt) || Date.now();
+  const expiresAt = Number(rawSnap.expiresAt) || createdAt + BACKUP_RETENTION_MS;
+  if (expiresAt <= Date.now()) return false;
+
+  const dir = archiveDir(dataDir);
+  const fp = path.join(dir, `${id}.json`);
+  if (fs.existsSync(fp)) return false;
+
+  const snapshot: BackupSnapshotFile = {
+    id,
+    label: String(rawSnap.label || id).slice(0, 120),
+    reason: (rawSnap.reason as BackupReason) || 'manual',
+    createdAt,
+    expiresAt,
+    tableCounts: rawSnap.tableCounts || computeTableCounts(rawSnap.tables),
+    tables: rawSnap.tables as Record<BackupTableKey, any>,
+  };
+
+  const payload = JSON.stringify(snapshot, null, 2);
+  const tmp = `${fp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, payload, 'utf8');
+    try {
+      fs.renameSync(tmp, fp);
+    } catch {
+      fs.writeFileSync(fp, payload, 'utf8');
+    }
+  } catch {
+    return false;
+  } finally {
+    try {
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    const latestFile = path.resolve(dataDir, 'backups', 'latest_settings_backup.json');
+    let shouldUpdateLatest = !fs.existsSync(latestFile);
+    if (!shouldUpdateLatest) {
+      try {
+        const cur = JSON.parse(fs.readFileSync(latestFile, 'utf8'));
+        if (Number(cur?.savedAt || 0) < createdAt) {
+          shouldUpdateLatest = true;
+        }
+      } catch {
+        shouldUpdateLatest = true;
+      }
+    }
+    if (shouldUpdateLatest && snapshot.tables.siteConfig) {
+      fs.writeFileSync(
+        latestFile,
+        JSON.stringify({ siteConfig: snapshot.tables.siteConfig, savedAt: createdAt, backupId: id }, null, 2),
+        'utf8'
+      );
+    }
+  } catch {
+    // non-fatal
+  }
+  return true;
+}
+
 export function deleteBackupSnapshot(dataDir: string, rawId: string): boolean {
   const id = safeBackupId(rawId);
   if (!id) return false;

@@ -116,6 +116,7 @@ import {
   logFailoverEvent,
   parseBackupCsv,
   previewRestoreDiff,
+  restoreBackupSnapshotFromDb,
   sanitizeTablesForExport,
   saveFailoverStore,
   serializeBackupToCsv,
@@ -4628,6 +4629,9 @@ async function startServer() {
       localFolder: t.localFolder,
       formats: Array.isArray(t.formats) ? t.formats : undefined,
       builtIn: Boolean(t.builtIn),
+      lastSyncAt: t.lastSyncAt ?? null,
+      lastSyncOk: t.lastSyncOk ?? null,
+      lastSyncMessage: t.lastSyncMessage || '',
       createdAt: Number(t.createdAt) || 0,
     }));
 
@@ -4714,19 +4718,47 @@ async function startServer() {
           message: lg.message,
           timestamp: lg.timestamp,
         })),
-        backupSnapshots: backups.map((b) => ({
-          id: b.id,
-          reason: b.reason,
-          label: b.label,
-          sizeBytes: b.sizeBytes,
-          createdAt: b.createdAt,
-        })),
+        backupSyncComplete: externalDbBootRestoreDone,
+        backupSnapshots: backups.map((b) => {
+          let snapshotJson: string | undefined;
+          try {
+            const fullSnap = loadBackupSnapshot(DATA_DIR, b.id);
+            if (fullSnap && fullSnap.tables) {
+              const sanitizedSnap = {
+                ...fullSnap,
+                tables: sanitizeTablesForExport(fullSnap.tables),
+              };
+              const serialized = JSON.stringify(sanitizedSnap);
+              if (Buffer.byteLength(serialized, 'utf8') <= 12 * 1024 * 1024) {
+                snapshotJson = serialized;
+              }
+            }
+          } catch {
+            snapshotJson = undefined;
+          }
+          return {
+            id: b.id,
+            reason: b.reason,
+            label: b.label,
+            sizeBytes: b.sizeBytes,
+            createdAt: b.createdAt,
+            expiresAt: b.expiresAt,
+            tableCounts: b.tableCounts,
+            snapshotJson,
+          };
+        }),
         dbSyncSettings: {
           enabled: Boolean(syncStoreSnapshot.schedule.enabled),
           defaultIntervalMinutes: syncStoreSnapshot.schedule.defaultIntervalMinutes,
           dailyTimes: syncStoreSnapshot.schedule.dailyTimes,
           sourceTargetId: syncStoreSnapshot.schedule.sourceTargetId,
           targetsMeta: safeTargetsMeta,
+          history: syncStoreSnapshot.history,
+          lastBackupAt: syncStoreSnapshot.lastBackupAt ?? null,
+          lastSyncAt: syncStoreSnapshot.lastSyncAt ?? null,
+          lastSyncSummary: syncStoreSnapshot.lastSyncSummary || '',
+          lastScheduledRunAt: syncStoreSnapshot.schedule.lastScheduledRunAt ?? null,
+          lastDailySlotKey: syncStoreSnapshot.schedule.lastDailySlotKey || '',
           updatedAt: syncStoreSnapshot.updatedAt || syncStoreSnapshot.lastSyncAt || 0,
         },
         failoverSettings: {
@@ -4737,6 +4769,9 @@ async function startServer() {
           failureThreshold: failoverSnapshot.failureThreshold,
           autoFailback: Boolean(failoverSnapshot.autoFailback),
           checkIntervalSeconds: failoverSnapshot.checkIntervalSeconds,
+          lastAutoBackupAt: failoverSnapshot.lastAutoBackupAt ?? null,
+          health: failoverSnapshot.health || {},
+          events: failoverSnapshot.events || [],
           updatedAt: failoverSnapshot.updatedAt || 0,
         },
         analyticsEvents: analyticsSnapshot,
@@ -4944,7 +4979,7 @@ async function startServer() {
 
   // Server-side automatic multi-DB sync scheduler (checks every 30s)
   const dbScheduleTimer = setInterval(async () => {
-    if (dbSyncInFlight) return;
+    if (!externalDbBootRestoreDone || dbSyncInFlight) return;
     try {
       const store = loadDbSyncStore(DATA_DIR);
       const due = evaluateDueScheduledSync(store, new Date());
@@ -4964,6 +4999,7 @@ async function startServer() {
         targetIds: due.targetIds,
         trigger: due.trigger,
       });
+      scheduleExternalDbSync();
       logSystemError('info', 'admin', `Auto-sync (${due.trigger}): ${store.lastSyncSummary}`, 'scheduler');
     } catch (err) {
       logSystemError(
@@ -5001,9 +5037,7 @@ async function startServer() {
     }
     store.targets.push(created);
     saveDbSyncStore(DATA_DIR, store);
-    if (created.engine !== 'nodejs' && created.enabled) {
-      scheduleExternalDbSync([created.id]);
-    }
+    scheduleExternalDbSync();
     logSystemError('info', 'admin', `Added ${created.engine} sync DB: ${created.label}`, '/api/admin/db-sync/targets');
     res.status(201).json({
       target: toPublicDbSyncTarget(created),
@@ -5027,9 +5061,7 @@ async function startServer() {
     }
     store.targets[idx] = updated;
     saveDbSyncStore(DATA_DIR, store);
-    if (updated.engine !== 'nodejs' && updated.enabled) {
-      scheduleExternalDbSync([updated.id]);
-    }
+    scheduleExternalDbSync();
     res.json({
       target: toPublicDbSyncTarget(updated),
       status: buildDbSyncStatusPayload(store),
@@ -5132,6 +5164,7 @@ async function startServer() {
         targetIds,
         trigger: 'manual',
       });
+      scheduleExternalDbSync();
       logSystemError(
         'info',
         'admin',
@@ -5156,6 +5189,7 @@ async function startServer() {
     const store = loadDbSyncStore(DATA_DIR);
     store.history = [];
     saveDbSyncStore(DATA_DIR, store);
+    scheduleExternalDbSync();
     res.json({ ok: true, status: buildDbSyncStatusPayload(store) });
   });
 
@@ -5202,12 +5236,22 @@ async function startServer() {
       return;
     }
     if (tableKey === 'users' && Array.isArray(nextVal)) {
+      const prevById = new Map(usersById);
+      const prevByEmail = new Map(usersByEmail);
       usersById.clear();
       usersByEmail.clear();
       for (const u of nextVal) {
         if (u && typeof u.id === 'string' && typeof u.email === 'string') {
-          usersById.set(u.id, u);
-          usersByEmail.set(u.email.toLowerCase(), u);
+          const emailKey = u.email.toLowerCase();
+          const prev = prevById.get(u.id) || prevByEmail.get(emailKey);
+          const mergedUser: StoredUser = {
+            ...u,
+            email: emailKey,
+            passwordSalt: u.passwordSalt || prev?.passwordSalt || '',
+            passwordHash: u.passwordHash || prev?.passwordHash || '',
+          };
+          usersById.set(mergedUser.id, mergedUser);
+          usersByEmail.set(emailKey, mergedUser);
         }
       }
       saveUsers();
@@ -5269,6 +5313,7 @@ async function startServer() {
   app.post('/api/admin/backups/create', requireAdmin, jsonParser, (req, res) => {
     const label = typeof req.body?.label === 'string' ? req.body.label.trim() : undefined;
     const summary = createBackupSnapshot(DATA_DIR, collectLiveBackupTables(), 'manual', label);
+    scheduleExternalDbSync();
     logSystemError('info', 'admin', `Created 30-day backup snapshot ${summary.id}`, '/api/admin/backups/create');
     res.status(201).json({ summary, backups: listBackupSnapshots(DATA_DIR) });
   });
@@ -5528,6 +5573,7 @@ async function startServer() {
       res.status(404).json({ error: 'Backup snapshot not found.' });
       return;
     }
+    scheduleExternalDbSync();
     res.json({ ok: true, backups: listBackupSnapshots(DATA_DIR) });
   });
 
@@ -5544,6 +5590,7 @@ async function startServer() {
     }
     const label = typeof req.body?.label === 'string' && req.body.label.trim() ? req.body.label.trim() : 'Uploaded Backup File';
     const summary = createBackupSnapshot(DATA_DIR, sanitizedTables, 'uploaded', label);
+    scheduleExternalDbSync();
     res.status(201).json({ summary, backups: listBackupSnapshots(DATA_DIR) });
   });
 
@@ -5566,6 +5613,7 @@ async function startServer() {
           ? req.body.label.trim()
           : `Uploaded CSV (${parsed.rowCount} rows)`;
       const summary = createBackupSnapshot(DATA_DIR, mergedTables, 'uploaded', label);
+      scheduleExternalDbSync();
       res.status(201).json({ summary, rowCount: parsed.rowCount, backups: listBackupSnapshots(DATA_DIR) });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Could not parse uploaded CSV backup.' });
@@ -5628,6 +5676,7 @@ async function startServer() {
       const nextVal = applyTableRestore(currentTables[key], snap.tables[key], key, mode, insertPosition);
       applyRestoredTableToLive(key, nextVal);
     }
+    scheduleExternalDbSync();
 
     logSystemError(
       'info',
@@ -5825,6 +5874,7 @@ async function startServer() {
 
   app.post('/api/admin/failover/check-now', requireAdmin, async (_req, res) => {
     const status = await runFailoverHealthPass(true);
+    scheduleExternalDbSync();
     res.json(status);
   });
 
@@ -5880,6 +5930,7 @@ async function startServer() {
       };
       logFailoverEvent(fo, 'ok', `Manual recovery resync completed for "${target.label}".`, fo.activeTargetId, targetId);
       saveFailoverStore(DATA_DIR, fo);
+      scheduleExternalDbSync();
       res.json({ ok: true, status: buildFailoverPayload() });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Resync failed.' });
@@ -7657,6 +7708,7 @@ async function startServer() {
 
   // Automatic 24-Hour Backup Archive (30-day rolling cycle) + Auto-Failover Monitor
   const runAutoDailyBackup = () => {
+    if (!externalDbBootRestoreDone) return;
     try {
       const fo = loadFailoverStore(DATA_DIR);
       const now = Date.now();
@@ -7665,6 +7717,7 @@ async function startServer() {
       const summary = createBackupSnapshot(DATA_DIR, collectLiveBackupTables(), 'auto_24h');
       fo.lastAutoBackupAt = now;
       saveFailoverStore(DATA_DIR, fo);
+      scheduleExternalDbSync();
       console.log(`[Backup] Created daily 30-day rotating backup: ${summary.id}`);
     } catch (err: any) {
       console.warn(`[Backup] Auto daily backup warning: ${err?.message || err}`);
@@ -7903,19 +7956,29 @@ async function startServer() {
           }
         }
 
-        // 1e. DB Sync schedule & non-secret target toggles (preserves local/.env passwords)
+        // 1e. DB Sync schedule, history & non-secret target toggles (preserves local/.env passwords)
         if (loaded.dbSyncSettings) {
           const localSync = loadDbSyncStore(DATA_DIR);
           const dbSync = loaded.dbSyncSettings;
           const localTs = Number(localSync.updatedAt || localSync.lastSyncAt || 0);
           const dbTs = Number(dbSync.updatedAt || 0);
-          if (!hadDbSyncAtBoot || dbTs > localTs) {
+          const localLooksDefault =
+            localSync.targets.filter((t) => !t.builtIn && !t.id.endsWith('-env')).length === 0 &&
+            !localSync.schedule.enabled &&
+            localSync.history.length === 0;
+          if (!hadDbSyncAtBoot || dbTs >= localTs || localLooksDefault) {
             localSync.schedule.enabled = Boolean(dbSync.enabled);
             localSync.schedule.defaultIntervalMinutes = Math.max(
               1,
               Math.min(1440, Math.round(Number(dbSync.defaultIntervalMinutes) || 15))
             );
             localSync.schedule.dailyTimes = sanitizeDailyTimes(dbSync.dailyTimes);
+            if (dbSync.lastScheduledRunAt !== undefined) {
+              localSync.schedule.lastScheduledRunAt = dbSync.lastScheduledRunAt ?? null;
+            }
+            if (typeof dbSync.lastDailySlotKey === 'string') {
+              localSync.schedule.lastDailySlotKey = dbSync.lastDailySlotKey;
+            }
             if (Array.isArray(dbSync.targetsMeta)) {
               for (const rawMeta of dbSync.targetsMeta) {
                 if (!rawMeta || typeof rawMeta !== 'object' || typeof rawMeta.id !== 'string') continue;
@@ -7934,6 +7997,9 @@ async function startServer() {
                   localFolder: rawMeta.localFolder,
                   formats: Array.isArray(rawMeta.formats) ? rawMeta.formats : undefined,
                   builtIn: Boolean(rawMeta.builtIn),
+                  lastSyncAt: rawMeta.lastSyncAt ?? null,
+                  lastSyncOk: rawMeta.lastSyncOk ?? null,
+                  lastSyncMessage: typeof rawMeta.lastSyncMessage === 'string' ? rawMeta.lastSyncMessage : '',
                   createdAt: Number(rawMeta.createdAt) || Date.now(),
                 };
                 const existingIdx = localSync.targets.findIndex((t) => t.id === safeMeta.id);
@@ -7944,7 +8010,7 @@ async function startServer() {
                     { ...safeMeta, engine: existing.engine },
                     existing
                   );
-                } else if (safeMeta.engine !== 'nodejs' && localSync.targets.length < 25) {
+                } else if (localSync.targets.length < 25) {
                   localSync.targets.push(normalizeDbSyncTarget({ ...safeMeta, password: '' }));
                 }
               }
@@ -7954,6 +8020,18 @@ async function startServer() {
               candSource === 'local' || localSync.targets.some((t) => t.id === candSource)
                 ? candSource
                 : 'local';
+            if (Array.isArray(dbSync.history) && (localSync.history.length === 0 || dbTs >= localTs)) {
+              localSync.history = dbSync.history.slice(0, 60) as any;
+            }
+            if (dbSync.lastBackupAt !== undefined && (!localSync.lastBackupAt || Number(dbSync.lastBackupAt) > localSync.lastBackupAt)) {
+              localSync.lastBackupAt = dbSync.lastBackupAt ?? null;
+            }
+            if (dbSync.lastSyncAt !== undefined && (!localSync.lastSyncAt || Number(dbSync.lastSyncAt) >= localSync.lastSyncAt)) {
+              localSync.lastSyncAt = dbSync.lastSyncAt ?? null;
+            }
+            if (typeof dbSync.lastSyncSummary === 'string' && dbSync.lastSyncSummary && (!localSync.lastSyncSummary || dbTs >= localTs)) {
+              localSync.lastSyncSummary = dbSync.lastSyncSummary;
+            }
             localSync.updatedAt = dbTs || Date.now();
             saveDbSyncStore(DATA_DIR, localSync, { preserveUpdatedAt: true });
             console.log(`[DB Restore] Restored DB sync & auto-mirror options from ${engine.toUpperCase()} (autoSync: ${localSync.schedule.enabled ? 'ON' : 'OFF'})`);
@@ -7966,7 +8044,9 @@ async function startServer() {
           const dbFo = loaded.failoverSettings;
           const localFoTs = Number(localFo.updatedAt || 0);
           const dbFoTs = Number(dbFo.updatedAt || 0);
-          if (!hadFailoverAtBoot || dbFoTs > localFoTs) {
+          const localFoLooksDefault =
+            !localFo.enabled && localFo.events.length === 0 && !localFo.lastAutoBackupAt;
+          if (!hadFailoverAtBoot || dbFoTs >= localFoTs || localFoLooksDefault) {
             localFo.enabled = Boolean(dbFo.enabled);
             localFo.primaryTargetId = String(dbFo.primaryTargetId || localFo.primaryTargetId || 'local-nodejs-primary');
             localFo.activeTargetId = String(dbFo.activeTargetId || localFo.activeTargetId || 'local-nodejs-primary');
@@ -7976,6 +8056,15 @@ async function startServer() {
             localFo.failureThreshold = Math.max(1, Math.min(10, Math.round(Number(dbFo.failureThreshold) || 2)));
             localFo.autoFailback = Boolean(dbFo.autoFailback);
             localFo.checkIntervalSeconds = Math.max(15, Math.min(3600, Math.round(Number(dbFo.checkIntervalSeconds) || 60)));
+            if (dbFo.lastAutoBackupAt !== undefined && (!localFo.lastAutoBackupAt || Number(dbFo.lastAutoBackupAt) > localFo.lastAutoBackupAt)) {
+              localFo.lastAutoBackupAt = dbFo.lastAutoBackupAt ?? null;
+            }
+            if (dbFo.health && typeof dbFo.health === 'object' && Object.keys(dbFo.health).length > 0) {
+              localFo.health = dbFo.health as any;
+            }
+            if (Array.isArray(dbFo.events) && dbFo.events.length > 0 && (localFo.events.length === 0 || dbFoTs >= localFoTs)) {
+              localFo.events = dbFo.events.slice(0, 80) as any;
+            }
             localFo.updatedAt = dbFoTs || Date.now();
             saveFailoverStore(DATA_DIR, localFo, { preserveUpdatedAt: true });
             console.log(`[DB Restore] Restored Failover Guard settings from ${engine.toUpperCase()} (enabled: ${localFo.enabled ? 'ON' : 'OFF'})`);
@@ -8109,6 +8198,27 @@ async function startServer() {
           if (restoredForum.restoredTickets > 0 || restoredForum.restoredAttachments > 0 || restoredForum.restoredContacts > 0) {
             console.log(
               `[DB Restore] Restored ${restoredForum.restoredTickets} forum ticket(s), ${restoredForum.restoredAttachments} attachment(s), and ${restoredForum.restoredContacts} contact submission(s) from ${engine.toUpperCase()}`
+            );
+          }
+        }
+
+        // 1k. 30-day rolling database backup snapshots
+        if (Array.isArray(loaded.backupSnapshots) && loaded.backupSnapshots.length > 0) {
+          let restoredBackups = 0;
+          for (const bk of loaded.backupSnapshots) {
+            if (!bk?.snapshotJson) continue;
+            try {
+              const parsedSnap = JSON.parse(bk.snapshotJson);
+              if (restoreBackupSnapshotFromDb(DATA_DIR, parsedSnap)) {
+                restoredBackups += 1;
+              }
+            } catch {
+              // ignore malformed snapshot JSON
+            }
+          }
+          if (restoredBackups > 0) {
+            console.log(
+              `[DB Restore] Restored ${restoredBackups} 30-day backup snapshot(s) from ${engine.toUpperCase()}`
             );
           }
         }

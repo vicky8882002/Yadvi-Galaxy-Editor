@@ -237,3 +237,45 @@ CREATE TABLE IF NOT EXISTS `contact_submissions` (
   `created_at` BIGINT NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `backup_snapshots` (
+  `id` VARCHAR(128) NOT NULL PRIMARY KEY,
+  `reason` VARCHAR(64) NOT NULL DEFAULT 'manual',
+  `label` VARCHAR(255) NOT NULL DEFAULT '',
+  `size_bytes` BIGINT NOT NULL DEFAULT 0,
+  `created_at` BIGINT NOT NULL DEFAULT 0,
+  `expires_at` BIGINT NOT NULL DEFAULT 0,
+  `table_counts_json` TEXT NULL,
+  `snapshot_json` LONGTEXT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `db_sync_settings` (
+  `id` VARCHAR(32) NOT NULL PRIMARY KEY,
+  `schedule_enabled` TINYINT(1) NOT NULL DEFAULT 0,
+  `default_interval_minutes` INT NOT NULL DEFAULT 15,
+  `daily_times_json` TEXT NULL,
+  `source_target_id` VARCHAR(128) NOT NULL DEFAULT 'local',
+  `targets_meta_json` LONGTEXT NULL,
+  `history_json` LONGTEXT NULL,
+  `last_backup_at` BIGINT NULL,
+  `last_sync_at` BIGINT NULL,
+  `last_sync_summary` VARCHAR(255) NOT NULL DEFAULT '',
+  `last_scheduled_run_at` BIGINT NULL,
+  `last_daily_slot_key` VARCHAR(64) NOT NULL DEFAULT '',
+  `updated_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `backup_failover_settings` (
+  `id` VARCHAR(32) NOT NULL PRIMARY KEY,
+  `enabled` TINYINT(1) NOT NULL DEFAULT 0,
+  `primary_target_id` VARCHAR(128) NOT NULL DEFAULT 'local-nodejs-primary',
+  `active_target_id` VARCHAR(128) NOT NULL DEFAULT 'local-nodejs-primary',
+  `standby_order_json` TEXT NULL,
+  `failure_threshold` INT NOT NULL DEFAULT 2,
+  `auto_failback` TINYINT(1) NOT NULL DEFAULT 1,
+  `check_interval_seconds` INT NOT NULL DEFAULT 60,
+  `last_auto_backup_at` BIGINT NULL,
+  `health_json` LONGTEXT NULL,
+  `events_json` LONGTEXT NULL,
+  `updated_at` BIGINT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
