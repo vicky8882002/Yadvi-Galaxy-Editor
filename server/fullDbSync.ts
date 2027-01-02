@@ -58,6 +58,8 @@ export interface FullDbSyncDataset {
     id: string;
     ownerId: string;
     ownerEmail?: string;
+    isGuest?: boolean;
+    guestVisitorId?: string;
     originalName: string;
     safeDownloadName: string;
     mimeType: string;
@@ -65,6 +67,7 @@ export interface FullDbSyncDataset {
     tool: string;
     createdAt: number;
     expiresAt: number;
+    deleteProtected?: boolean;
     shareNonce: string;
     shareActive: boolean;
     fileBase64?: string;
@@ -85,6 +88,8 @@ export interface FullDbSyncDataset {
       isImage: boolean;
       base64Data?: string;
       createdAt: number;
+      expiresAt?: number;
+      deleteProtected?: boolean;
     }>;
     contactSubmissions?: Array<Record<string, any>>;
   };
@@ -115,6 +120,7 @@ export interface FullDbSyncDataset {
     currencies: Array<Record<string, any>>;
     orders: Array<Record<string, any>>;
     entitlements: Record<string, any>;
+    usage?: Record<string, { periodKey: string; count: number; lastDownloadAt?: number }>;
   };
   emailSettings: {
     activeProvider: string;
@@ -368,6 +374,7 @@ function summarize(rowCounts: Record<string, number>): FullDbSyncResult {
   if (rowCounts.ecommerce_products) parts.push(`${rowCounts.ecommerce_products} products`);
   if (rowCounts.ecommerce_currencies) parts.push(`${rowCounts.ecommerce_currencies} currencies`);
   if (rowCounts.ecommerce_orders) parts.push(`${rowCounts.ecommerce_orders} orders`);
+  if (rowCounts.download_quota_usage) parts.push(`${rowCounts.download_quota_usage} quota counters`);
   if (rowCounts.analytics_events) parts.push(`${rowCounts.analytics_events} clicks`);
   return {
     tablesSynced,
@@ -720,6 +727,8 @@ export async function syncFullSchemaToMysql(
       id VARCHAR(128) NOT NULL PRIMARY KEY,
       owner_id VARCHAR(128) NOT NULL DEFAULT '',
       owner_email VARCHAR(190) NOT NULL DEFAULT '',
+      is_guest TINYINT(1) NOT NULL DEFAULT 0,
+      guest_visitor_id VARCHAR(128) NOT NULL DEFAULT '',
       original_name VARCHAR(255) NOT NULL DEFAULT '',
       safe_download_name VARCHAR(255) NOT NULL DEFAULT '',
       mime_type VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
@@ -727,6 +736,8 @@ export async function syncFullSchemaToMysql(
       tool VARCHAR(64) NOT NULL DEFAULT 'wallet',
       created_at BIGINT NOT NULL,
       expires_at BIGINT NOT NULL,
+      retention_days INT NOT NULL DEFAULT 30,
+      delete_protected TINYINT(1) NOT NULL DEFAULT 1,
       share_nonce VARCHAR(128) NOT NULL DEFAULT '',
       share_active TINYINT(1) NOT NULL DEFAULT 0,
       file_base64 LONGTEXT NULL,
@@ -772,7 +783,10 @@ export async function syncFullSchemaToMysql(
       scan_status VARCHAR(32) NOT NULL DEFAULT 'clean',
       is_image TINYINT(1) NOT NULL DEFAULT 0,
       file_base64 LONGTEXT NULL,
-      created_at BIGINT NOT NULL
+      created_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL DEFAULT 0,
+      retention_days INT NOT NULL DEFAULT 30,
+      delete_protected TINYINT(1) NOT NULL DEFAULT 1
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
     `CREATE TABLE IF NOT EXISTS contact_submissions (
@@ -813,7 +827,10 @@ export async function syncFullSchemaToMysql(
       currency_symbol VARCHAR(12) NOT NULL DEFAULT '$',
       one_time_unlock_price DOUBLE NOT NULL DEFAULT 0,
       high_compression_price DOUBLE NOT NULL DEFAULT 0,
-      free_quota_limit INT NOT NULL DEFAULT 1,
+      subscription_enabled TINYINT(1) NOT NULL DEFAULT 0,
+      guest_free_limit INT NOT NULL DEFAULT 3,
+      login_required_after_guest TINYINT(1) NOT NULL DEFAULT 1,
+      free_quota_limit INT NOT NULL DEFAULT 3,
       free_quota_period VARCHAR(32) NOT NULL DEFAULT 'day',
       rules_json LONGTEXT NOT NULL,
       updated_at BIGINT NOT NULL
@@ -881,6 +898,15 @@ export async function syncFullSchemaToMysql(
       single_unlocks INT NOT NULL DEFAULT 0,
       expires_at BIGINT NULL,
       data_json LONGTEXT NOT NULL,
+      updated_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
+
+    `CREATE TABLE IF NOT EXISTS download_quota_usage (
+      member_key VARCHAR(190) NOT NULL PRIMARY KEY,
+      is_guest TINYINT(1) NOT NULL DEFAULT 1,
+      period_key VARCHAR(32) NOT NULL DEFAULT '',
+      used_count INT NOT NULL DEFAULT 0,
+      last_download_at BIGINT NOT NULL DEFAULT 0,
       updated_at BIGINT NOT NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`,
 
@@ -1018,6 +1044,19 @@ export async function syncFullSchemaToMysql(
   await ensureMysqlColumn(conn, 'cms_items', 'author', "VARCHAR(120) NOT NULL DEFAULT 'Admin'");
   await ensureMysqlColumn(conn, 'cms_items', 'show_in_footer', 'TINYINT(1) NOT NULL DEFAULT 0');
   await ensureMysqlColumn(conn, 'cms_items', 'created_at', 'BIGINT NOT NULL DEFAULT 0');
+
+  await ensureMysqlColumn(conn, 'ecommerce_rules', 'subscription_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
+  await ensureMysqlColumn(conn, 'ecommerce_rules', 'guest_free_limit', 'INT NOT NULL DEFAULT 3');
+  await ensureMysqlColumn(conn, 'ecommerce_rules', 'login_required_after_guest', 'TINYINT(1) NOT NULL DEFAULT 1');
+
+  await ensureMysqlColumn(conn, 'vault_files', 'is_guest', 'TINYINT(1) NOT NULL DEFAULT 0');
+  await ensureMysqlColumn(conn, 'vault_files', 'guest_visitor_id', "VARCHAR(128) NOT NULL DEFAULT ''");
+  await ensureMysqlColumn(conn, 'vault_files', 'retention_days', 'INT NOT NULL DEFAULT 30');
+  await ensureMysqlColumn(conn, 'vault_files', 'delete_protected', 'TINYINT(1) NOT NULL DEFAULT 1');
+
+  await ensureMysqlColumn(conn, 'forum_attachments', 'expires_at', 'BIGINT NOT NULL DEFAULT 0');
+  await ensureMysqlColumn(conn, 'forum_attachments', 'retention_days', 'INT NOT NULL DEFAULT 30');
+  await ensureMysqlColumn(conn, 'forum_attachments', 'delete_protected', 'TINYINT(1) NOT NULL DEFAULT 1');
 
   await ensureMysqlColumn(conn, 'backup_snapshots', 'expires_at', 'BIGINT NOT NULL DEFAULT 0');
   await ensureMysqlColumn(conn, 'backup_snapshots', 'table_counts_json', 'TEXT NULL');
@@ -1616,20 +1655,29 @@ export async function syncFullSchemaToMysql(
   const rules = data.ecommerce.rules || {};
   const defaultCode = str(rules.currencyCode || 'USD', 12).toUpperCase();
   await conn.execute(
-    `INSERT INTO ecommerce_rules (id, currency_code, currency_symbol, one_time_unlock_price, high_compression_price, free_quota_limit, free_quota_period, rules_json, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE currency_code=VALUES(currency_code), currency_symbol=VALUES(currency_symbol),
-       one_time_unlock_price=VALUES(one_time_unlock_price), high_compression_price=VALUES(high_compression_price),
-       free_quota_limit=VALUES(free_quota_limit), free_quota_period=VALUES(free_quota_period),
-       rules_json=VALUES(rules_json), updated_at=VALUES(updated_at);`,
+    `INSERT INTO ecommerce_rules (
+      id, currency_code, currency_symbol, one_time_unlock_price, high_compression_price,
+      subscription_enabled, guest_free_limit, login_required_after_guest,
+      free_quota_limit, free_quota_period, rules_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      currency_code=VALUES(currency_code), currency_symbol=VALUES(currency_symbol),
+      one_time_unlock_price=VALUES(one_time_unlock_price), high_compression_price=VALUES(high_compression_price),
+      subscription_enabled=VALUES(subscription_enabled), guest_free_limit=VALUES(guest_free_limit),
+      login_required_after_guest=VALUES(login_required_after_guest),
+      free_quota_limit=VALUES(free_quota_limit), free_quota_period=VALUES(free_quota_period),
+      rules_json=VALUES(rules_json), updated_at=VALUES(updated_at);`,
     [
       'primary',
       defaultCode,
       str(rules.currencySymbol || '$', 12),
       num(rules.oneTimeUnlockPrice, 0),
       num(rules.highCompressionPrice, 0),
-      Math.round(num(rules.freeDownloadsPerPeriod ?? rules.freeQuotaLimit, 1)),
-      str(rules.freeDownloadPeriod ?? rules.freeQuotaPeriod ?? 'day', 32),
+      rules.subscriptionEnabled === true ? 1 : 0,
+      Math.max(0, Math.round(num(rules.guestFreeDownloadsLimit, 3))),
+      rules.loginRequiredAfterGuest !== false ? 1 : 0,
+      Math.max(0, Math.round(num(rules.freeDownloadsLimit ?? rules.freeDownloadsPerPeriod ?? rules.freeQuotaLimit, 3))),
+      str(rules.freePeriod ?? rules.freeDownloadPeriod ?? rules.freeQuotaPeriod ?? 'day', 32),
       safeJson(rules),
       now,
     ]
@@ -1769,6 +1817,40 @@ export async function syncFullSchemaToMysql(
   }
   rowCounts.ecommerce_entitlements = entEntries.length;
 
+
+
+  // 20b. download_quota_usage (preserve counts safely across container rebuilds)
+  const usageEntries = Object.entries(data.ecommerce.usage || {});
+  for (const [mKey, u] of usageEntries) {
+    if (!mKey || !u) continue;
+    await conn.execute(
+      `INSERT INTO download_quota_usage (member_key, is_guest, period_key, used_count, last_download_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         is_guest=VALUES(is_guest),
+         used_count=CASE
+           WHEN period_key = VALUES(period_key) THEN GREATEST(used_count, VALUES(used_count))
+           WHEN VALUES(last_download_at) >= last_download_at THEN VALUES(used_count)
+           ELSE used_count
+         END,
+         period_key=CASE
+           WHEN VALUES(last_download_at) >= last_download_at THEN VALUES(period_key)
+           ELSE period_key
+         END,
+         last_download_at=GREATEST(last_download_at, VALUES(last_download_at)),
+         updated_at=VALUES(updated_at);`,
+      [
+        str(mKey, 190),
+        mKey.startsWith('user:') ? 0 : 1,
+        str(u.periodKey || '', 32),
+        Math.max(0, Math.round(num(u.count, 0))),
+        Math.max(0, Math.round(num(u.lastDownloadAt, 0))),
+        now,
+      ]
+    );
+  }
+  rowCounts.download_quota_usage = usageEntries.length;
+
   // 21. error_logs (latest 100)
   const logs = (data.errorLogs || []).slice(0, 100);
   for (const lg of logs) {
@@ -1822,9 +1904,7 @@ export async function syncFullSchemaToMysql(
     const activeBkIds = bkListMysql.map((bk) => str(bk.id, 128));
     if (activeBkIds.length > 0) {
       const ph = activeBkIds.map(() => '?').join(',');
-      await conn.execute(`DELETE FROM backup_snapshots WHERE id NOT IN (${ph})`, activeBkIds);
-    } else {
-      await conn.execute(`DELETE FROM backup_snapshots`);
+      await conn.execute(`DELETE FROM backup_snapshots WHERE id NOT IN (${ph}) AND expires_at > 0 AND expires_at <= ?`, [...activeBkIds, now]);
     }
   }
   rowCounts.backup_snapshots = syncedBkMysql;
@@ -1939,36 +2019,56 @@ export async function syncFullSchemaToMysql(
   }
   rowCounts.analytics_events = clickRows.length;
 
-  // 26. vault_files (customer wallet files & encrypted/binary payloads)
-  await conn.execute(`DELETE FROM vault_files WHERE expires_at <= ?`, [now]);
+  // 26. vault_files (customer & guest 30-day attachments — strict deletion protection across GitHub updates)
+  const retentionCutoffMsMysql = now - 30 * 24 * 60 * 60 * 1000;
+  await conn.execute(
+    `DELETE FROM vault_files WHERE expires_at > 0 AND expires_at <= ? AND created_at <= ?`,
+    [now, retentionCutoffMsMysql]
+  );
   const vFiles = Array.isArray(data.vaultFiles) ? data.vaultFiles : [];
   let syncedVaultCount = 0;
   for (const vf of vFiles) {
-    if (!vf?.id || num(vf.expiresAt, 0) <= now) continue;
+    const min30Days = num(vf?.createdAt, now) + 30 * 24 * 60 * 60 * 1000;
+    const effectiveExpiresAt = Math.max(num(vf?.expiresAt, min30Days), min30Days);
+    if (!vf?.id || effectiveExpiresAt <= now) continue;
+    const ownerStr = str(vf.ownerId || '', 128);
+    const isGuestFile = Boolean(vf.isGuest) || ownerStr.startsWith('guest:');
+    const visitorIdStr = str(
+      vf.guestVisitorId || (ownerStr.startsWith('guest:') ? ownerStr.slice('guest:'.length) : ''),
+      128
+    );
     try {
       await conn.execute(
         `INSERT INTO vault_files (
-          id, owner_id, owner_email, original_name, safe_download_name, mime_type, size_bytes,
-          tool, created_at, expires_at, share_nonce, share_active, file_base64, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          id, owner_id, owner_email, is_guest, guest_visitor_id, original_name, safe_download_name, mime_type, size_bytes,
+          tool, created_at, expires_at, retention_days, delete_protected, share_nonce, share_active, file_base64, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON DUPLICATE KEY UPDATE
-          owner_id=VALUES(owner_id), owner_email=VALUES(owner_email), original_name=VALUES(original_name),
+          owner_id=VALUES(owner_id), owner_email=VALUES(owner_email),
+          is_guest=VALUES(is_guest),
+          guest_visitor_id=COALESCE(NULLIF(VALUES(guest_visitor_id), ''), guest_visitor_id),
+          original_name=VALUES(original_name),
           safe_download_name=VALUES(safe_download_name), mime_type=VALUES(mime_type), size_bytes=VALUES(size_bytes),
-          tool=VALUES(tool), expires_at=VALUES(expires_at), share_nonce=VALUES(share_nonce),
-          share_active=VALUES(share_active),
+          tool=VALUES(tool), expires_at=GREATEST(expires_at, VALUES(expires_at)),
+          retention_days=30, delete_protected=1,
+          share_nonce=VALUES(share_nonce), share_active=VALUES(share_active),
           file_base64=COALESCE(NULLIF(VALUES(file_base64), ''), file_base64),
           updated_at=VALUES(updated_at);`,
         [
           str(vf.id, 128),
-          str(vf.ownerId || '', 128),
+          ownerStr,
           str(vf.ownerEmail || '', 190),
+          isGuestFile ? 1 : 0,
+          visitorIdStr,
           str(vf.originalName || 'file', 255),
           str(vf.safeDownloadName || vf.originalName || 'file', 255),
           str(vf.mimeType || 'application/octet-stream', 128),
           Math.round(num(vf.size, 0)),
           str(vf.tool || 'wallet', 64),
           num(vf.createdAt, now),
-          num(vf.expiresAt, now),
+          effectiveExpiresAt,
+          30,
+          1,
           str(vf.shareNonce || '', 128),
           vf.shareActive ? 1 : 0,
           vf.fileBase64 ? String(vf.fileBase64) : '',
@@ -1978,15 +2078,6 @@ export async function syncFullSchemaToMysql(
       syncedVaultCount += 1;
     } catch (err) {
       console.warn('[DB Sync] Skipping oversized/unwritable vault_file row:', vf.id, err instanceof Error ? err.message : err);
-    }
-  }
-  if (data.vaultSyncComplete) {
-    const activeIds = vFiles.filter((vf) => vf?.id && num(vf.expiresAt, 0) > now).map((vf) => str(vf.id, 128));
-    if (activeIds.length > 0) {
-      const ph = activeIds.map(() => '?').join(',');
-      await conn.execute(`DELETE FROM vault_files WHERE id NOT IN (${ph})`, activeIds);
-    } else {
-      await conn.execute(`DELETE FROM vault_files`);
     }
   }
   rowCounts.vault_files = syncedVaultCount;
@@ -2052,16 +2143,19 @@ export async function syncFullSchemaToMysql(
   let syncedAttCount = 0;
   for (const att of fAtts) {
     if (!att?.id) continue;
+    const attCreated = num(att.createdAt, now);
+    const attExpires = Math.max(num(att.expiresAt, attCreated + 30 * 24 * 60 * 60 * 1000), attCreated + 30 * 24 * 60 * 60 * 1000);
     try {
       await conn.execute(
         `INSERT INTO forum_attachments (
           id, ticket_id, reply_id, original_name, stored_file_name, mime_type, size_bytes,
-          sha256, scan_status, is_image, file_base64, created_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+          sha256, scan_status, is_image, file_base64, created_at, expires_at, retention_days, delete_protected
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON DUPLICATE KEY UPDATE
           ticket_id=VALUES(ticket_id), reply_id=VALUES(reply_id), original_name=VALUES(original_name),
           stored_file_name=VALUES(stored_file_name), mime_type=VALUES(mime_type), size_bytes=VALUES(size_bytes),
           sha256=VALUES(sha256), scan_status=VALUES(scan_status), is_image=VALUES(is_image),
+          expires_at=GREATEST(expires_at, VALUES(expires_at)), retention_days=30, delete_protected=1,
           file_base64=COALESCE(NULLIF(VALUES(file_base64), ''), file_base64);`,
         [
           str(att.id, 128),
@@ -2075,7 +2169,10 @@ export async function syncFullSchemaToMysql(
           str(att.scanStatus || 'clean', 32),
           att.isImage ? 1 : 0,
           att.base64Data ? String(att.base64Data) : '',
-          num(att.createdAt, now),
+          attCreated,
+          attExpires,
+          30,
+          1,
         ]
       );
       syncedAttCount += 1;
@@ -2264,9 +2361,11 @@ export async function syncFullSchemaToPostgres(
     );`,
     `CREATE TABLE IF NOT EXISTS vault_files (
       id TEXT PRIMARY KEY, owner_id TEXT NOT NULL DEFAULT '', owner_email TEXT NOT NULL DEFAULT '',
+      is_guest BOOLEAN NOT NULL DEFAULT FALSE, guest_visitor_id TEXT NOT NULL DEFAULT '',
       original_name TEXT NOT NULL DEFAULT '', safe_download_name TEXT NOT NULL DEFAULT '',
       mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', size_bytes BIGINT NOT NULL DEFAULT 0,
       tool TEXT NOT NULL DEFAULT 'wallet', created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+      retention_days INT NOT NULL DEFAULT 30, delete_protected BOOLEAN NOT NULL DEFAULT TRUE,
       share_nonce TEXT NOT NULL DEFAULT '', share_active BOOLEAN NOT NULL DEFAULT FALSE,
       file_base64 TEXT, updated_at BIGINT NOT NULL
     );`,
@@ -2287,7 +2386,8 @@ export async function syncFullSchemaToPostgres(
       original_name TEXT NOT NULL DEFAULT '', stored_file_name TEXT NOT NULL DEFAULT '',
       mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', size_bytes BIGINT NOT NULL DEFAULT 0,
       sha256 TEXT NOT NULL DEFAULT '', scan_status TEXT NOT NULL DEFAULT 'clean',
-      is_image BOOLEAN NOT NULL DEFAULT FALSE, file_base64 TEXT, created_at BIGINT NOT NULL
+      is_image BOOLEAN NOT NULL DEFAULT FALSE, file_base64 TEXT, created_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL DEFAULT 0, retention_days INT NOT NULL DEFAULT 30, delete_protected BOOLEAN NOT NULL DEFAULT TRUE
     );`,
     `CREATE TABLE IF NOT EXISTS contact_submissions (
       id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '',
@@ -2304,7 +2404,9 @@ export async function syncFullSchemaToPostgres(
     `CREATE TABLE IF NOT EXISTS ecommerce_rules (
       id TEXT PRIMARY KEY, currency_code TEXT NOT NULL DEFAULT 'USD', currency_symbol TEXT NOT NULL DEFAULT '$',
       one_time_unlock_price DOUBLE PRECISION NOT NULL DEFAULT 0, high_compression_price DOUBLE PRECISION NOT NULL DEFAULT 0,
-      free_quota_limit INT NOT NULL DEFAULT 1, free_quota_period TEXT NOT NULL DEFAULT 'day', rules_json TEXT NOT NULL, updated_at BIGINT NOT NULL
+      subscription_enabled BOOLEAN NOT NULL DEFAULT FALSE, guest_free_limit INT NOT NULL DEFAULT 3,
+      login_required_after_guest BOOLEAN NOT NULL DEFAULT TRUE,
+      free_quota_limit INT NOT NULL DEFAULT 3, free_quota_period TEXT NOT NULL DEFAULT 'day', rules_json TEXT NOT NULL, updated_at BIGINT NOT NULL
     );`,
     `CREATE TABLE IF NOT EXISTS ecommerce_plans (
       id TEXT PRIMARY KEY, slug TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', price DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -2330,6 +2432,10 @@ export async function syncFullSchemaToPostgres(
     `CREATE TABLE IF NOT EXISTS ecommerce_entitlements (
       member_key TEXT PRIMARY KEY, email TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', plan_id TEXT NOT NULL DEFAULT '',
       credits INT NOT NULL DEFAULT 0, single_unlocks INT NOT NULL DEFAULT 0, expires_at BIGINT, data_json TEXT NOT NULL, updated_at BIGINT NOT NULL
+    );`,
+    `CREATE TABLE IF NOT EXISTS download_quota_usage (
+      member_key TEXT PRIMARY KEY, is_guest BOOLEAN NOT NULL DEFAULT TRUE, period_key TEXT NOT NULL DEFAULT '',
+      used_count INT NOT NULL DEFAULT 0, last_download_at BIGINT NOT NULL DEFAULT 0, updated_at BIGINT NOT NULL
     );`,
     `CREATE TABLE IF NOT EXISTS error_logs (
       id TEXT PRIMARY KEY, level TEXT NOT NULL DEFAULT 'error', source TEXT NOT NULL DEFAULT 'server',
@@ -2424,6 +2530,16 @@ export async function syncFullSchemaToPostgres(
     `ALTER TABLE backup_failover_settings ADD COLUMN IF NOT EXISTS last_auto_backup_at BIGINT;`,
     `ALTER TABLE backup_failover_settings ADD COLUMN IF NOT EXISTS health_json TEXT;`,
     `ALTER TABLE backup_failover_settings ADD COLUMN IF NOT EXISTS events_json TEXT;`,
+    `ALTER TABLE ecommerce_rules ADD COLUMN IF NOT EXISTS subscription_enabled BOOLEAN NOT NULL DEFAULT FALSE;`,
+    `ALTER TABLE ecommerce_rules ADD COLUMN IF NOT EXISTS guest_free_limit INT NOT NULL DEFAULT 3;`,
+    `ALTER TABLE ecommerce_rules ADD COLUMN IF NOT EXISTS login_required_after_guest BOOLEAN NOT NULL DEFAULT TRUE;`,
+    `ALTER TABLE vault_files ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;`,
+    `ALTER TABLE vault_files ADD COLUMN IF NOT EXISTS guest_visitor_id TEXT NOT NULL DEFAULT '';`,
+    `ALTER TABLE vault_files ADD COLUMN IF NOT EXISTS retention_days INT NOT NULL DEFAULT 30;`,
+    `ALTER TABLE vault_files ADD COLUMN IF NOT EXISTS delete_protected BOOLEAN NOT NULL DEFAULT TRUE;`,
+    `ALTER TABLE forum_attachments ADD COLUMN IF NOT EXISTS expires_at BIGINT NOT NULL DEFAULT 0;`,
+    `ALTER TABLE forum_attachments ADD COLUMN IF NOT EXISTS retention_days INT NOT NULL DEFAULT 30;`,
+    `ALTER TABLE forum_attachments ADD COLUMN IF NOT EXISTS delete_protected BOOLEAN NOT NULL DEFAULT TRUE;`,
   ];
   for (const stmt of pgAlterStatements) {
     try {
@@ -2862,16 +2978,31 @@ export async function syncFullSchemaToPostgres(
   const rules = data.ecommerce.rules || {};
   const defaultCode = str(rules.currencyCode || 'USD', 12).toUpperCase();
   await client.query(
-    `INSERT INTO ecommerce_rules (id, currency_code, currency_symbol, one_time_unlock_price, high_compression_price, free_quota_limit, free_quota_period, rules_json, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-     ON CONFLICT (id) DO UPDATE SET currency_code=EXCLUDED.currency_code, currency_symbol=EXCLUDED.currency_symbol,
-       one_time_unlock_price=EXCLUDED.one_time_unlock_price, high_compression_price=EXCLUDED.high_compression_price,
-       free_quota_limit=EXCLUDED.free_quota_limit, free_quota_period=EXCLUDED.free_quota_period,
-       rules_json=EXCLUDED.rules_json, updated_at=EXCLUDED.updated_at;`,
+    `INSERT INTO ecommerce_rules (
+      id, currency_code, currency_symbol, one_time_unlock_price, high_compression_price,
+      subscription_enabled, guest_free_limit, login_required_after_guest,
+      free_quota_limit, free_quota_period, rules_json, updated_at
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+    ON CONFLICT (id) DO UPDATE SET
+      currency_code=EXCLUDED.currency_code, currency_symbol=EXCLUDED.currency_symbol,
+      one_time_unlock_price=EXCLUDED.one_time_unlock_price, high_compression_price=EXCLUDED.high_compression_price,
+      subscription_enabled=EXCLUDED.subscription_enabled, guest_free_limit=EXCLUDED.guest_free_limit,
+      login_required_after_guest=EXCLUDED.login_required_after_guest,
+      free_quota_limit=EXCLUDED.free_quota_limit, free_quota_period=EXCLUDED.free_quota_period,
+      rules_json=EXCLUDED.rules_json, updated_at=EXCLUDED.updated_at;`,
     [
-      'primary', defaultCode, str(rules.currencySymbol || '$', 12), num(rules.oneTimeUnlockPrice, 0),
-      num(rules.highCompressionPrice, 0), Math.round(num(rules.freeDownloadsPerPeriod ?? rules.freeQuotaLimit, 1)),
-      str(rules.freeDownloadPeriod ?? rules.freeQuotaPeriod ?? 'day', 32), safeJson(rules), now,
+      'primary',
+      defaultCode,
+      str(rules.currencySymbol || '$', 12),
+      num(rules.oneTimeUnlockPrice, 0),
+      num(rules.highCompressionPrice, 0),
+      rules.subscriptionEnabled === true,
+      Math.max(0, Math.round(num(rules.guestFreeDownloadsLimit, 3))),
+      rules.loginRequiredAfterGuest !== false,
+      Math.max(0, Math.round(num(rules.freeDownloadsLimit ?? rules.freeDownloadsPerPeriod ?? rules.freeQuotaLimit, 3))),
+      str(rules.freePeriod ?? rules.freeDownloadPeriod ?? rules.freeQuotaPeriod ?? 'day', 32),
+      safeJson(rules),
+      now,
     ]
   );
   rowCounts.ecommerce_rules = 1;
@@ -2998,9 +3129,7 @@ export async function syncFullSchemaToPostgres(
     const activeBkIdsPg = bkListPg.map((bk) => str(bk.id, 128));
     if (activeBkIdsPg.length > 0) {
       const ph = activeBkIdsPg.map((_, i) => `$${i + 1}`).join(',');
-      await client.query(`DELETE FROM backup_snapshots WHERE id NOT IN (${ph})`, activeBkIdsPg);
-    } else {
-      await client.query(`DELETE FROM backup_snapshots`);
+      await client.query(`DELETE FROM backup_snapshots WHERE id NOT IN (${ph}) AND expires_at > 0 AND expires_at <= $${activeBkIdsPg.length + 1}`, [...activeBkIdsPg, now]);
     }
   }
   rowCounts.backup_snapshots = syncedBkPg;
@@ -3094,44 +3223,52 @@ export async function syncFullSchemaToPostgres(
   }
   rowCounts.analytics_events = clickRowsPg.length;
 
-  // 26. vault_files
-  await client.query(`DELETE FROM vault_files WHERE expires_at <= $1`, [now]);
+  // 26. vault_files (30-day retention & deletion protection across GitHub updates)
+  const retentionCutoffMsPg = now - 30 * 24 * 60 * 60 * 1000;
+  await client.query(
+    `DELETE FROM vault_files WHERE expires_at > 0 AND expires_at <= $1 AND created_at <= $2`,
+    [now, retentionCutoffMsPg]
+  );
   const vFilesPg = Array.isArray(data.vaultFiles) ? data.vaultFiles : [];
   let syncedVaultPg = 0;
   for (const vf of vFilesPg) {
-    if (!vf?.id || num(vf.expiresAt, 0) <= now) continue;
+    const min30Days = num(vf?.createdAt, now) + 30 * 24 * 60 * 60 * 1000;
+    const effectiveExpiresAt = Math.max(num(vf?.expiresAt, min30Days), min30Days);
+    if (!vf?.id || effectiveExpiresAt <= now) continue;
+    const ownerStr = str(vf.ownerId || '', 128);
+    const isGuestFile = Boolean(vf.isGuest) || ownerStr.startsWith('guest:');
+    const visitorIdStr = str(
+      vf.guestVisitorId || (ownerStr.startsWith('guest:') ? ownerStr.slice('guest:'.length) : ''),
+      128
+    );
     try {
       await client.query(
         `INSERT INTO vault_files (
-          id, owner_id, owner_email, original_name, safe_download_name, mime_type, size_bytes,
-          tool, created_at, expires_at, share_nonce, share_active, file_base64, updated_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          id, owner_id, owner_email, is_guest, guest_visitor_id, original_name, safe_download_name, mime_type, size_bytes,
+          tool, created_at, expires_at, retention_days, delete_protected, share_nonce, share_active, file_base64, updated_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
         ON CONFLICT (id) DO UPDATE SET
-          owner_id=EXCLUDED.owner_id, owner_email=EXCLUDED.owner_email, original_name=EXCLUDED.original_name,
+          owner_id=EXCLUDED.owner_id, owner_email=EXCLUDED.owner_email,
+          is_guest=EXCLUDED.is_guest,
+          guest_visitor_id=COALESCE(NULLIF(EXCLUDED.guest_visitor_id, ''), vault_files.guest_visitor_id),
+          original_name=EXCLUDED.original_name,
           safe_download_name=EXCLUDED.safe_download_name, mime_type=EXCLUDED.mime_type, size_bytes=EXCLUDED.size_bytes,
-          tool=EXCLUDED.tool, expires_at=EXCLUDED.expires_at, share_nonce=EXCLUDED.share_nonce,
-          share_active=EXCLUDED.share_active,
+          tool=EXCLUDED.tool, expires_at=GREATEST(vault_files.expires_at, EXCLUDED.expires_at),
+          retention_days=30, delete_protected=TRUE,
+          share_nonce=EXCLUDED.share_nonce, share_active=EXCLUDED.share_active,
           file_base64=COALESCE(NULLIF(EXCLUDED.file_base64, ''), vault_files.file_base64),
           updated_at=EXCLUDED.updated_at;`,
         [
-          str(vf.id, 128), str(vf.ownerId || '', 128), str(vf.ownerEmail || '', 190),
+          str(vf.id, 128), ownerStr, str(vf.ownerEmail || '', 190), isGuestFile, visitorIdStr,
           str(vf.originalName || 'file', 255), str(vf.safeDownloadName || vf.originalName || 'file', 255),
           str(vf.mimeType || 'application/octet-stream', 128), Math.round(num(vf.size, 0)),
-          str(vf.tool || 'wallet', 64), num(vf.createdAt, now), num(vf.expiresAt, now),
+          str(vf.tool || 'wallet', 64), num(vf.createdAt, now), effectiveExpiresAt, 30, true,
           str(vf.shareNonce || '', 128), Boolean(vf.shareActive), vf.fileBase64 ? String(vf.fileBase64) : '', now,
         ]
       );
       syncedVaultPg += 1;
     } catch (err) {
       console.warn('[PG Sync] Skipping oversized/unwritable vault_file row:', vf.id, err instanceof Error ? err.message : err);
-    }
-  }
-  if (data.vaultSyncComplete) {
-    const activeIds = vFilesPg.filter((vf) => vf?.id && num(vf.expiresAt, 0) > now).map((vf) => str(vf.id, 128));
-    if (activeIds.length > 0) {
-      await client.query(`DELETE FROM vault_files WHERE NOT (id = ANY($1::text[]))`, [activeIds]);
-    } else {
-      await client.query(`DELETE FROM vault_files`);
     }
   }
   rowCounts.vault_files = syncedVaultPg;
@@ -3179,22 +3316,25 @@ export async function syncFullSchemaToPostgres(
   let syncedAttPg = 0;
   for (const att of fAttsPg) {
     if (!att?.id) continue;
+    const attCreated = num(att.createdAt, now);
+    const attExpires = Math.max(num(att.expiresAt, attCreated + 30 * 24 * 60 * 60 * 1000), attCreated + 30 * 24 * 60 * 60 * 1000);
     try {
       await client.query(
         `INSERT INTO forum_attachments (
           id, ticket_id, reply_id, original_name, stored_file_name, mime_type, size_bytes,
-          sha256, scan_status, is_image, file_base64, created_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          sha256, scan_status, is_image, file_base64, created_at, expires_at, retention_days, delete_protected
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
         ON CONFLICT (id) DO UPDATE SET
           ticket_id=EXCLUDED.ticket_id, reply_id=EXCLUDED.reply_id, original_name=EXCLUDED.original_name,
           stored_file_name=EXCLUDED.stored_file_name, mime_type=EXCLUDED.mime_type, size_bytes=EXCLUDED.size_bytes,
           sha256=EXCLUDED.sha256, scan_status=EXCLUDED.scan_status, is_image=EXCLUDED.is_image,
+          expires_at=GREATEST(forum_attachments.expires_at, EXCLUDED.expires_at), retention_days=30, delete_protected=TRUE,
           file_base64=COALESCE(NULLIF(EXCLUDED.file_base64, ''), forum_attachments.file_base64);`,
         [
           str(att.id, 128), str(att.ticketId || '', 128), str(att.replyId || '', 128), str(att.name || 'attachment', 255),
           str(att.storedFileName || '', 255), str(att.mimeType || 'application/octet-stream', 128), Math.round(num(att.size, 0)),
           str(att.sha256 || '', 128), str(att.scanStatus || 'clean', 32), Boolean(att.isImage),
-          att.base64Data ? String(att.base64Data) : '', num(att.createdAt, now),
+          att.base64Data ? String(att.base64Data) : '', attCreated, attExpires, 30, true,
         ]
       );
       syncedAttPg += 1;
@@ -3250,6 +3390,8 @@ export interface LoadedFullDbState {
     id: string;
     ownerId: string;
     ownerEmail?: string;
+    isGuest?: boolean;
+    guestVisitorId?: string;
     originalName: string;
     safeDownloadName: string;
     mimeType: string;
@@ -3257,6 +3399,7 @@ export interface LoadedFullDbState {
     tool: string;
     createdAt: number;
     expiresAt: number;
+    deleteProtected?: boolean;
     shareNonce: string;
     shareActive: boolean;
     fileBase64?: string;
@@ -3277,6 +3420,8 @@ export interface LoadedFullDbState {
       isImage: boolean;
       base64Data?: string;
       createdAt: number;
+      expiresAt?: number;
+      deleteProtected?: boolean;
     }>;
     contactSubmissions?: Array<Record<string, any>>;
   };
@@ -3318,6 +3463,7 @@ export interface LoadedFullDbState {
     currencies?: Array<Record<string, any>>;
     orders?: Array<Record<string, any>>;
     entitlements?: Record<string, any>;
+    usage?: Record<string, { periodKey: string; count: number; lastDownloadAt?: number }>;
     maxUpdatedAt: number;
   };
   backupSnapshots?: Array<{
@@ -3801,7 +3947,10 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
 
   try {
     const [rows] = (await conn.execute(
-      `SELECT currency_code, currency_symbol, rules_json, updated_at FROM ecommerce_rules WHERE id = ? LIMIT 1`,
+      `SELECT currency_code, currency_symbol, one_time_unlock_price, high_compression_price,
+              subscription_enabled, guest_free_limit, login_required_after_guest,
+              free_quota_limit, free_quota_period, rules_json, updated_at
+       FROM ecommerce_rules WHERE id = ? LIMIT 1`,
       ['primary']
     )) as any;
     const row = Array.isArray(rows) ? rows[0] : null;
@@ -3811,6 +3960,19 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
         ...parsed,
         currencyCode: String(row.currency_code || parsed.currencyCode || 'USD').toUpperCase(),
         currencySymbol: String(row.currency_symbol || parsed.currencySymbol || '$'),
+        oneTimeUnlockPrice: row.one_time_unlock_price != null ? num(row.one_time_unlock_price, 0) : parsed.oneTimeUnlockPrice,
+        highCompressionPrice: row.high_compression_price != null ? num(row.high_compression_price, 0) : parsed.highCompressionPrice,
+        subscriptionEnabled:
+          row.subscription_enabled != null ? parseBool(row.subscription_enabled) : Boolean(parsed.subscriptionEnabled),
+        guestFreeDownloadsLimit:
+          row.guest_free_limit != null ? Math.max(0, Math.round(num(row.guest_free_limit, 3))) : parsed.guestFreeDownloadsLimit,
+        loginRequiredAfterGuest:
+          row.login_required_after_guest != null
+            ? parseBool(row.login_required_after_guest)
+            : parsed.loginRequiredAfterGuest !== false,
+        freeDownloadsLimit:
+          row.free_quota_limit != null ? Math.max(0, Math.round(num(row.free_quota_limit, 3))) : parsed.freeDownloadsLimit,
+        freePeriod: String(row.free_quota_period || parsed.freePeriod || 'day'),
       };
       eco.rulesUpdatedAt = num(row.updated_at, 0);
       eco.maxUpdatedAt = Math.max(eco.maxUpdatedAt, eco.rulesUpdatedAt);
@@ -3933,6 +4095,32 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
   } catch {
     // skip
   }
+
+  try {
+    const [rows] = (await conn.execute(
+      `SELECT member_key, period_key, used_count, last_download_at, updated_at FROM download_quota_usage`
+    )) as any;
+    if (Array.isArray(rows) && rows.length > 0) {
+      const usageMap: Record<string, { periodKey: string; count: number; lastDownloadAt?: number }> = {};
+      for (const r of rows) {
+        if (!r?.member_key) continue;
+        usageMap[String(r.member_key)] = {
+          periodKey: String(r.period_key || ''),
+          count: Math.max(0, Math.round(num(r.used_count, 0))),
+          lastDownloadAt: Math.max(0, Math.round(num(r.last_download_at, 0))),
+        };
+        eco.maxUpdatedAt = Math.max(eco.maxUpdatedAt, num(r.updated_at, 0));
+      }
+      if (Object.keys(usageMap).length > 0) {
+        eco.usage = usageMap;
+        ecoHasRows = true;
+      }
+    }
+  } catch {
+    // skip
+  }
+
+
 
   if (ecoHasRows) {
     out.ecommerce = eco;
@@ -4091,7 +4279,7 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
     // table may not exist yet
   }
 
-  // Dedicated vault_files (active non-expired files)
+  // Dedicated vault_files (active non-expired files, guest + logged-in)
   try {
     const [rows] = (await conn.execute(`SELECT * FROM vault_files WHERE expires_at > ?`, [Date.now()])) as any;
     if (Array.isArray(rows) && rows.length > 0) {
@@ -4099,13 +4287,16 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
         id: String(r.id),
         ownerId: String(r.owner_id || ''),
         ownerEmail: String(r.owner_email || ''),
+        isGuest: parseBool(r.is_guest) || String(r.owner_id || '').startsWith('guest:'),
+        guestVisitorId: String(r.guest_visitor_id || ''),
         originalName: String(r.original_name || 'file'),
         safeDownloadName: String(r.safe_download_name || r.original_name || 'file'),
         mimeType: String(r.mime_type || 'application/octet-stream'),
         size: Math.round(num(r.size_bytes, 0)),
         tool: String(r.tool || 'wallet'),
         createdAt: num(r.created_at, 0),
-        expiresAt: num(r.expires_at, 0),
+        expiresAt: Math.max(num(r.expires_at, 0), num(r.created_at, 0) + 30 * 24 * 60 * 60 * 1000),
+        deleteProtected: r.delete_protected != null ? parseBool(r.delete_protected) : true,
         shareNonce: String(r.share_nonce || ''),
         shareActive: parseBool(r.share_active),
         fileBase64: r.file_base64 ? String(r.file_base64) : undefined,
@@ -4148,20 +4339,25 @@ export async function loadFullStateFromMysql(conn: mysql.Connection): Promise<Lo
   try {
     const [rows] = (await conn.execute(`SELECT * FROM forum_attachments`)) as any;
     if (Array.isArray(rows) && rows.length > 0) {
-      forumState.attachments = rows.map((r: any) => ({
-        id: String(r.id),
-        ticketId: String(r.ticket_id || ''),
-        replyId: String(r.reply_id || ''),
-        name: String(r.original_name || 'attachment'),
-        storedFileName: String(r.stored_file_name || ''),
-        mimeType: String(r.mime_type || 'application/octet-stream'),
-        size: Math.round(num(r.size_bytes, 0)),
-        sha256: String(r.sha256 || ''),
-        scanStatus: String(r.scan_status || 'clean'),
-        isImage: parseBool(r.is_image),
-        base64Data: r.file_base64 ? String(r.file_base64) : undefined,
-        createdAt: num(r.created_at, 0),
-      }));
+      forumState.attachments = rows.map((r: any) => {
+        const created = num(r.created_at, 0);
+        return {
+          id: String(r.id),
+          ticketId: String(r.ticket_id || ''),
+          replyId: String(r.reply_id || ''),
+          name: String(r.original_name || 'attachment'),
+          storedFileName: String(r.stored_file_name || ''),
+          mimeType: String(r.mime_type || 'application/octet-stream'),
+          size: Math.round(num(r.size_bytes, 0)),
+          sha256: String(r.sha256 || ''),
+          scanStatus: String(r.scan_status || 'clean'),
+          isImage: parseBool(r.is_image),
+          base64Data: r.file_base64 ? String(r.file_base64) : undefined,
+          createdAt: created,
+          expiresAt: num(r.expires_at, created + 30 * 24 * 60 * 60 * 1000),
+          deleteProtected: r.delete_protected != null ? parseBool(r.delete_protected) : true,
+        };
+      });
       hasForumData = true;
     }
   } catch {
@@ -4606,7 +4802,10 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
 
   try {
     const r = await client.query(
-      `SELECT currency_code, currency_symbol, rules_json, updated_at FROM ecommerce_rules WHERE id = $1 LIMIT 1`,
+      `SELECT currency_code, currency_symbol, one_time_unlock_price, high_compression_price,
+              subscription_enabled, guest_free_limit, login_required_after_guest,
+              free_quota_limit, free_quota_period, rules_json, updated_at
+       FROM ecommerce_rules WHERE id = $1 LIMIT 1`,
       ['primary']
     );
     const row = r.rows[0];
@@ -4616,6 +4815,19 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
         ...parsed,
         currencyCode: String(row.currency_code || parsed.currencyCode || 'USD').toUpperCase(),
         currencySymbol: String(row.currency_symbol || parsed.currencySymbol || '$'),
+        oneTimeUnlockPrice: row.one_time_unlock_price != null ? num(row.one_time_unlock_price, 0) : parsed.oneTimeUnlockPrice,
+        highCompressionPrice: row.high_compression_price != null ? num(row.high_compression_price, 0) : parsed.highCompressionPrice,
+        subscriptionEnabled:
+          row.subscription_enabled != null ? parseBool(row.subscription_enabled) : Boolean(parsed.subscriptionEnabled),
+        guestFreeDownloadsLimit:
+          row.guest_free_limit != null ? Math.max(0, Math.round(num(row.guest_free_limit, 3))) : parsed.guestFreeDownloadsLimit,
+        loginRequiredAfterGuest:
+          row.login_required_after_guest != null
+            ? parseBool(row.login_required_after_guest)
+            : parsed.loginRequiredAfterGuest !== false,
+        freeDownloadsLimit:
+          row.free_quota_limit != null ? Math.max(0, Math.round(num(row.free_quota_limit, 3))) : parsed.freeDownloadsLimit,
+        freePeriod: String(row.free_quota_period || parsed.freePeriod || 'day'),
       };
       eco.rulesUpdatedAt = num(row.updated_at, 0);
       eco.maxUpdatedAt = Math.max(eco.maxUpdatedAt, eco.rulesUpdatedAt);
@@ -4900,13 +5112,16 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
         id: String(row.id),
         ownerId: String(row.owner_id || ''),
         ownerEmail: String(row.owner_email || ''),
+        isGuest: parseBool(row.is_guest) || String(row.owner_id || '').startsWith('guest:'),
+        guestVisitorId: String(row.guest_visitor_id || ''),
         originalName: String(row.original_name || 'file'),
         safeDownloadName: String(row.safe_download_name || row.original_name || 'file'),
         mimeType: String(row.mime_type || 'application/octet-stream'),
         size: Math.round(num(row.size_bytes, 0)),
         tool: String(row.tool || 'wallet'),
         createdAt: num(row.created_at, 0),
-        expiresAt: num(row.expires_at, 0),
+        expiresAt: Math.max(num(row.expires_at, 0), num(row.created_at, 0) + 30 * 24 * 60 * 60 * 1000),
+        deleteProtected: row.delete_protected != null ? parseBool(row.delete_protected) : true,
         shareNonce: String(row.share_nonce || ''),
         shareActive: parseBool(row.share_active),
         fileBase64: row.file_base64 ? String(row.file_base64) : undefined,
@@ -4949,20 +5164,25 @@ export async function loadFullStateFromPostgres(client: pg.Client): Promise<Load
   try {
     const r = await client.query(`SELECT * FROM forum_attachments`);
     if (r.rows.length > 0) {
-      forumStatePg.attachments = r.rows.map((row: any) => ({
-        id: String(row.id),
-        ticketId: String(row.ticket_id || ''),
-        replyId: String(row.reply_id || ''),
-        name: String(row.original_name || 'attachment'),
-        storedFileName: String(row.stored_file_name || ''),
-        mimeType: String(row.mime_type || 'application/octet-stream'),
-        size: Math.round(num(row.size_bytes, 0)),
-        sha256: String(row.sha256 || ''),
-        scanStatus: String(row.scan_status || 'clean'),
-        isImage: parseBool(row.is_image),
-        base64Data: row.file_base64 ? String(row.file_base64) : undefined,
-        createdAt: num(row.created_at, 0),
-      }));
+      forumStatePg.attachments = r.rows.map((row: any) => {
+        const created = num(row.created_at, 0);
+        return {
+          id: String(row.id),
+          ticketId: String(row.ticket_id || ''),
+          replyId: String(row.reply_id || ''),
+          name: String(row.original_name || 'attachment'),
+          storedFileName: String(row.stored_file_name || ''),
+          mimeType: String(row.mime_type || 'application/octet-stream'),
+          size: Math.round(num(row.size_bytes, 0)),
+          sha256: String(row.sha256 || ''),
+          scanStatus: String(row.scan_status || 'clean'),
+          isImage: parseBool(row.is_image),
+          base64Data: row.file_base64 ? String(row.file_base64) : undefined,
+          createdAt: created,
+          expiresAt: num(row.expires_at, created + 30 * 24 * 60 * 60 * 1000),
+          deleteProtected: row.delete_protected != null ? parseBool(row.delete_protected) : true,
+        };
+      });
       hasForumPg = true;
     }
   } catch {

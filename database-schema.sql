@@ -283,14 +283,17 @@ CREATE TABLE IF NOT EXISTS cms_items (
   updated_at BIGINT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 15. E-commerce rules & default currency
+-- 15. E-commerce rules, download limits, subscription activation toggle & default currency
 CREATE TABLE IF NOT EXISTS ecommerce_rules (
   id VARCHAR(32) NOT NULL PRIMARY KEY,
   currency_code VARCHAR(12) NOT NULL DEFAULT 'USD',
   currency_symbol VARCHAR(12) NOT NULL DEFAULT '$',
   one_time_unlock_price DOUBLE NOT NULL DEFAULT 0,
   high_compression_price DOUBLE NOT NULL DEFAULT 0,
-  free_quota_limit INT NOT NULL DEFAULT 1,
+  subscription_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  guest_free_limit INT NOT NULL DEFAULT 3,
+  login_required_after_guest TINYINT(1) NOT NULL DEFAULT 1,
+  free_quota_limit INT NOT NULL DEFAULT 3,
   free_quota_period VARCHAR(32) NOT NULL DEFAULT 'day',
   rules_json LONGTEXT NOT NULL,
   updated_at BIGINT NOT NULL
@@ -366,6 +369,16 @@ CREATE TABLE IF NOT EXISTS ecommerce_entitlements (
   updated_at BIGINT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 20b. Download quota usage counters (persisted across restarts & GitHub updates)
+CREATE TABLE IF NOT EXISTS download_quota_usage (
+  member_key VARCHAR(190) NOT NULL PRIMARY KEY,
+  is_guest TINYINT(1) NOT NULL DEFAULT 1,
+  period_key VARCHAR(32) NOT NULL DEFAULT '',
+  used_count INT NOT NULL DEFAULT 0,
+  last_download_at BIGINT NOT NULL DEFAULT 0,
+  updated_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- 21. System error logs (latest 100)
 CREATE TABLE IF NOT EXISTS error_logs (
   id VARCHAR(128) NOT NULL PRIMARY KEY,
@@ -438,9 +451,72 @@ CREATE TABLE IF NOT EXISTS admin_settings (
   updated_at BIGINT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 27. Guest & logged-in customer Vault attachments (30-day retention + deletion protection across GitHub updates)
+CREATE TABLE IF NOT EXISTS vault_files (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  owner_id VARCHAR(128) NOT NULL DEFAULT '',
+  owner_email VARCHAR(190) NOT NULL DEFAULT '',
+  is_guest TINYINT(1) NOT NULL DEFAULT 0,
+  guest_visitor_id VARCHAR(128) NOT NULL DEFAULT '',
+  original_name VARCHAR(255) NOT NULL DEFAULT '',
+  safe_download_name VARCHAR(255) NOT NULL DEFAULT '',
+  mime_type VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+  size_bytes BIGINT NOT NULL DEFAULT 0,
+  tool VARCHAR(64) NOT NULL DEFAULT 'wallet',
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  retention_days INT NOT NULL DEFAULT 30,
+  delete_protected TINYINT(1) NOT NULL DEFAULT 1,
+  share_nonce VARCHAR(128) NOT NULL DEFAULT '',
+  share_active TINYINT(1) NOT NULL DEFAULT 0,
+  file_base64 LONGTEXT NULL,
+  updated_at BIGINT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 28. Support forum attachments (30-day retention + deletion protection across GitHub updates)
+CREATE TABLE IF NOT EXISTS forum_attachments (
+  id VARCHAR(128) NOT NULL PRIMARY KEY,
+  ticket_id VARCHAR(128) NOT NULL DEFAULT '',
+  reply_id VARCHAR(128) NOT NULL DEFAULT '',
+  original_name VARCHAR(255) NOT NULL DEFAULT '',
+  stored_file_name VARCHAR(255) NOT NULL DEFAULT '',
+  mime_type VARCHAR(128) NOT NULL DEFAULT 'application/octet-stream',
+  size_bytes BIGINT NOT NULL DEFAULT 0,
+  sha256 VARCHAR(128) NOT NULL DEFAULT '',
+  scan_status VARCHAR(32) NOT NULL DEFAULT 'clean',
+  is_image TINYINT(1) NOT NULL DEFAULT 0,
+  file_base64 LONGTEXT NULL,
+  created_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL DEFAULT 0,
+  retention_days INT NOT NULL DEFAULT 30,
+  delete_protected TINYINT(1) NOT NULL DEFAULT 1
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- =====================================================================
 -- Ready-to-Run Inspection & Update Queries (uncomment to run)
 -- =====================================================================
+
+-- View download limits, guest quota, login requirement & subscription toggle (0 = unticked/paused, 1 = active):
+-- SELECT subscription_enabled, guest_free_limit, login_required_after_guest, free_quota_limit, free_quota_period, updated_at FROM ecommerce_rules WHERE id = 'primary';
+
+-- Change guest free download limit and logged-in free download limit directly in SQL (example: 5 guest + 5 member):
+-- UPDATE ecommerce_rules SET guest_free_limit = 5, free_quota_limit = 5, updated_at = UNIX_TIMESTAMP() * 1000 WHERE id = 'primary';
+
+-- Activate or pause subscriptions directly in SQL (1 = active after guest + member free quota, 0 = unticked):
+-- UPDATE ecommerce_rules SET subscription_enabled = 1, updated_at = UNIX_TIMESTAMP() * 1000 WHERE id = 'primary';
+
+-- View live guest & member download quota counters:
+-- SELECT member_key, is_guest, period_key, used_count, last_download_at FROM download_quota_usage ORDER BY last_download_at DESC LIMIT 100;
+
+-- View protected 30-day Vault attachments (both guest and logged-in users):
+-- SELECT id, owner_id, owner_email, is_guest, original_name, tool, size_bytes, retention_days, delete_protected, created_at, expires_at FROM vault_files WHERE expires_at > UNIX_TIMESTAMP() * 1000 ORDER BY created_at DESC;
+
+-- Claim any guest Vault files into a logged-in user account manually if needed:
+-- UPDATE vault_files SET owner_id = 'USER_ID', owner_email = 'user@example.com', is_guest = 0, updated_at = UNIX_TIMESTAMP() * 1000 WHERE guest_visitor_id = 'VISITOR_ID';
+
+-- Protect all existing Vault & Forum attachments for at least 30 days (safe against GitHub container rebuilds):
+-- UPDATE vault_files SET delete_protected = 1, retention_days = 30, expires_at = GREATEST(expires_at, created_at + 2592000000) WHERE created_at > 0;
+-- UPDATE forum_attachments SET delete_protected = 1, retention_days = 30, expires_at = GREATEST(expires_at, created_at + 2592000000) WHERE created_at > 0;
 
 -- View theme colors, logo URL & selected designs (login + popup):
 -- SELECT accent_color, brand_name, logo_url, login_design_id, popup_design_id, seo_default_title, force_ssl FROM site_theme_design WHERE id = 'primary';

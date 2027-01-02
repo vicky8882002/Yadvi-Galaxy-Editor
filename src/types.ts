@@ -541,6 +541,7 @@ export interface StoreProduct {
 
 export interface DownloadGateRules {
   enabled: boolean;
+  subscriptionEnabled?: boolean;
   guestFreeDownloadsLimit?: number;
   loginRequiredAfterGuest?: boolean;
   freeDownloadsLimit: number;
@@ -647,6 +648,12 @@ export interface EffectiveMemberStatus {
   periodResetAt: number;
   allowFullQuality: boolean;
   allowHighCompression: boolean;
+  guestLimit?: number;
+  memberFreeLimit?: number;
+  subscriptionEnabled?: boolean;
+  guestFreeExpired?: boolean;
+  memberFreeExpired?: boolean;
+  visitorToken?: string;
   effectiveSource?: 'free' | 'main_plan' | 'product_override';
   activeOverrideProductId?: string | null;
   activeOverrideProductName?: string | null;

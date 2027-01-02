@@ -92,6 +92,7 @@ export interface StoreProduct {
 
 export interface DownloadGateRules {
   enabled: boolean;
+  subscriptionEnabled?: boolean; // Kept unticked (false) by default until Admin activates subscriptions
   guestFreeDownloadsLimit?: number; // First N downloads allowed without login (default 3)
   loginRequiredAfterGuest?: boolean; // Require login after guest free downloads finish
   freeDownloadsLimit: number; // Logged-in free quota: 0 = unlimited, or 1, 2, 3, 4, 5, etc.
@@ -219,6 +220,11 @@ export interface EffectiveMemberStatus {
   periodResetAt: number;
   allowFullQuality: boolean;
   allowHighCompression: boolean;
+  guestLimit?: number;
+  memberFreeLimit?: number;
+  subscriptionEnabled?: boolean;
+  guestFreeExpired?: boolean;
+  memberFreeExpired?: boolean;
   effectiveSource?: 'free' | 'main_plan' | 'product_override';
   activeOverrideProductId?: string | null;
   activeOverrideProductName?: string | null;
@@ -254,6 +260,7 @@ export interface SandboxStore {
 
 const DEFAULT_RULES: DownloadGateRules = {
   enabled: true,
+  subscriptionEnabled: false,
   guestFreeDownloadsLimit: 3,
   loginRequiredAfterGuest: true,
   freeDownloadsLimit: 3,
@@ -457,7 +464,7 @@ function createDefaultStore(): EcommerceStore {
     currencies: DEFAULT_CURRENCIES.map((c) => ({ ...c })),
     fxSync: { ...DEFAULT_FX_SYNC },
     nextOrderSeq: 1001,
-    updatedAt: Date.now(),
+    updatedAt: 0,
   };
 }
 
@@ -519,9 +526,13 @@ export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES)
     : base.enabledPaymentGateways;
   return {
     enabled: raw?.enabled !== undefined ? Boolean(raw.enabled) : base.enabled,
+    subscriptionEnabled:
+      raw?.subscriptionEnabled !== undefined
+        ? Boolean(raw.subscriptionEnabled)
+        : Boolean(base.subscriptionEnabled ?? false),
     guestFreeDownloadsLimit:
       raw?.guestFreeDownloadsLimit !== undefined
-        ? Math.max(0, Math.min(100, Math.round(Number(raw.guestFreeDownloadsLimit) || 0)))
+        ? Math.max(0, Math.min(100_000, Math.round(Number(raw.guestFreeDownloadsLimit) || 0)))
         : base.guestFreeDownloadsLimit ?? 3,
     loginRequiredAfterGuest:
       raw?.loginRequiredAfterGuest !== undefined
@@ -529,7 +540,7 @@ export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES)
         : base.loginRequiredAfterGuest ?? true,
     freeDownloadsLimit:
       raw?.freeDownloadsLimit !== undefined
-        ? Math.max(0, Math.min(1000, Math.round(Number(raw.freeDownloadsLimit) || 0)))
+        ? Math.max(0, Math.min(100_000, Math.round(Number(raw.freeDownloadsLimit) || 0)))
         : base.freeDownloadsLimit,
     freePeriod,
     allowFreeLowQuality:
@@ -576,6 +587,32 @@ export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES)
     enableCartCheckout:
       raw?.enableCartCheckout !== undefined ? Boolean(raw.enableCartCheckout) : base.enableCartCheckout,
   };
+}
+
+export function getDynamicPublicPlans(store: EcommerceStore): SubscriptionPlan[] {
+  const freeLimit = Math.max(0, store.rules.freeDownloadsLimit ?? 3);
+  const period = store.rules.freePeriod || 'day';
+  const freeSummary =
+    freeLimit === 0
+      ? `Unlimited free downloads per ${period}`
+      : `Up to ${freeLimit} free download${freeLimit === 1 ? '' : 's'} per ${period}`;
+  return store.plans
+    .filter((p) => p.active)
+    .map((p) => {
+      if (p.id !== 'plan-free') return p;
+      const updatedFeatures = (p.features || []).map((f) =>
+        /free downloads?\s+per\s+(day|week|month)/i.test(f) ? freeSummary : f
+      );
+      if (!updatedFeatures.includes(freeSummary)) {
+        updatedFeatures.unshift(freeSummary);
+      }
+      return {
+        ...p,
+        downloadsPerPeriod: freeLimit,
+        downloadPeriod: period,
+        features: updatedFeatures,
+      };
+    });
 }
 
 export function sanitizePlan(raw: any, existing?: SubscriptionPlan): SubscriptionPlan {
@@ -1104,6 +1141,8 @@ export function computeMemberStatus(
       ? ent.downloadPeriod
       : store.rules.freePeriod;
   const guestLimit = Math.max(0, store.rules.guestFreeDownloadsLimit ?? 3);
+  const memberFreeLimit = Math.max(0, store.rules.freeDownloadsLimit ?? 3);
+  const subscriptionEnabled = Boolean(store.rules.subscriptionEnabled);
   const limit = activeOverride
     ? activeOverride.downloadsPerPeriod
     : isActiveMainPaid
@@ -1111,7 +1150,7 @@ export function computeMemberStatus(
       : !userId
         ? guestLimit
         : store.rules.enabled
-          ? store.rules.freeDownloadsLimit
+          ? memberFreeLimit
           : 0;
 
   const { key: periodKey, resetAt } = getPeriodWindow(period, nowMs);
@@ -1123,6 +1162,7 @@ export function computeMemberStatus(
   const singleUnlockCredits = ent?.singleUnlockCredits || 0;
 
   const allowFullQuality =
+    !subscriptionEnabled ||
     !store.rules.enabled ||
     !store.rules.requirePaidForFullQuality ||
     (activeOverride ? activeOverride.allowFullQuality : isActiveMainPaid && ent.allowFullQuality) ||
@@ -1130,11 +1170,20 @@ export function computeMemberStatus(
     singleUnlockCredits > 0;
 
   const allowHighCompression =
+    !subscriptionEnabled ||
     !store.rules.enabled ||
     !store.rules.requirePaidForHighCompression ||
     (activeOverride ? activeOverride.allowHighCompression : isActiveMainPaid && ent.allowHighCompression) ||
     credits > 0 ||
     singleUnlockCredits > 0;
+
+  const guestFreeExpired =
+    !userId &&
+    store.rules.loginRequiredAfterGuest !== false &&
+    guestLimit > 0 &&
+    used >= guestLimit;
+  const memberFreeExpired =
+    Boolean(userId) && !isActivePaid && memberFreeLimit > 0 && used >= memberFreeLimit;
 
   return {
     authenticated: Boolean(userId),
@@ -1155,6 +1204,11 @@ export function computeMemberStatus(
     periodResetAt: resetAt,
     allowFullQuality,
     allowHighCompression,
+    guestLimit,
+    memberFreeLimit,
+    subscriptionEnabled,
+    guestFreeExpired,
+    memberFreeExpired,
     effectiveSource,
     activeOverrideProductId: activeOverride?.productId || null,
     activeOverrideProductName: activeOverride?.productName || null,
@@ -1173,36 +1227,50 @@ export function consumeDownloadQuota(
   const now = Date.now();
   const key = getMemberKey(params.userId, params.visitorId);
   const status = computeMemberStatus(store, params.userId, params.visitorId, now);
+  const subscriptionActive = Boolean(store.rules.subscriptionEnabled);
 
-  // Always enforce guest free download limit (default 3) -> require Sign In / Login after that
+  // 1. Always enforce guest free download limit (admin-configurable, default 3) -> require Sign In / Login after that
   const guestLimit = Math.max(0, store.rules.guestFreeDownloadsLimit ?? 3);
+  const memberLimit = Math.max(0, store.rules.freeDownloadsLimit ?? 3);
   const enforceGuestLogin = store.rules.loginRequiredAfterGuest !== false && guestLimit > 0;
+
   if (!params.userId && enforceGuestLogin && status.used >= guestLimit) {
+    const memberHint =
+      memberLimit > 0
+        ? `unlock ${memberLimit} more free member download${memberLimit === 1 ? '' : 's'}`
+        : 'unlock free member downloads';
     return {
       allowed: false,
       requireLogin: true,
-      reason: `You have used your ${guestLimit} free guest downloads. Please sign in or create a free account to continue downloading or emailing files.`,
+      reason: `You have used your ${guestLimit} free guest download${guestLimit === 1 ? '' : 's'}. Sign in or create a free account to ${memberHint} and keep your files saved for 30 days.`,
       status,
     };
   }
 
-  if (!store.rules.enabled) {
-    // Still count guest downloads up to the 3-download login wall
-    if (!params.userId && enforceGuestLogin) {
-      const { key: periodKey } = getPeriodWindow(status.period, now);
-      store.usage[key] = { key, periodKey, period: status.period, count: status.used + 1, updatedAt: now };
-      return { allowed: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
-    }
-    return { allowed: true, status };
+  // 2. When subscription paywall in Admin Panel is UNTICKED (subscriptionEnabled === false),
+  //    guests are still gated to login at guestLimit above, and logged-in members are never paywall-blocked yet.
+  //    We still record usage accurately so when Admin ticks & activates Subscription, enforcement starts immediately!
+  if (!store.rules.enabled || !subscriptionActive) {
+    const { key: periodKey } = getPeriodWindow(status.period, now);
+    store.usage[key] = {
+      key,
+      periodKey,
+      period: status.period,
+      count: status.used + 1,
+      updatedAt: now,
+    };
+    return {
+      allowed: true,
+      status: computeMemberStatus(store, params.userId, params.visitorId, now),
+    };
   }
 
   const ent = store.entitlements[key];
 
-  // Premium / paid tiers check
+  // 3. Subscription IS activated by Admin: enforce quality tiers & post-limit subscription plans
   if (params.tier === 'full-hd') {
     if (store.rules.requirePaidForFullQuality) {
       if (status.isPremium && ent?.allowFullQuality) {
-        // Check plan quota if non-zero
         if (status.limit > 0 && status.remaining <= 0) {
           if (ent.singleUnlockCredits > 0) {
             ent.singleUnlockCredits -= 1;
@@ -1214,9 +1282,8 @@ export function consumeDownloadQuota(
             ent.updatedAt = now;
             return { allowed: true, usedCredit: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
           }
-          return { allowed: false, reason: `Your ${status.planName} download limit for this ${status.period} has been reached.`, status };
+          return { allowed: false, reason: `Your ${status.planName} download limit for this ${status.period} (${status.limit}) has been reached.`, status };
         }
-        // Increment usage counter for tracking
         const { key: periodKey } = getPeriodWindow(status.period, now);
         store.usage[key] = { key, periodKey, period: status.period, count: status.used + 1, updatedAt: now };
         return { allowed: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
@@ -1254,7 +1321,7 @@ export function consumeDownloadQuota(
             ent.updatedAt = now;
             return { allowed: true, usedCredit: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
           }
-          return { allowed: false, reason: `Your ${status.planName} download limit for this ${status.period} has been reached.`, status };
+          return { allowed: false, reason: `Your ${status.planName} download limit for this ${status.period} (${status.limit}) has been reached.`, status };
         }
         const { key: periodKey } = getPeriodWindow(status.period, now);
         store.usage[key] = { key, periodKey, period: status.period, count: status.used + 1, updatedAt: now };
@@ -1279,11 +1346,21 @@ export function consumeDownloadQuota(
     }
   }
 
-  // Free Lite / standard download quota check
+  // Free Lite / standard download quota check (after logged-in free limit expires, ask for subscription or use credit)
   if (status.limit > 0 && status.remaining <= 0) {
+    if (ent && ent.singleUnlockCredits > 0) {
+      ent.singleUnlockCredits -= 1;
+      ent.updatedAt = now;
+      return { allowed: true, usedCredit: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
+    }
+    if (ent && ent.credits > 0) {
+      ent.credits -= 1;
+      ent.updatedAt = now;
+      return { allowed: true, usedCredit: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
+    }
     return {
       allowed: false,
-      reason: `Free download limit reached (${status.limit} per ${status.period}). Upgrade or purchase a single-file unlock to continue.`,
+      reason: `You have used all ${status.limit} free download${status.limit === 1 ? '' : 's'} per ${status.period}. Choose a subscription plan or single-file unlock to continue.`,
       status,
     };
   }
