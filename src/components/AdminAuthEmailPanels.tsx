@@ -430,6 +430,22 @@ export function AdminAuthEmailPanels({
               Refresh Status
             </button>
           </div>
+          <div className="mb-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+            <div className="font-bold flex items-center justify-between">
+              <span>Google / OAuth Redirect URI Configuration</span>
+              <button
+                type="button"
+                onClick={() => copyToClipboard(devCallback, 'redirect-uri')}
+                className="inline-flex items-center gap-1 rounded bg-amber-200/70 px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-300 dark:bg-amber-900/60 dark:text-amber-200 cursor-pointer"
+              >
+                {copiedText === 'redirect-uri' ? <Check className="h-3 w-3 text-emerald-700" /> : <Copy className="h-3 w-3" />}
+                Copy Redirect URI
+              </button>
+            </div>
+            <p className="leading-relaxed">
+              To resolve <code className="font-mono bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 rounded">redirect_uri_mismatch</code> errors when signing in with Google or social providers, add your exact callback URL (<code className="font-mono font-semibold">{devCallback}</code>) to the <strong>Authorized redirect URIs</strong> list in your <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer" className="underline font-semibold">Google Cloud Console Credentials</a>.
+            </p>
+          </div>
           <div className="grid gap-3 md:grid-cols-2">
             {OAUTH_PROVIDER_META.map((meta) => {
               const toggle = authMethods.oauthProviders.find((p) => p.id === meta.id);

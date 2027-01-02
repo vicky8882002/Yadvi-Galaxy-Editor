@@ -1576,6 +1576,58 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 </div>
               </div>
 
+              {/* Site Protocol (HTTP / HTTPS) & SSL */}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs space-y-3">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                  Site Protocol &amp; SSL Settings (HTTP vs HTTPS)
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Choose whether your website runs on HTTP or HTTPS. Enabling Force HTTPS upgrades insecure asset URLs and enforces TLS redirects.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label
+                    onClick={() => setDraft((d) => ({ ...d, forceSsl: false, sslUpgradeAssets: false }))}
+                    className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-colors ${
+                      !draft.forceSsl
+                        ? 'border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30'
+                        : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="siteProtocol"
+                      checked={!draft.forceSsl}
+                      onChange={() => setDraft((d) => ({ ...d, forceSsl: false, sslUpgradeAssets: false }))}
+                      className="accent-indigo-600 mt-0.5"
+                    />
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-slate-900 dark:text-slate-100">HTTP (http://)</div>
+                      <div className="text-[11px] text-slate-500">Standard non-encrypted protocol. Useful for local development or non-SSL staging.</div>
+                    </div>
+                  </label>
+                  <label
+                    onClick={() => setDraft((d) => ({ ...d, forceSsl: true, sslUpgradeAssets: true }))}
+                    className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-colors ${
+                      draft.forceSsl
+                        ? 'border-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30'
+                        : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="siteProtocol"
+                      checked={draft.forceSsl}
+                      onChange={() => setDraft((d) => ({ ...d, forceSsl: true, sslUpgradeAssets: true }))}
+                      className="accent-emerald-600 mt-0.5"
+                    />
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-slate-900 dark:text-slate-100">HTTPS (https://)</div>
+                      <div className="text-[11px] text-slate-500">Secure encrypted HTTPS connection with automatic asset URL upgrading.</div>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
               {/* Independent Toggles, Side Placement & Custom Colors */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
                 <div className="space-y-3">
