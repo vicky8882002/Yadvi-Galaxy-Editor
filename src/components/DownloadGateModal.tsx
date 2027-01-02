@@ -216,25 +216,38 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
             <div className="space-y-1">
               <div className="font-bold text-sm text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
                 <LogIn className="w-4 h-4" />
-                Sign in to continue for free
+                Sign in for 3 more free downloads &amp; subscription offers
               </div>
               <p className="text-[11px] text-indigo-700 dark:text-indigo-300 leading-relaxed">
-                You used your first {guestLimit} free guest downloads/emails. Create a free account or sign in to unlock your member free quota, or buy a single/multi-file pack.
+                You used your first {guestLimit} free guest downloads. Sign in or create a free account to instantly unlock 3 more free downloads plus access to Pro subscription plans and high-compression features.
               </p>
             </div>
-            {onRequireLogin && (
+            <div className="flex items-center gap-2 shrink-0">
+              {onRequireLogin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onRequireLogin();
+                  }}
+                  className="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Sign In for 3 Free Downloads
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   onClose();
-                  onRequireLogin();
+                  onOpenStore('pricing');
                 }}
-                className="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold shrink-0 cursor-pointer flex items-center justify-center gap-1.5"
+                className="px-3 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
               >
-                <LogIn className="w-3.5 h-3.5" />
-                Sign In / Join Free
+                <Crown className="w-3.5 h-3.5" />
+                View Pro Plans
               </button>
-            )}
+            </div>
           </div>
         )}
 
@@ -268,17 +281,30 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
               Uses 1 free {isGuest ? 'guest' : `${member.period}ly`} download
             </div>
             {guestNeedsLogin ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onRequireLogin?.();
-                }}
-                className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer flex items-center justify-center gap-1"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                Login to Continue
-              </button>
+              <div className="space-y-1.5 mt-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onRequireLogin?.();
+                  }}
+                  className="w-full py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer flex items-center justify-center gap-1 text-[11px]"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Sign In for 3 More Free Downloads
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenStore('pricing');
+                  }}
+                  className="w-full py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer flex items-center justify-center gap-1 text-[11px]"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  View Subscription Offers
+                </button>
+              </div>
             ) : freeExhausted ? (
               <div className="space-y-1.5">
                 <button
