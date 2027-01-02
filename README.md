@@ -1,6 +1,6 @@
 # Yadvi / FolioMint — Full-Stack Document, Image & CMS Suite
 
-All-in-one Node.js + React/Vite platform featuring a PDF editor, Word studio, 72-format converter, background remover, image resizer, CMS pages & blog posts, drag-and-drop navigation menu builder, Wallet, optional PHP/MySQL export bundle, and multi-database sync (MySQL/MariaDB, PostgreSQL, and Node.js local JSON/CSV/SQL backups).
+All-in-one Node.js + React/Vite platform featuring a PDF editor, **Unlock PDF** studio, Word studio, ATS Resume Maker (**56 unique templates**) & ATS Checker, Invoice Generator, 10 converter menus, background remover, image resizer, **Bulk Resize & Rename (up to 100 images)**, CMS pages & blog posts, support forum, drag-and-drop navigation menu builder, Wallet, optional PHP/MySQL export bundle, and multi-database sync (MySQL/MariaDB, PostgreSQL, and Node.js local JSON/CSV/SQL backups).
 
 > **Complete SQL Schema:** See [`database-schema.sql`](./database-schema.sql) for ready-to-run `CREATE TABLE` and example `SELECT` / `UPDATE` queries covering every website option (colors, fonts, header menu, footer links, logo & selected login/popup designs, top bar, popup box, tool SEO overrides, posts & pages SEO, ad slots, AdSense/`ads.txt`, SSL, email templates, auth methods, users, and store data).
 
@@ -24,6 +24,21 @@ Production build & start:
 npm run build
 npm run start
 ```
+
+---
+
+## Latest Updates & Feature Highlights
+
+- **Unlock PDF (`/unlock-pdf`, alias `/pdf-unlock`)**:
+  - **3-Step Guided Flow**: Upload a locked `.pdf` and click **Next** (`POST /api/pdf/unlock/inspect`) -> server validates encryption and prompts for the password -> enter password and click **Unlock & Download PDF** (`POST /api/pdf/unlock/process`) to download `<name>_unlocked.pdf` with password protection removed.
+  - **Multi-Engine Lossless Decryption (`src/server/pdfUnlockEngine.ts`)**: Authoritatively verifies user and owner passwords with `pdfjs-dist`, decrypts `RC4`, `AES-128` (`R=4`), and `AES-256` (`R=5`/`R=6`) PDFs natively using Node `crypto` + `pdf-lib` (preserving vector fonts, hyperlinks, and layout), and uses Ghostscript (`pdfwrite` with hex-safe password passing) as a secondary fallback.
+  - **Temporary Session Safety**: Staged upload files in `os.tmpdir()` expire automatically (15-minute TTL) and are deleted immediately upon successful unlock or cancellation (`DELETE /api/pdf/unlock/session/:sessionId`).
+- **Bulk Image Resizer & Renamer (`/bulk-image-resizer`)**:
+  - Batch resize and rename up to 100 images at once using `px`, `cm`, `in`, `mm`, `%`, or target KB, with per-file or pattern renaming and individual or ZIP export.
+- **56 Unique ATS Resume Templates & Reliable PDF/Office Conversions**:
+  - Deduplicated resume formats to **56 distinct layouts** across **Resume Maker** (`/resume-maker`) and **ATS Resume Checker** (`/ats-checker`), paired with bundled PDF worker loading and server-backed document/Office conversions.
+- **Upgrade-Safe Customer Profiles, Logos, Attachments & Database Backups**:
+  - Extended customer profile fields, uploaded logo assets, customer/forum attachments, and rolling database backups are stored outside tracked source updates (`./data` / `YADVI_DATA_DIR`, `./tmp_vault` / `YADVI_VAULT_DIR`, or MySQL/PostgreSQL) so GitHub pulls and rebuilds do not wipe live data.
 
 ---
 
