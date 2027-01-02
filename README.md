@@ -133,19 +133,100 @@ docker compose --profile all-db up -d --build
 
 Copy `.env.example` to `.env` and fill in only the variables you need. Never commit `.env` and never prefix private secrets with `VITE_`.
 
-### Core & Persistence
+### Core, Security & Persistence
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `PORT` | No | `3000` | HTTP server port |
+| `PORT` | No | `3000` | HTTP server listening port |
 | `HOST_PORT` | No | `3000` | Host port mapped to container port `3000` in `compose.yml` |
-| `APP_URL` | Recommended | — | Public origin URL (used for OAuth callbacks and links) |
+| `NODE_ENV` | No | `development` | Set `production` in deployed containers to serve `dist/` |
+| `DISABLE_HMR` | No | — | Set `true` to disable Vite HMR/file watching in managed environments |
+| `APP_URL` | Recommended | — | Public origin URL (used for OAuth callbacks, emails, and self-referential links) |
 | `SESSION_SECRET` | Strongly recommended | random per boot | Min 16 characters. Enables HMAC-signed sessions that survive server restarts and Git redeploys without logging users out |
-| `YADVI_DATA_DIR` | Recommended in Git deploys | `./data` | Persistent directory for users, sessions, site config, CMS, error logs, and `db_sync_config.json` |
-| `YADVI_VAULT_DIR` | Recommended in Git deploys | `./tmp_vault` | Persistent directory for Wallet uploads |
-| `ADMIN_EMAIL` | No | — | Optional env-based admin login email |
-| `ADMIN_PASSCODE` | No | — | Optional env-based admin passcode |
-| `GEMINI_API_KEY` | Optional | — | Server-side key for AI features (if enabled) |
+| `YADVI_DATA_DIR` | Recommended in Git deploys | `./data` | Persistent directory for users, sessions, site config, CMS, error logs, ecommerce data, and `db_sync_config.json` |
+| `YADVI_VAULT_DIR` | Recommended in Git deploys | `./tmp_vault` | Persistent directory for Customer Wallet file uploads |
+| `ADMIN_EMAIL` | No | — | Optional env-based administrator login email |
+| `ADMIN_PASSCODE` | No | — | Optional env-based administrator passcode |
+| `GEMINI_API_KEY` | Optional | — | Server-side key for Gemini AI features (e.g., invoice parsing) |
+
+### Branding (Non-Secret)
+
+> Note: Google AdSense and `ads.txt` are managed strictly in the Admin Panel and stored in the database (never in `.env`).
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `BRAND_NAME` | No | `Yadvi Galaxy` | Optional default site brand name hydrated into Admin Panel & DB if unset |
+| `CONTACT_EMAIL` | No | — | Optional default contact/reply-to email hydrated into Admin Panel & DB if unset |
+
+### OAuth 2.0 Sign-In Providers (Optional)
+
+Callback path for all providers: `/auth/callback` (e.g. `https://your-domain.com/auth/callback`).
+
+| Variable | Provider | Required | Description |
+| --- | --- | --- | --- |
+| `GOOGLE_CLIENT_ID` | Google | For Google Sign-In | Google OAuth 2.0 Client ID |
+| `GOOGLE_CLIENT_SECRET` | Google | For Google Sign-In | Google OAuth 2.0 Client Secret |
+| `MICROSOFT_CLIENT_ID` | Microsoft | For Microsoft Sign-In | Microsoft Entra / Azure AD Client ID |
+| `MICROSOFT_CLIENT_SECRET` | Microsoft | For Microsoft Sign-In | Microsoft Entra / Azure AD Client Secret |
+| `GITHUB_CLIENT_ID` | GitHub | For GitHub Sign-In | GitHub OAuth App Client ID |
+| `GITHUB_CLIENT_SECRET` | GitHub | For GitHub Sign-In | GitHub OAuth App Client Secret |
+| `APPLE_CLIENT_ID` | Apple | For Apple Sign-In | Apple Services ID |
+| `APPLE_CLIENT_SECRET` | Apple | For Apple Sign-In | Apple Client Secret JWT / key |
+| `FACEBOOK_CLIENT_ID` | Facebook | For Facebook Sign-In | Meta/Facebook App ID |
+| `FACEBOOK_CLIENT_SECRET` | Facebook | For Facebook Sign-In | Meta/Facebook App Secret |
+| `DISCORD_CLIENT_ID` | Discord | For Discord Sign-In | Discord Application Client ID |
+| `DISCORD_CLIENT_SECRET` | Discord | For Discord Sign-In | Discord Application Client Secret |
+| `TWITTER_CLIENT_ID` | X / Twitter | For X/Twitter Sign-In | X/Twitter OAuth 2.0 Client ID |
+| `TWITTER_CLIENT_SECRET` | X / Twitter | For X/Twitter Sign-In | X/Twitter OAuth 2.0 Client Secret |
+| `LINKEDIN_CLIENT_ID` | LinkedIn | For LinkedIn Sign-In | LinkedIn App Client ID |
+| `LINKEDIN_CLIENT_SECRET` | LinkedIn | For LinkedIn Sign-In | LinkedIn App Client Secret |
+| `YAHOO_CLIENT_ID` | Yahoo | For Yahoo Sign-In | Yahoo OAuth Client ID |
+| `YAHOO_CLIENT_SECRET` | Yahoo | For Yahoo Sign-In | Yahoo OAuth Client Secret |
+| `SLACK_CLIENT_ID` | Slack | For Slack Sign-In | Slack App Client ID |
+| `SLACK_CLIENT_SECRET` | Slack | For Slack Sign-In | Slack App Client Secret |
+
+### Email — SMTP & Provider Presets (Optional)
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `SMTP_HOST` | For custom SMTP | — | SMTP server hostname (e.g. `smtp.example.com`) |
+| `SMTP_PORT` | No | `587` | SMTP TCP port (`465` uses implicit TLS; `587` uses STARTTLS with automatic `465`/`587` fallback) |
+| `SMTP_SECURE` | No | auto from port | `true` for implicit TLS (port `465`) or `false` for STARTTLS (port `587`) |
+| `SMTP_USER` | For custom SMTP | — | SMTP authentication username |
+| `SMTP_PASS` | For custom SMTP | — | SMTP authentication password / app password |
+| `SMTP_FROM` | No | `SMTP_USER` | Sender email address (aliases: `EMAIL_FROM`, `MAIL_FROM_ADDRESS`, `MAIL_FROM`) |
+| `SMTP_FROM_NAME` | No | `BRAND_NAME` | Sender display name (aliases: `EMAIL_FROM_NAME`, `MAIL_FROM_NAME`) |
+| `EMAIL_REPLY_TO` | No | `CONTACT_EMAIL` | Reply-to email address (alias: `SMTP_REPLY_TO`) |
+| `GMAIL_USER` | For Gmail preset | — | Gmail / Google Workspace address |
+| `GMAIL_APP_PASSWORD` | For Gmail preset | — | 16-character Google App Password |
+| `OUTLOOK_USER` | For Outlook preset | — | Outlook / Microsoft 365 email address |
+| `OUTLOOK_PASSWORD` | For Outlook preset | — | Outlook password / app password |
+| `YAHOO_EMAIL` | For Yahoo preset | — | Yahoo Mail address |
+| `YAHOO_APP_PASSWORD` | For Yahoo preset | — | Yahoo App Password |
+| `ZOHO_USER` | For Zoho preset | — | Zoho Mail email address |
+| `ZOHO_PASSWORD` | For Zoho preset | — | Zoho Mail password / app password |
+| `ICLOUD_USER` | For iCloud preset | — | iCloud Mail address |
+| `ICLOUD_APP_PASSWORD` | For iCloud preset | — | iCloud app-specific password |
+| `AWS_SES_SMTP_HOST` | For AWS SES SMTP | — | Regional SES SMTP endpoint (e.g. `email-smtp.us-east-1.amazonaws.com`) |
+| `AWS_SES_SMTP_USER` | For AWS SES SMTP | — | SES SMTP IAM username |
+| `AWS_SES_SMTP_PASS` | For AWS SES SMTP | — | SES SMTP IAM password |
+
+### Email — REST API Providers (Optional)
+
+| Variable | Provider | Required | Description |
+| --- | --- | --- | --- |
+| `RESEND_API_KEY` | Resend | For Resend | Resend API key |
+| `SENDGRID_API_KEY` | SendGrid | For SendGrid | SendGrid API key |
+| `MAILGUN_API_KEY` | Mailgun | For Mailgun | Mailgun private API key |
+| `MAILGUN_DOMAIN` | Mailgun | For Mailgun | Verified Mailgun sending domain |
+| `BREVO_API_KEY` | Brevo | For Brevo | Brevo (Sendinblue) v3 API key |
+| `POSTMARK_SERVER_TOKEN` | Postmark | For Postmark | Postmark Server API token |
+| `MAILJET_API_KEY` | Mailjet | For Mailjet | Mailjet API key (public) |
+| `MAILJET_SECRET_KEY` | Mailjet | For Mailjet | Mailjet Secret key (private) |
+| `OUTLOOK_GRAPH_CLIENT_ID` | Microsoft Graph | For Outlook Graph API | Azure App Registration Client ID |
+| `OUTLOOK_GRAPH_CLIENT_SECRET` | Microsoft Graph | For Outlook Graph API | Azure App Registration Client Secret |
+| `OUTLOOK_GRAPH_TENANT_ID` | Microsoft Graph | For Outlook Graph API | Azure Tenant ID |
+| `OUTLOOK_GRAPH_SENDER` | Microsoft Graph | For Outlook Graph API | Licensed sender mailbox email address |
 
 ### Databases & Docker Profiles
 
@@ -170,12 +251,12 @@ Copy `.env.example` to `.env` and fill in only the variables you need. Never com
 
 > **Automatic `.env` Database Detection:** When `DB_HOST`, `DB_NAME` (or `DB_DATABASE`), and `DB_USER` are set in server `.env`, the server automatically registers and enables the MySQL/MariaDB target (`mysql-env`), displays **MYSQL / MARIADB** in the Database Hub, runs a non-blocking connection check + initial snapshot sync on startup, and shows live status (latency or exact failure error) inside **Admin → PHP / DB Download**. Local JSON files remain active alongside MySQL/PostgreSQL as a fast cache and automatic failover store. (Same automatic detection applies to `PG_*` variables for PostgreSQL.)
 
-### OAuth & Email (Optional)
+### Optional Courier Flags (PHP Export Bundle)
 
-- **OAuth 2.0 callback path:** `/auth/callback`
-  - Supported env pairs: `GOOGLE_CLIENT_ID`/`SECRET`, `MICROSOFT_CLIENT_ID`/`SECRET`, `GITHUB_CLIENT_ID`/`SECRET`, `APPLE_CLIENT_ID`/`SECRET`, `FACEBOOK_CLIENT_ID`/`SECRET`, `DISCORD_CLIENT_ID`/`SECRET`, `TWITTER_CLIENT_ID`/`SECRET`, `LINKEDIN_CLIENT_ID`/`SECRET`, `YAHOO_CLIENT_ID`/`SECRET`, `SLACK_CLIENT_ID`/`SECRET`.
-- **SMTP:** `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, or provider-specific presets (`GMAIL_*`, `OUTLOOK_*`, `YAHOO_*`, `ZOHO_*`, `ICLOUD_*`, `AWS_SES_SMTP_*`).
-- **REST Email APIs:** `RESEND_API_KEY`, `SENDGRID_API_KEY`, `MAILGUN_API_KEY`/`DOMAIN`, `BREVO_API_KEY`, `POSTMARK_SERVER_TOKEN`, `MAILJET_API_KEY`/`SECRET_KEY`, `OUTLOOK_GRAPH_*`.
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `SHIPROCKET_EMAIL` | No | — | Marks Standard Courier API integration as configured in the exported PHP bundle |
+| `SHIPPO_API_TOKEN` | No | — | Marks Express Priority courier API integration as configured in the exported PHP bundle |
 
 ---
 
