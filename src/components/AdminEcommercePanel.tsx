@@ -685,6 +685,158 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({
               </div>
             </div>
 
+            {/* Quality Tiers Copy & Labels Customization */}
+            <div className="md:col-span-2 space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Quality Tier Titles &amp; Description Copy (Free Lite, Full HD, High Compression)
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Customize the marketing names, descriptions, and button text shown in download modals across all pages.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Free Lite Copy */}
+                <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+                  <div className="font-bold text-xs">Free Lite Tier</div>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Label</span>
+                    <input
+                      type="text"
+                      value={rulesDraft.freeLiteLabel ?? 'Free Lite'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, freeLiteLabel: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Description Copy</span>
+                    <textarea
+                      rows={2}
+                      value={rulesDraft.freeLiteDesc ?? 'Standard download (~150 KB, 55% quality for images).'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, freeLiteDesc: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Button Text</span>
+                    <input
+                      type="text"
+                      value={rulesDraft.freeLiteCtaLabel ?? 'Download Free Lite'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, freeLiteCtaLabel: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                </div>
+
+                {/* Full HD Copy */}
+                <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+                  <div className="font-bold text-xs">Full HD Tier</div>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Label</span>
+                    <input
+                      type="text"
+                      value={rulesDraft.fullHdLabel ?? 'Full Original HD'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, fullHdLabel: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Description Copy</span>
+                    <textarea
+                      rows={2}
+                      value={rulesDraft.fullHdDesc ?? 'Untouched original resolution and full document fidelity.'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, fullHdDesc: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Button Text</span>
+                    <input
+                      type="text"
+                      value={rulesDraft.fullHdCtaLabel ?? 'Download Full HD'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, fullHdCtaLabel: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                </div>
+
+                {/* High Compression Copy */}
+                <div className="space-y-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
+                  <div className="font-bold text-xs">High Compression Tier</div>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Label</span>
+                    <input
+                      type="text"
+                      value={rulesDraft.highCompressionLabel ?? 'High Compression'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, highCompressionLabel: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Description Copy</span>
+                    <textarea
+                      rows={2}
+                      value={rulesDraft.highCompressionDesc ?? 'Ultra-small KB optimization designed for crisp web uploads and strict portals.'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, highCompressionDesc: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[10px] text-slate-500">Button Text</span>
+                    <input
+                      type="text"
+                      value={rulesDraft.highCompressionCtaLabel ?? 'Download Compressed'}
+                      onChange={(e) => setRulesDraft((r) => (r ? { ...r, highCompressionCtaLabel: e.target.value } : r))}
+                      className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Payment Gateway Secret Keys & API Credentials */}
+            <div className="md:col-span-2 space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Payment Gateway Secret Keys &amp; API Credentials
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Configure API keys, merchant IDs, and secret tokens for Razorpay, Stripe, PayPal, PhonePe, Paytm, Cashfree, and other gateways. Stored securely.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {PAYMENT_GATEWAYS.filter((gw) => gw.envVars.length > 0).map((gw) => (
+                  <div key={gw.id} className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-xs">{gw.name}</span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        {gw.region}
+                      </span>
+                    </div>
+                    {gw.envVars.map((envKey) => {
+                      const secretsMap = rulesDraft.gatewaySecrets || {};
+                      const val = secretsMap[envKey] || '';
+                      return (
+                        <label key={envKey} className="block space-y-1">
+                          <span className="text-[10px] font-mono text-slate-500">{envKey}</span>
+                          <input
+                            type="password"
+                            placeholder={`Enter ${envKey}...`}
+                            value={val}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setRulesDraft((r) => {
+                                if (!r) return r;
+                                const secrets = { ...(r.gatewaySecrets || {}), [envKey]: nextVal };
+                                return { ...r, gatewaySecrets: secrets };
+                              });
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* Indian & Foreign Payment Gateways */}
             <div className="md:col-span-2 space-y-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">

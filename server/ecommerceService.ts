@@ -114,6 +114,16 @@ export interface DownloadGateRules {
   enabledPaymentGateways?: PaymentMethodId[];
   enableStorePage: boolean;
   enableCartCheckout: boolean;
+  freeLiteLabel?: string;
+  freeLiteDesc?: string;
+  freeLiteCtaLabel?: string;
+  fullHdLabel?: string;
+  fullHdDesc?: string;
+  fullHdCtaLabel?: string;
+  highCompressionLabel?: string;
+  highCompressionDesc?: string;
+  highCompressionCtaLabel?: string;
+  gatewaySecrets?: Record<string, string>;
 }
 
 export interface OrderLineItem {
@@ -586,6 +596,16 @@ export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES)
       raw?.enableStorePage !== undefined ? Boolean(raw.enableStorePage) : base.enableStorePage,
     enableCartCheckout:
       raw?.enableCartCheckout !== undefined ? Boolean(raw.enableCartCheckout) : base.enableCartCheckout,
+    freeLiteLabel: cleanText(raw?.freeLiteLabel, base.freeLiteLabel ?? 'Free Lite', 80),
+    freeLiteDesc: cleanText(raw?.freeLiteDesc, base.freeLiteDesc ?? 'Standard download (~150 KB, 55% quality for images).', 300),
+    freeLiteCtaLabel: cleanText(raw?.freeLiteCtaLabel, base.freeLiteCtaLabel ?? 'Download Free Lite', 60),
+    fullHdLabel: cleanText(raw?.fullHdLabel, base.fullHdLabel ?? 'Full Original HD', 80),
+    fullHdDesc: cleanText(raw?.fullHdDesc, base.fullHdDesc ?? 'Untouched original resolution and full document fidelity.', 300),
+    fullHdCtaLabel: cleanText(raw?.fullHdCtaLabel, base.fullHdCtaLabel ?? 'Download Full HD', 60),
+    highCompressionLabel: cleanText(raw?.highCompressionLabel, base.highCompressionLabel ?? 'High Compression', 80),
+    highCompressionDesc: cleanText(raw?.highCompressionDesc, base.highCompressionDesc ?? 'Ultra-small KB optimization designed for crisp web uploads and strict portals.', 300),
+    highCompressionCtaLabel: cleanText(raw?.highCompressionCtaLabel, base.highCompressionCtaLabel ?? 'Download Compressed', 60),
+    gatewaySecrets: raw?.gatewaySecrets && typeof raw.gatewaySecrets === 'object' ? raw.gatewaySecrets : (base.gatewaySecrets || {}),
   };
 }
 

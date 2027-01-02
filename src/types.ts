@@ -563,6 +563,16 @@ export interface DownloadGateRules {
   enabledPaymentGateways?: PaymentMethodId[];
   enableStorePage: boolean;
   enableCartCheckout: boolean;
+  freeLiteLabel?: string;
+  freeLiteDesc?: string;
+  freeLiteCtaLabel?: string;
+  fullHdLabel?: string;
+  fullHdDesc?: string;
+  fullHdCtaLabel?: string;
+  highCompressionLabel?: string;
+  highCompressionDesc?: string;
+  highCompressionCtaLabel?: string;
+  gatewaySecrets?: Record<string, string>;
 }
 
 export interface OrderLineItem {

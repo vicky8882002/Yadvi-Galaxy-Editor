@@ -39,6 +39,11 @@ npm run start
   - Deduplicated resume formats to **56 distinct layouts** across **Resume Maker** (`/resume-maker`) and **ATS Resume Checker** (`/ats-checker`), paired with bundled PDF worker loading and server-backed document/Office conversions.
 - **Upgrade-Safe Customer Profiles, Logos, Attachments & Database Backups**:
   - Extended customer profile fields, uploaded logo assets, customer/forum attachments, and rolling database backups are stored outside tracked source updates (`./data` / `YADVI_DATA_DIR`, `./tmp_vault` / `YADVI_VAULT_DIR`, or MySQL/PostgreSQL) so GitHub pulls and rebuilds do not wipe live data.
+- **Admin Panel Quality Tier Copy Editor & Payment Gateway Secrets**:
+  - Dedicated admin controls under Download Rules & Quotas to customize display names, descriptions, and button text for **Free Lite**, **Full HD**, and **High Compression** tiers across all pages.
+  - Secure input configuration for payment gateway API keys and credentials (Razorpay, Stripe, PayPal, PhonePe, Paytm, Cashfree, etc.).
+- **Manual Customer & Subscription Plan Assignment**:
+  - Admin controls in the Customer and Member Entitlements tabs to assign customers directly to specific subscription plans, set custom expiration duration, and grant bonus credits.
 
 ---
 
