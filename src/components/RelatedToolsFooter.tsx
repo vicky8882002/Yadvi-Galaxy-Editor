@@ -18,6 +18,7 @@ import {
   UserCheck,
   ShieldCheck,
   Receipt,
+  Unlock,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import {
@@ -39,6 +40,7 @@ interface RelatedToolsFooterProps {
 const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = {
   home: Layers,
   'pdf-editor': FileText,
+  'unlock-pdf': Unlock,
   'word-studio': FileEdit,
   'resume-maker': UserCheck,
   'ats-checker': ShieldCheck,

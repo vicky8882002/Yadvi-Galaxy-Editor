@@ -1,6 +1,7 @@
 export type AppTab =
   | 'home'
   | 'pdf-editor'
+  | 'unlock-pdf'
   | 'word-studio'
   | 'resume-maker'
   | 'ats-checker'

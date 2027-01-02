@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Receipt,
   Images,
+  Unlock,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import { getTabHref } from '../data/routes';
@@ -56,6 +57,13 @@ const PRIMARY_TOOLS = [
     title: 'PDF Editor',
     kicker: '1,000+ fonts · Auto font match',
     description: 'Open any PDF, edit text with auto-matched Google Fonts, attach transparent images, draw signatures, add shapes, and rotate or manage pages.',
+  },
+  {
+    tab: 'unlock-pdf' as AppTab,
+    icon: Unlock,
+    title: 'Unlock PDF',
+    kicker: 'Password prompt · Instant clean download',
+    description: 'Upload a protected PDF, enter its password when prompted by the server, and download a decrypted PDF that opens without a password.',
   },
   {
     tab: 'word-studio' as AppTab,

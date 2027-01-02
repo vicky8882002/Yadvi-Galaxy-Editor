@@ -85,6 +85,15 @@ export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
         openInNewTab: false,
       },
       {
+        id: 'nav-unlock-pdf',
+        label: 'Unlock PDF',
+        url: '/unlock-pdf',
+        icon: 'Unlock',
+        description: 'Remove password protection & download unlocked PDF',
+        visible: true,
+        openInNewTab: false,
+      },
+      {
         id: 'nav-word-studio',
         label: 'Word Studio',
         url: '/word-studio',
@@ -338,6 +347,7 @@ export const MENU_ICON_OPTIONS = [
   'HelpCircle',
   'Info',
   'Lock',
+  'Unlock',
   'LayoutGrid',
   'Settings',
 ] as const;

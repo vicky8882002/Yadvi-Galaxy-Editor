@@ -11,6 +11,7 @@ import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
 import JSZip from 'jszip';
+import { PDFDocument } from 'pdf-lib';
 import { parseInvoiceWithGemini } from './server/invoiceParserService.ts';
 
 const execFileAsync = promisify(execFile);
@@ -229,6 +230,8 @@ const RESERVED_ADMIN_SLUGS = new Set([
   'invoice-generator',
   'billing',
   'pdf-editor',
+  'unlock-pdf',
+  'pdf-unlock',
   'word-studio',
   'resume-maker',
   'ats-checker',
@@ -6465,6 +6468,264 @@ async function startServer() {
       }
     }
   );
+
+  // --- Server PDF Unlock Workflow (Upload -> Next -> Ask Password -> Unlock & Download) ---
+  interface UnlockPendingSession {
+    id: string;
+    filePath: string;
+    originalName: string;
+    unlockedFilename: string;
+    size: number;
+    pageCount: number | null;
+    isEncrypted: boolean;
+    requiresPassword: boolean;
+    createdAt: number;
+    expiresAt: number;
+  }
+
+  const UNLOCK_TMP_ROOT = path.resolve(os.tmpdir());
+  const UNLOCK_SESSION_TTL_MS = 15 * 60 * 1000;
+  const MAX_UNLOCK_SESSIONS = 100;
+  const unlockPendingSessions = new Map<string, UnlockPendingSession>();
+
+  const resolveUnlockTempPath = (filename: string): string | null => {
+    const resolved = path.resolve(UNLOCK_TMP_ROOT, filename);
+    if (!resolved.startsWith(UNLOCK_TMP_ROOT + path.sep)) return null;
+    return resolved;
+  };
+
+  const destroyUnlockSession = (sessionId: string) => {
+    const existing = unlockPendingSessions.get(sessionId);
+    if (!existing) return;
+    unlockPendingSessions.delete(sessionId);
+    fs.promises.unlink(existing.filePath).catch(() => undefined);
+  };
+
+  const cleanupExpiredUnlockSessions = () => {
+    const now = Date.now();
+    for (const [sid, sess] of unlockPendingSessions.entries()) {
+      if (sess.expiresAt <= now) {
+        destroyUnlockSession(sid);
+      }
+    }
+    while (unlockPendingSessions.size > MAX_UNLOCK_SESSIONS) {
+      const oldestKey = unlockPendingSessions.keys().next().value;
+      if (!oldestKey) break;
+      destroyUnlockSession(oldestKey);
+    }
+  };
+
+  app.post(
+    '/api/pdf/unlock/inspect',
+    express.raw({ type: '*/*', limit: `${MAX_UPLOAD_BYTES}b` }),
+    async (req, res) => {
+      const ip = extractClientIp(req.headers as Record<string, unknown>, req.ip || '');
+      if (!checkRateLimit(`pdf-unlock-inspect:${ip}`, 30, 60_000)) {
+        res.status(429).json({ error: 'Too many PDF unlock requests. Please wait a minute.' });
+        return;
+      }
+
+      cleanupExpiredUnlockSessions();
+
+      const rawBuf = req.body as Buffer;
+      if (!Buffer.isBuffer(rawBuf) || rawBuf.length < 32) {
+        res.status(400).json({ error: 'Please upload a valid PDF file.' });
+        return;
+      }
+      if (rawBuf.length > MAX_UPLOAD_BYTES) {
+        res.status(413).json({ error: 'PDF file exceeds the 40 MB limit.' });
+        return;
+      }
+      if (!rawBuf.subarray(0, 1024).includes('%PDF-')) {
+        res.status(400).json({ error: 'Uploaded file does not appear to be a valid PDF document.' });
+        return;
+      }
+
+      const rawNameHeader = String(req.headers['x-file-name'] || 'document.pdf');
+      let decodedName = rawNameHeader;
+      try {
+        decodedName = decodeURIComponent(rawNameHeader);
+      } catch {
+        decodedName = rawNameHeader;
+      }
+      const safeOriginal = sanitizeFilename(decodedName);
+      const stem = (safeOriginal.replace(/\.pdf$/i, '') || 'document').slice(0, 64);
+      const unlockedFilename = `${stem}_unlocked.pdf`;
+
+      const sessionId = crypto.randomBytes(24).toString('hex');
+      const srcPath = resolveUnlockTempPath(`yg-unlock-src-${sessionId}.pdf`);
+      if (!srcPath) {
+        res.status(500).json({ error: 'Failed to allocate temporary workspace.' });
+        return;
+      }
+
+      try {
+        await fs.promises.writeFile(srcPath, rawBuf);
+
+        let pdfLibEncrypted = false;
+        let pageCount: number | null = null;
+        try {
+          const loaded = await PDFDocument.load(rawBuf, {
+            ignoreEncryption: true,
+            updateMetadata: false,
+          });
+          pdfLibEncrypted = loaded.isEncrypted;
+          pageCount = loaded.getPageCount();
+        } catch {
+          // Some AES-256 PDFs cannot be parsed by pdf-lib without decryption; rely on Ghostscript below.
+        }
+
+        const hasEncryptMarker = rawBuf.includes('/Encrypt');
+        let gsPassedWithoutPassword = false;
+        try {
+          await execFileAsync(
+            'gs',
+            ['-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=nullpage', '-sPDFPassword=', srcPath],
+            { timeout: 15_000, maxBuffer: 1024 * 1024 }
+          );
+          gsPassedWithoutPassword = true;
+        } catch {
+          gsPassedWithoutPassword = false;
+        }
+
+        const isEncrypted = pdfLibEncrypted || hasEncryptMarker || !gsPassedWithoutPassword;
+        const requiresPassword = !gsPassedWithoutPassword && isEncrypted;
+
+        if (!gsPassedWithoutPassword && !pdfLibEncrypted && !hasEncryptMarker) {
+          await fs.promises.unlink(srcPath).catch(() => undefined);
+          res.status(400).json({
+            error: 'Could not read this PDF file. Please verify the file is not corrupted.',
+          });
+          return;
+        }
+
+        const now = Date.now();
+        const session: UnlockPendingSession = {
+          id: sessionId,
+          filePath: srcPath,
+          originalName: safeOriginal,
+          unlockedFilename,
+          size: rawBuf.length,
+          pageCount,
+          isEncrypted,
+          requiresPassword,
+          createdAt: now,
+          expiresAt: now + UNLOCK_SESSION_TTL_MS,
+        };
+        unlockPendingSessions.set(sessionId, session);
+
+        res.json({
+          ok: true,
+          sessionId,
+          filename: safeOriginal,
+          unlockedFilename,
+          size: rawBuf.length,
+          pageCount,
+          isEncrypted,
+          requiresPassword,
+          message: requiresPassword
+            ? 'This PDF is password-protected. Please enter the password to unlock it.'
+            : isEncrypted
+              ? 'This PDF has owner/editing restrictions. Enter a password if needed or unlock directly.'
+              : 'This PDF has no open password. You can still process and download a clean copy.',
+        });
+      } catch (err: any) {
+        await fs.promises.unlink(srcPath).catch(() => undefined);
+        res.status(500).json({ error: err?.message || 'Failed to inspect uploaded PDF.' });
+      }
+    }
+  );
+
+  app.post('/api/pdf/unlock/process', jsonParser, async (req, res) => {
+    const ip = extractClientIp(req.headers as Record<string, unknown>, req.ip || '');
+    if (!checkRateLimit(`pdf-unlock-process:${ip}`, 40, 60_000)) {
+      res.status(429).json({ error: 'Too many unlock attempts. Please wait a minute and try again.' });
+      return;
+    }
+
+    cleanupExpiredUnlockSessions();
+
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+    if (!/^[a-f0-9]{48}$/.test(sessionId)) {
+      res.status(400).json({ error: 'Invalid or missing PDF session. Please upload your PDF again.' });
+      return;
+    }
+
+    const session = unlockPendingSessions.get(sessionId);
+    if (!session || Date.now() >= session.expiresAt || !fs.existsSync(session.filePath)) {
+      destroyUnlockSession(sessionId);
+      res.status(404).json({ error: 'PDF upload session expired. Please upload your PDF again.' });
+      return;
+    }
+
+    const rawPassword = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (rawPassword.includes('\0') || rawPassword.length > 256) {
+      res.status(400).json({ error: 'Invalid password format.' });
+      return;
+    }
+    if (session.requiresPassword && !rawPassword) {
+      res.status(400).json({ error: 'Please enter the PDF password to unlock this file.' });
+      return;
+    }
+
+    const outId = crypto.randomBytes(16).toString('hex');
+    const outPath = resolveUnlockTempPath(`yg-unlock-out-${outId}.pdf`);
+    if (!outPath) {
+      res.status(500).json({ error: 'Failed to allocate temporary output file.' });
+      return;
+    }
+
+    try {
+      const gsArgs = [
+        '-q',
+        '-dNOPAUSE',
+        '-dBATCH',
+        '-dSAFER',
+        '-sDEVICE=pdfwrite',
+        ...(rawPassword ? [`-sPDFPassword=${rawPassword}`] : []),
+        `-sOutputFile=${outPath}`,
+        session.filePath,
+      ];
+      await execFileAsync('gs', gsArgs, { timeout: 60_000, maxBuffer: 2 * 1024 * 1024 });
+
+      const outBuf = await fs.promises.readFile(outPath);
+      if (!outBuf.length || !outBuf.subarray(0, 1024).includes('%PDF-')) {
+        res.status(500).json({ error: 'Unlocked PDF output was empty or invalid.' });
+        return;
+      }
+
+      // Unlocked cleanly -> clean up uploaded session file immediately
+      destroyUnlockSession(session.id);
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${session.unlockedFilename}"`);
+      res.setHeader('X-Unlocked-Filename', encodeURIComponent(session.unlockedFilename));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', String(outBuf.length));
+      res.status(200).send(outBuf);
+    } catch {
+      if (session.requiresPassword) {
+        res.status(401).json({
+          error: 'Incorrect PDF password. Please check your password and try again.',
+        });
+      } else {
+        res.status(422).json({
+          error: 'Could not unlock this PDF. If it uses an open/owner password, enter it above.',
+        });
+      }
+    } finally {
+      await fs.promises.unlink(outPath).catch(() => undefined);
+    }
+  });
+
+  app.delete('/api/pdf/unlock/session/:sessionId', (req, res) => {
+    const sessionId = String(req.params.sessionId || '').trim();
+    if (/^[a-f0-9]{48}$/.test(sessionId)) {
+      destroyUnlockSession(sessionId);
+    }
+    res.json({ ok: true });
+  });
 
   app.post('/api/convert/fetch-url', jsonParser, async (req, res) => {
     const ip = req.ip || 'unknown';

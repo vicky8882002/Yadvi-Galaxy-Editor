@@ -283,6 +283,7 @@ export const AdminMenuBuilderPanel: React.FC<AdminMenuBuilderPanelProps> = ({
                 { label: 'Home', url: '/', icon: 'Home' },
                 { label: 'Blog', url: '/blog', icon: 'Newspaper' },
                 { label: 'PDF Editor', url: '/pdf-editor', icon: 'FileText' },
+                { label: 'Unlock PDF', url: '/unlock-pdf', icon: 'Unlock' },
                 { label: 'Word Studio', url: '/word-studio', icon: 'FileEdit' },
                 { label: 'Converters', url: '/converters', icon: 'Layers' },
                 { label: 'BG Remover', url: '/background-remover', icon: 'Eraser' },

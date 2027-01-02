@@ -58,6 +58,17 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
       'Edit PDF text online with 1,000+ auto-matched Google Fonts, attach transparent images, draw signatures, manage pages, and share to free cloud drives.',
   },
   {
+    id: 'unlock-pdf',
+    tab: 'unlock-pdf',
+    defaultSlug: 'unlock-pdf',
+    path: '/unlock-pdf',
+    label: 'Unlock PDF',
+    shortDesc: 'Upload a locked PDF, enter its password when prompted, and download unlocked.',
+    title: 'Unlock Password-Protected PDF Online | Yadvi Galaxy',
+    description:
+      'Upload a password-protected PDF, enter its password on the server, and download an unlocked copy without any password.',
+  },
+  {
     id: 'word-studio',
     tab: 'word-studio',
     defaultSlug: 'word-studio',
@@ -518,6 +529,25 @@ export function resolveRoute(
     };
   }
 
+  // Direct alias for /pdf-unlock
+  if (clean === '/pdf-unlock') {
+    return {
+      tab: 'unlock-pdf',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: '/unlock-pdf',
+      title: 'Unlock Password-Protected PDF Online | Yadvi Galaxy',
+      description:
+        'Upload a password-protected PDF, enter its password on the server, and download an unlocked copy without any password.',
+      keywords: 'unlock pdf, remove pdf password, decrypt pdf online, pdf unlock tool',
+      heading: 'Unlock PDF',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'Unlock PDF', path: '/unlock-pdf' },
+      ],
+    };
+  }
+
   // Core studio tools (matching either defaultSlug or custom override slug)
   for (const core of CORE_TOOL_ROUTES) {
     const ov = toolOverrides?.[core.id];
@@ -787,6 +817,7 @@ export interface RecommendedToolLink {
 const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   home: ['pdf-to-docx', 'docx-to-pdf', 'pdf-to-jpg', 'util-merge', 'util-compress', 'ocr-searchable'],
   'pdf-editor': ['pdf-to-docx', 'util-merge', 'util-split', 'util-compress', 'util-watermark', 'util-protect', 'pdf-to-jpg', 'ocr-searchable'],
+  'unlock-pdf': ['util-protect', 'util-compress', 'util-merge', 'util-split', 'pdf-to-docx', 'pdf-to-jpg', 'ocr-searchable'],
   'word-studio': ['docx-to-pdf', 'pdf-to-docx', 'docx-to-html', 'docx-to-md', 'docx-to-odt', 'docx-to-epub', 'docx-to-rtf', 'docx-to-txt'],
   'resume-maker': ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge', 'ocr-searchable', 'jpg-to-pdf'],
   'ats-checker': ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'ocr-searchable', 'util-merge', 'jpg-to-pdf'],

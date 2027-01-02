@@ -17,6 +17,7 @@ import {
 import { ThemeModeSwitcher, type ThemeMode } from './components/ThemeModeSwitcher';
 import { HomeHubView } from './components/HomeHubView';
 import { PdfEditorView } from './components/PdfEditorView';
+import { UnlockPdfView } from './components/UnlockPdfView';
 import { WordStudioView } from './components/WordStudioView';
 import { ResumeMakerView } from './components/ResumeMakerView';
 import { AtsCheckerView } from './components/AtsCheckerView';
@@ -142,6 +143,15 @@ function ensureCoreMenusInList(
       url: '/pdf-editor',
       icon: 'FileEdit',
       description: 'Edit text, images, signatures & export PDF',
+      visible: true,
+      openInNewTab: false,
+    },
+    {
+      id: 'nav-unlock-pdf',
+      label: 'Unlock PDF',
+      url: '/unlock-pdf',
+      icon: 'Unlock',
+      description: 'Remove password protection & download unlocked PDF',
       visible: true,
       openInNewTab: false,
     },
@@ -2080,6 +2090,15 @@ export default function App() {
             onConsumeIncomingImage={() => setIncomingPdfImage(null)}
             onConsumeIncomingPdf={() => setIncomingPdf(null)}
             onProtectedExport={handleProtectedExport}
+          />
+        )}
+        {tab === 'unlock-pdf' && (
+          <UnlockPdfView
+            onProtectedExport={handleProtectedExport}
+            onOpenInPdfEditor={(pdf) => {
+              setIncomingPdf(pdf);
+              handleNavigate('pdf-editor');
+            }}
           />
         )}
         {tab === 'word-studio' && (
