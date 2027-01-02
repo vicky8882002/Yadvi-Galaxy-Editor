@@ -13,7 +13,7 @@ import { promisify } from 'util';
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import { parseInvoiceWithGemini } from './server/invoiceParserService.ts';
-import { inspectPdfLockStatus, unlockPdfWorkflow } from './src/server/pdfUnlockEngine.ts';
+import { inspectPdfLockStatus, unlockPdfWorkflow } from './server/pdfUnlockEngine.ts';
 
 const execFileAsync = promisify(execFile);
 import { getAllSeoRoutes, resolveRoute } from './src/data/routes.ts';

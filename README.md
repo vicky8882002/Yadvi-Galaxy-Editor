@@ -31,7 +31,7 @@ npm run start
 
 - **Unlock PDF (`/unlock-pdf`, alias `/pdf-unlock`)**:
   - **3-Step Guided Flow**: Upload a locked `.pdf` and click **Next** (`POST /api/pdf/unlock/inspect`) -> server validates encryption and prompts for the password -> enter password and click **Unlock & Download PDF** (`POST /api/pdf/unlock/process`) to download `<name>_unlocked.pdf` with password protection removed.
-  - **Multi-Engine Lossless Decryption (`src/server/pdfUnlockEngine.ts`)**: Authoritatively verifies user and owner passwords with `pdfjs-dist`, decrypts `RC4`, `AES-128` (`R=4`), and `AES-256` (`R=5`/`R=6`) PDFs natively using Node `crypto` + `pdf-lib` (preserving vector fonts, hyperlinks, and layout), and uses Ghostscript (`pdfwrite` with hex-safe password passing) as a secondary fallback.
+  - **Multi-Engine Lossless Decryption (`server/pdfUnlockEngine.ts`)**: Authoritatively verifies user and owner passwords with `pdfjs-dist`, decrypts `RC4`, `AES-128` (`R=4`), and `AES-256` (`R=5`/`R=6`) PDFs natively using Node `crypto` + `pdf-lib` (preserving vector fonts, hyperlinks, and layout), and uses Ghostscript (`pdfwrite` with hex-safe password passing) as a secondary fallback.
   - **Temporary Session Safety**: Staged upload files in `os.tmpdir()` expire automatically (15-minute TTL) and are deleted immediately upon successful unlock or cancellation (`DELETE /api/pdf/unlock/session/:sessionId`).
 - **Bulk Image Resizer & Renamer (`/bulk-image-resizer`)**:
   - Batch resize and rename up to 100 images at once using `px`, `cm`, `in`, `mm`, `%`, or target KB, with per-file or pattern renaming and individual or ZIP export.

@@ -26,7 +26,7 @@ COPY --from=builder /app/src/types.ts ./src/types.ts
 COPY --from=builder /app/php-website ./php-website
 COPY --from=builder /app/.github ./.github
 
-RUN apk add --no-cache su-exec \
+RUN apk add --no-cache su-exec ghostscript \
   && mkdir -p /app/data/backups/archive /app/tmp_vault \
   && chown -R node:node /app
 
