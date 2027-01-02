@@ -143,6 +143,12 @@ function ProviderBadgeIcon({ id }: { id: OAuthProviderId }) {
   );
 }
 
+export interface AuthCompletionMeta {
+  isNewUser?: boolean;
+  returnTo?: string;
+  emailNotice?: string;
+}
+
 interface LoginDesignPageProps {
   design: LoginDesignSpec;
   authConfig: PublicAuthConfig;
@@ -164,7 +170,7 @@ interface LoginDesignPageProps {
   initialMode?: AuthViewMode;
   resetToken?: string;
   compactModal?: boolean;
-  onAuthenticated: (token: string, user: AuthUser) => void;
+  onAuthenticated: (token: string, user: AuthUser, meta?: AuthCompletionMeta) => void;
   onBackHome?: () => void;
   onNavigateMode?: (mode: AuthViewMode) => void;
   subtitle?: string;
@@ -209,7 +215,9 @@ export function LoginDesignPage({
   const [oauthBusy, setOauthBusy] = useState<OAuthProviderId | null>(null);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [blockedOAuthUrl, setBlockedOAuthUrl] = useState<string | null>(null);
   const popupTimerRef = useRef<number | null>(null);
+  const oauthSettledRef = useRef(false);
 
   useEffect(() => {
     setMode(initialMode);
@@ -222,37 +230,78 @@ export function LoginDesignPage({
   }, [logoFontFamily, logoFontWeight]);
 
   useEffect(() => {
-    const onMessage = async (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      const data = event.data as { type?: string; error?: string } | null;
+    const clearPopupTimer = () => {
+      if (popupTimerRef.current) {
+        window.clearInterval(popupTimerRef.current);
+        popupTimerRef.current = null;
+      }
+    };
+
+    const finalizeOAuth = async () => {
+      if (oauthSettledRef.current) return;
+      oauthSettledRef.current = true;
+      clearPopupTimer();
+      try {
+        setError('');
+        const res = await apiExchangeOAuthSession(rememberMe);
+        onAuthenticated(res.token, res.user, {
+          isNewUser: res.isNewUser,
+          returnTo: res.returnTo,
+          emailNotice: res.emailNotice,
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not finalize sign-in.');
+      } finally {
+        setOauthBusy(null);
+      }
+    };
+
+    const handlePayload = (data: { type?: string; error?: string } | null) => {
       if (!data || typeof data !== 'object') return;
       if (data.type === 'OAUTH_AUTH_SUCCESS') {
-        if (popupTimerRef.current) {
-          window.clearInterval(popupTimerRef.current);
-          popupTimerRef.current = null;
-        }
-        try {
-          setError('');
-          const res = await apiExchangeOAuthSession(rememberMe);
-          onAuthenticated(res.token, res.user);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : 'Could not finalize sign-in.');
-        } finally {
-          setOauthBusy(null);
-        }
+        void finalizeOAuth();
       } else if (data.type === 'OAUTH_AUTH_ERROR') {
-        if (popupTimerRef.current) {
-          window.clearInterval(popupTimerRef.current);
-          popupTimerRef.current = null;
-        }
+        oauthSettledRef.current = true;
+        clearPopupTimer();
         setOauthBusy(null);
         setError(data.error || 'OAuth sign-in was canceled.');
       }
     };
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) {
+        try {
+          if (new URL(event.origin).host.toLowerCase() !== window.location.host.toLowerCase()) {
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
+      handlePayload(event.data as { type?: string; error?: string } | null);
+    };
+
     window.addEventListener('message', onMessage);
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('yadvi_oauth_channel');
+        bc.onmessage = (ev) => {
+          handlePayload(ev.data as { type?: string; error?: string } | null);
+        };
+      }
+    } catch {
+      bc = null;
+    }
+
     return () => {
       window.removeEventListener('message', onMessage);
-      if (popupTimerRef.current) window.clearInterval(popupTimerRef.current);
+      try {
+        bc?.close();
+      } catch {
+        // ignore close error
+      }
+      clearPopupTimer();
     };
   }, [onAuthenticated, rememberMe]);
 
@@ -260,6 +309,7 @@ export function LoginDesignPage({
     setMode(next);
     setError('');
     setInfo('');
+    setBlockedOAuthUrl(null);
     onNavigateMode?.(next);
   };
 
@@ -268,9 +318,14 @@ export function LoginDesignPage({
   const handleOAuthClick = async (providerId: OAuthProviderId) => {
     setError('');
     setInfo('');
+    setBlockedOAuthUrl(null);
+    oauthSettledRef.current = false;
     setOauthBusy(providerId);
     try {
-      const url = await apiGetOAuthStartUrl(providerId);
+      const currentPath = window.location.pathname + window.location.search;
+      const isAuthRoute = /^\/(login|signup|forgot-password|reset-password)(\/|$|\?)/i.test(currentPath);
+      const returnTo = isAuthRoute ? '/' : currentPath;
+      const url = await apiGetOAuthStartUrl(providerId, returnTo);
       const popup = window.open(
         url,
         'yadvi_oauth_popup',
@@ -278,7 +333,8 @@ export function LoginDesignPage({
       );
       if (!popup) {
         setOauthBusy(null);
-        setError('Popup was blocked by your browser. Please allow popups and try again.');
+        setBlockedOAuthUrl(url);
+        setError('Popup was blocked by your browser. Click below to continue sign-in in this tab.');
         return;
       }
       if (popupTimerRef.current) window.clearInterval(popupTimerRef.current);
@@ -288,9 +344,25 @@ export function LoginDesignPage({
             window.clearInterval(popupTimerRef.current);
             popupTimerRef.current = null;
           }
-          setOauthBusy(null);
+          // Fallback exchange when window.opener is severed (e.g. COOP headers)
+          window.setTimeout(async () => {
+            if (oauthSettledRef.current) return;
+            try {
+              const res = await apiExchangeOAuthSession(rememberMe);
+              oauthSettledRef.current = true;
+              onAuthenticated(res.token, res.user, {
+                isNewUser: res.isNewUser,
+                returnTo: res.returnTo,
+                emailNotice: res.emailNotice,
+              });
+            } catch {
+              // User simply closed the popup before completing sign-in
+            } finally {
+              setOauthBusy(null);
+            }
+          }, 150);
         }
-      }, 500);
+      }, 450);
     } catch (err) {
       setOauthBusy(null);
       setError(err instanceof Error ? err.message : 'Sign-in provider is not available yet.');
@@ -301,14 +373,23 @@ export function LoginDesignPage({
     e.preventDefault();
     setError('');
     setInfo('');
+    setBlockedOAuthUrl(null);
     setBusy(true);
     try {
       if (mode === 'login') {
         const res = await apiLogin(email.trim(), password, rememberMe);
-        onAuthenticated(res.token, res.user);
+        onAuthenticated(res.token, res.user, {
+          isNewUser: res.isNewUser,
+          returnTo: res.returnTo,
+          emailNotice: res.emailNotice,
+        });
       } else if (mode === 'signup') {
         const res = await apiRegister(name.trim(), email.trim(), password, rememberMe);
-        onAuthenticated(res.token, res.user);
+        onAuthenticated(res.token, res.user, {
+          isNewUser: res.isNewUser ?? true,
+          returnTo: res.returnTo,
+          emailNotice: res.emailNotice,
+        });
       } else if (mode === 'forgot') {
         const res = await apiForgotPassword(email.trim());
         setInfo(res.message);
@@ -327,7 +408,11 @@ export function LoginDesignPage({
           setInfo(res.message);
         } else {
           const res = await apiVerifyEmailOtp(email.trim(), otpCode, rememberMe);
-          onAuthenticated(res.token, res.user);
+          onAuthenticated(res.token, res.user, {
+            isNewUser: res.isNewUser,
+            returnTo: res.returnTo,
+            emailNotice: res.emailNotice,
+          });
         }
       }
     } catch (err) {
@@ -509,7 +594,18 @@ export function LoginDesignPage({
 
       {error && (
         <div className="mb-3 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
-          {error}
+          <div>{error}</div>
+          {blockedOAuthUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = blockedOAuthUrl;
+              }}
+              className="mt-2 inline-flex items-center rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 cursor-pointer"
+            >
+              Continue sign-in in this tab
+            </button>
+          )}
         </div>
       )}
       {info && (

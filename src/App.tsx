@@ -13,6 +13,10 @@ import {
   Layers,
   ChevronRight,
   LifeBuoy,
+  User,
+  CheckCircle2,
+  Sparkles,
+  Mail,
 } from 'lucide-react';
 import { ThemeModeSwitcher, type ThemeMode } from './components/ThemeModeSwitcher';
 import { HomeHubView } from './components/HomeHubView';
@@ -31,7 +35,8 @@ import { AdminPanelView } from './components/AdminPanelView';
 import { RelatedToolsFooter } from './components/RelatedToolsFooter';
 import { AdUnitSlot } from './components/AdUnitSlot';
 import { AuthModal } from './components/AuthModal';
-import { LoginDesignPage, type AuthViewMode } from './components/LoginDesignPage';
+import { CustomerAccountModal, type CustomerAccountTab } from './components/CustomerAccountModal';
+import { LoginDesignPage, type AuthCompletionMeta, type AuthViewMode } from './components/LoginDesignPage';
 import { CloudShareModal } from './components/CloudShareModal';
 import { CmsContentView } from './components/CmsContentView';
 import { MenuIcon } from './components/MenuIcon';
@@ -44,6 +49,7 @@ import { ContactPageView } from './components/ContactPageView';
 import { ForumView } from './components/ForumView';
 import { BrandLogo } from './components/BrandLogo';
 import {
+  apiExchangeOAuthSession,
   apiFetchPublicAuthConfig,
   apiFetchVaultFiles,
   apiLogout,
@@ -509,6 +515,14 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
   const [pendingAction, setPendingAction] = useState<PendingAuthAction | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountModalTab, setAccountModalTab] = useState<CustomerAccountTab>('profile');
+  const [postAuthPrompt, setPostAuthPrompt] = useState<{
+    user: AuthUser;
+    isNewUser?: boolean;
+    emailNotice?: string;
+    stayLabel?: string;
+  } | null>(null);
 
   // Wallet files
   const [vaultFiles, setVaultFiles] = useState<VaultFile[]>([]);
@@ -621,17 +635,66 @@ export default function App() {
     apiFetchPublicAuthConfig()
       .then((cfg) => setAuthConfig(cfg))
       .catch(() => undefined);
-    apiRestoreSession()
-      .then((res) => {
-        if (res?.token && res?.user) {
-          setToken(res.token);
-          setUser(res.user);
-          void refreshMonetization(res.token);
-        } else {
-          void refreshMonetization(null);
-        }
-      })
-      .finally(() => setAuthChecking(false));
+    const sp = new URLSearchParams(window.location.search);
+    const hasOAuthComplete = sp.get('oauth_complete') === '1';
+    if (hasOAuthComplete) {
+      sp.delete('oauth_complete');
+      const cleanQs = sp.toString();
+      window.history.replaceState(
+        {},
+        '',
+        window.location.pathname + (cleanQs ? `?${cleanQs}` : '') + window.location.hash
+      );
+      apiExchangeOAuthSession(true)
+        .then((res) => {
+          if (res?.token && res?.user) {
+            setToken(res.token);
+            setUser(res.user);
+            refreshVault(res.token);
+            void refreshMonetization(res.token);
+            setPostAuthPrompt({
+              user: res.user,
+              isNewUser: res.isNewUser,
+              emailNotice: res.emailNotice,
+              stayLabel: 'Continue on Current Page',
+            });
+            return;
+          }
+          return apiRestoreSession().then((restored) => {
+            if (restored?.token && restored?.user) {
+              setToken(restored.token);
+              setUser(restored.user);
+              void refreshMonetization(restored.token);
+            } else {
+              void refreshMonetization(null);
+            }
+          });
+        })
+        .catch(() => {
+          return apiRestoreSession().then((restored) => {
+            if (restored?.token && restored?.user) {
+              setToken(restored.token);
+              setUser(restored.user);
+              void refreshMonetization(restored.token);
+            } else {
+              void refreshMonetization(null);
+            }
+          });
+        })
+        .finally(() => setAuthChecking(false));
+    } else {
+      apiRestoreSession()
+        .then((res) => {
+          if (res?.token && res?.user) {
+            setToken(res.token);
+            setUser(res.user);
+            void refreshMonetization(res.token);
+          } else {
+            void refreshMonetization(null);
+          }
+        })
+        .finally(() => setAuthChecking(false));
+    }
 
     const onError = (e: ErrorEvent) => {
       if (e.message) {
@@ -1149,7 +1212,11 @@ export default function App() {
     [dlGateState, executeExportUpload, flashBanner]
   );
 
-  const handleAuthenticated = async (newToken: string, newUser: AuthUser) => {
+  const handleAuthenticated = async (
+    newToken: string,
+    newUser: AuthUser,
+    meta?: AuthCompletionMeta
+  ) => {
     setToken(newToken);
     setUser(newUser);
     setAuthModalOpen(false);
@@ -1160,8 +1227,16 @@ export default function App() {
       const action = pendingAction;
       setPendingAction(null);
       await action.run(newToken, newUser);
+      if (meta?.emailNotice) {
+        flashBanner(meta.emailNotice);
+      }
     } else {
-      flashBanner(`Welcome, ${newUser.name}.`);
+      setPostAuthPrompt({
+        user: newUser,
+        isNewUser: meta?.isNewUser,
+        emailNotice: meta?.emailNotice,
+        stayLabel: tab === 'auth' ? 'Continue to Page' : 'Stay on Current Page',
+      });
     }
   };
 
@@ -1562,8 +1637,20 @@ export default function App() {
                     </div>
                     <button
                       type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setAccountModalTab('profile');
+                        setAccountModalOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 mt-1 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      <User className="w-3.5 h-3.5 text-rose-600" />
+                      My Account
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleNavigate('vault')}
-                      className="w-full flex items-center gap-2 px-3 py-2 mt-1 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       <Clock className="w-3.5 h-3.5" />
                       Wallet ({vaultFiles.length})
@@ -1937,6 +2024,22 @@ export default function App() {
 
                   <button
                     type="button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setAccountModalTab('profile');
+                      setAccountModalOpen(true);
+                    }}
+                    className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-sm font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      <User className="w-4 h-4" />
+                      My Account (Profile &amp; Orders)
+                    </span>
+                    <ChevronRight className="w-4 h-4 opacity-75" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => handleNavigate('vault')}
                     className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   >
@@ -2243,9 +2346,22 @@ export default function App() {
               logoTaglineColor={siteConfig.logoTaglineColor}
               initialMode={initialMode}
               resetToken={resetTok}
-              onAuthenticated={(nextToken, nextUser) => {
-                handleAuthenticated(nextToken, nextUser);
-                handleNavigate('home');
+              onAuthenticated={(nextToken, nextUser, meta) => {
+                void handleAuthenticated(nextToken, nextUser, meta);
+                const returnTarget = meta?.returnTo;
+                const isSafeRelative =
+                  typeof returnTarget === 'string' &&
+                  returnTarget.startsWith('/') &&
+                  !returnTarget.startsWith('//') &&
+                  !returnTarget.includes('\\') &&
+                  returnTarget !== '/' &&
+                  !/^\/(login|signup|forgot-password|reset-password)/i.test(returnTarget);
+                if (isSafeRelative) {
+                  window.history.replaceState({}, '', returnTarget);
+                  void verifyAndApplyRoute(returnTarget);
+                } else {
+                  handleNavigate('home');
+                }
               }}
               onBackHome={() => handleNavigate('home')}
               onNavigateMode={(nextMode) => {
@@ -2458,6 +2574,97 @@ export default function App() {
         }}
         onAuthenticated={handleAuthenticated}
       />
+
+      {user && token && (
+        <CustomerAccountModal
+          open={accountModalOpen}
+          initialTab={accountModalTab}
+          user={user}
+          token={token}
+          memberStatus={memberStatus}
+          vaultFiles={vaultFiles}
+          onClose={() => setAccountModalOpen(false)}
+          onUserUpdated={(updated) => {
+            setUser(updated);
+            flashBanner('Account profile updated.');
+          }}
+          onOpenPricing={() => handleNavigate('pricing')}
+          onOpenStore={() => handleNavigate('store')}
+          onOpenWallet={() => handleNavigate('vault')}
+          onLogout={handleLogout}
+        />
+      )}
+
+      {postAuthPrompt && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Signed in"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  {postAuthPrompt.isNewUser
+                    ? `Welcome, ${postAuthPrompt.user.name}!`
+                    : `Signed in as ${postAuthPrompt.user.name}`}
+                </h3>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                  {postAuthPrompt.isNewUser
+                    ? 'Your customer account is ready and your saved files are protected for 30 days.'
+                    : 'Choose where you would like to go next.'}
+                </p>
+              </div>
+            </div>
+
+            {postAuthPrompt.emailNotice && (
+              <div className="mt-4 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <span>{postAuthPrompt.emailNotice}</span>
+              </div>
+            )}
+
+            <div className="mt-5 grid gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPostAuthPrompt(null)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-900 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                {postAuthPrompt.stayLabel || 'Stay on Current Page'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPostAuthPrompt(null);
+                  setAccountModalTab('profile');
+                  setAccountModalOpen(true);
+                }}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:opacity-90 dark:bg-rose-600 cursor-pointer"
+              >
+                <User className="h-3.5 w-3.5" />
+                Go to My Account (Profile, Plan &amp; Orders)
+              </button>
+              {!memberStatus?.isPremium && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostAuthPrompt(null);
+                    handleNavigate('pricing');
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200 transition-colors hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  View Subscription Plans &amp; Offers
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {token && (
         <CloudShareModal

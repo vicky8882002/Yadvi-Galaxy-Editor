@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { getLoginDesignById } from '../data/loginDesigns';
 import { DEFAULT_AUTH_METHODS } from '../data/defaultAuthEmailConfig';
 import type { AuthUser, PublicAuthConfig } from '../types';
-import { LoginDesignPage } from './LoginDesignPage';
+import { LoginDesignPage, type AuthCompletionMeta } from './LoginDesignPage';
 
 interface AuthModalProps {
   open: boolean;
@@ -25,7 +25,7 @@ interface AuthModalProps {
   logoTaglineText?: string;
   logoTaglineColor?: string;
   onClose: () => void;
-  onAuthenticated: (token: string, user: AuthUser) => void;
+  onAuthenticated: (token: string, user: AuthUser, meta?: AuthCompletionMeta) => void;
 }
 
 const FALLBACK_PUBLIC_AUTH: PublicAuthConfig = {

@@ -232,12 +232,30 @@ export function isAllowedRequestOrigin(req: Request): boolean {
   if (!origin) return false;
   const expected = getExpectedOrigin(req);
   if (origin === expected) return true;
+  try {
+    const originUrl = new URL(origin);
+    const originHost = originUrl.host.toLowerCase();
+    const fwdHost = (req.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase();
+    const reqHost = (req.get('host') || '').trim().toLowerCase();
+    if (fwdHost && originHost === fwdHost) return true;
+    if (reqHost && originHost === reqHost) return true;
+  } catch {
+    return false;
+  }
   if (process.env.NODE_ENV !== 'production') {
     if (origin === 'http://localhost:3000' || origin === 'http://127.0.0.1:3000') {
       return true;
     }
   }
   return false;
+}
+
+export function sanitizeReturnPath(raw: unknown): string {
+  if (typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) return '/';
+  if (trimmed.startsWith('/auth/callback')) return '/';
+  return trimmed.slice(0, 300) || '/';
 }
 
 const MAX_PENDING_STATES = 1000;
@@ -247,6 +265,7 @@ interface PendingStateEntry {
   provider: OAuthProviderId;
   nonceHash: string;
   codeVerifier?: string;
+  returnTo?: string;
   expiresAt: number;
 }
 
@@ -256,6 +275,9 @@ const LOGIN_SESSION_TTL_MS = 5 * 60 * 1000;
 interface PendingOAuthLogin {
   userId: string;
   provider: OAuthProviderId;
+  isNewUser?: boolean;
+  emailSentNote?: string;
+  returnTo?: string;
   expiresAt: number;
 }
 
@@ -306,7 +328,8 @@ export const OAUTH_LOGIN_COOKIE = 'oauth_session';
 export function buildAuthorizeUrl(
   providerId: OAuthProviderId,
   req: Request,
-  res: Response
+  res: Response,
+  returnTo?: string
 ): string {
   const def = OAUTH_PROVIDER_DEFS[providerId];
   const creds = getOAuthCredentials(providerId);
@@ -318,11 +341,13 @@ export function buildAuthorizeUrl(
   const state = crypto.randomBytes(24).toString('base64url');
   const nonce = crypto.randomBytes(24).toString('base64url');
   const codeVerifier = def.usesPkce ? crypto.randomBytes(32).toString('base64url') : undefined;
+  const safeReturnTo = sanitizeReturnPath(returnTo);
 
   pendingStates.set(state, {
     provider: providerId,
     nonceHash: sha256Hex(nonce),
     codeVerifier,
+    returnTo: safeReturnTo,
     expiresAt: Date.now() + STATE_TTL_MS,
   });
 
@@ -358,7 +383,7 @@ export function consumeOAuthState(
   nonceCookie: string | undefined,
   req: Request,
   res: Response
-): { provider: OAuthProviderId; codeVerifier?: string } | null {
+): { provider: OAuthProviderId; codeVerifier?: string; returnTo?: string } | null {
   const secureCookie = detectHttpsRequest(req);
   res.clearCookie(OAUTH_NONCE_COOKIE, {
     httpOnly: true,
@@ -377,20 +402,24 @@ export function consumeOAuthState(
   if (expectedBuf.length !== actualBuf.length) return null;
   if (!crypto.timingSafeEqual(expectedBuf, actualBuf)) return null;
 
-  return { provider: entry.provider, codeVerifier: entry.codeVerifier };
+  return { provider: entry.provider, codeVerifier: entry.codeVerifier, returnTo: entry.returnTo };
 }
 
 export function saveOAuthLoginCookie(
   userId: string,
   provider: OAuthProviderId,
   req: Request,
-  res: Response
+  res: Response,
+  meta?: { isNewUser?: boolean; emailSentNote?: string; returnTo?: string }
 ): void {
   pruneExpiredLogins();
   const sid = crypto.randomBytes(32).toString('base64url');
   pendingLogins.set(sha256Hex(sid), {
     userId,
     provider,
+    isNewUser: meta?.isNewUser,
+    emailSentNote: meta?.emailSentNote,
+    returnTo: meta?.returnTo ? sanitizeReturnPath(meta.returnTo) : undefined,
     expiresAt: Date.now() + LOGIN_SESSION_TTL_MS,
   });
 
@@ -584,13 +613,18 @@ function escapeHtmlBasic(str: string): string {
 export function renderOAuthCallbackHtml(
   success: boolean,
   message: string,
-  expectedOrigin: string
+  expectedOrigin: string,
+  opts?: { isNewUser?: boolean; returnTo?: string }
 ): string {
   const safeOrigin = JSON.stringify(expectedOrigin);
   const safeMsg = escapeHtmlBasic(message);
+  const safeReturnTo = sanitizeReturnPath(opts?.returnTo || '/');
+  const redirectTarget = JSON.stringify(
+    safeReturnTo + (safeReturnTo.includes('?') ? '&' : '?') + 'oauth_complete=1'
+  );
   const payload = JSON.stringify(
     success
-      ? { type: 'OAUTH_AUTH_SUCCESS' }
+      ? { type: 'OAUTH_AUTH_SUCCESS', isNewUser: Boolean(opts?.isNewUser), returnTo: safeReturnTo }
       : { type: 'OAUTH_AUTH_ERROR', error: message }
   );
   const title = success ? 'Sign-in complete' : 'Sign-in failed';
@@ -608,7 +642,7 @@ export function renderOAuthCallbackHtml(
   .dot { width:44px; height:44px; border-radius:999px; background:${accent}; color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:20px; font-weight:700; margin-bottom:14px; }
   h1 { margin:0 0 8px; font-size:18px; }
   p { margin:0 0 18px; font-size:13px; color:#475569; line-height:1.5; }
-  button { background:#0f172a; color:#fff; border:0; border-radius:10px; padding:10px 18px; font-weight:600; cursor:pointer; }
+  button, a.btn { display:inline-block; background:#0f172a; color:#fff; border:0; border-radius:10px; padding:10px 18px; font-weight:600; font-size:13px; text-decoration:none; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -616,19 +650,42 @@ export function renderOAuthCallbackHtml(
     <div class="dot">${success ? '✓' : '!'}</div>
     <h1>${escapeHtmlBasic(title)}</h1>
     <p>${safeMsg}</p>
-    <button type="button" onclick="window.close()">Close window</button>
+    <button type="button" onclick="try{window.close();}catch(e){} window.location.href=${redirectTarget};">Continue</button>
   </div>
   <script>
     (function () {
       var targetOrigin = ${safeOrigin};
       var message = ${payload};
+      var sentToOpener = false;
       try {
         if (window.opener && !window.opener.closed) {
           window.opener.postMessage(message, targetOrigin);
+          sentToOpener = true;
+        }
+      } catch (e) {}
+      try {
+        if (window.opener && !window.opener.closed && window.location.origin !== targetOrigin) {
+          window.opener.postMessage(message, window.location.origin);
+          sentToOpener = true;
+        }
+      } catch (e) {}
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          var bc = new BroadcastChannel('yadvi_oauth_channel');
+          bc.postMessage(message);
+          bc.close();
         }
       } catch (e) {}
       if (${success ? 'true' : 'false'}) {
-        setTimeout(function () { try { window.close(); } catch (e) {} }, 350);
+        if (sentToOpener) {
+          setTimeout(function () { try { window.close(); } catch (e) {} }, 350);
+        } else {
+          // Popup opener was severed (e.g. COOP header or full-page redirect flow): return directly to the app
+          setTimeout(function () {
+            try { window.close(); } catch (e) {}
+            window.location.replace(${redirectTarget});
+          }, 450);
+        }
       }
     })();
   </script>

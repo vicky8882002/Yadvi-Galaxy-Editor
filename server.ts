@@ -1229,10 +1229,10 @@ async function sendAuthEmailSafe(
   to: string,
   name: string,
   extra?: { code?: string; actionUrl?: string; expiresMinutes?: number }
-) {
+): Promise<{ status: 'sent' | 'captured' | 'failed'; notice: string }> {
   const tpl = emailTemplatesConfig[templateId];
   const brandName = siteConfig?.brandName || 'Yadvi Galaxy';
-  await dispatchEmail({
+  const entry = await dispatchEmail({
     provider: emailSettingsConfig.activeProvider,
     settings: emailSettingsConfig,
     template: tpl,
@@ -1246,13 +1246,32 @@ async function sendAuthEmailSafe(
       actionUrl: extra?.actionUrl,
       expiresMinutes: extra?.expiresMinutes,
     },
-    onLog: (entry) => {
-      recordOutboxEntry(entry);
-      if (entry.status === 'failed') {
-        logSystemError('warn', 'auth', `Email failed (${entry.provider}): ${entry.error || 'error'}`, `/email/${templateId}`);
+    onLog: (logEntry) => {
+      recordOutboxEntry(logEntry);
+      if (logEntry.status === 'failed') {
+        logSystemError(
+          'warn',
+          'auth',
+          `Email failed (${logEntry.provider}): ${logEntry.error || 'error'}`,
+          `/email/${templateId}`
+        );
       }
     },
   });
+
+  if (entry.status === 'sent') {
+    return { status: 'sent', notice: `Welcome email sent to ${to}.` };
+  }
+  if (entry.status === 'captured') {
+    return {
+      status: 'captured',
+      notice: `Welcome email saved in Admin Preview Outbox (configure an email provider in Admin → Email Providers to deliver to ${to}).`,
+    };
+  }
+  return {
+    status: 'failed',
+    notice: `Account created, but welcome email could not be delivered (${entry.error || 'check Email Provider settings'}).`,
+  };
 }
 
 async function sendNotificationEmailSafe(params: {
@@ -2777,7 +2796,7 @@ async function startServer() {
   });
 
   // --- Authentication Endpoints ---
-  app.post('/api/auth/register', jsonParser, (req, res) => {
+  app.post('/api/auth/register', jsonParser, async (req, res) => {
     if (!authMethodsConfig.registrationEnabled) {
       res.status(403).json({ error: 'New account registration is currently disabled by the administrator.' });
       return;
@@ -2817,7 +2836,7 @@ async function startServer() {
       role: ADMIN_ENV_EMAIL && rawEmail === ADMIN_ENV_EMAIL ? 'admin' : 'customer',
       phone: '',
       company: '',
-      notes: '',
+      notes: 'Signed up via Email & Password',
       passwordSalt: salt,
       passwordHash: hash,
       createdAt: Date.now(),
@@ -2827,13 +2846,18 @@ async function startServer() {
     usersById.set(user.id, user);
     saveUsers();
     triggerDbSyncSafe();
+    logSystemError('info', 'auth', `New customer registered: ${user.email}`, '/api/auth/register');
 
-    void sendAuthEmailSafe('signup_welcome', user.email, user.name, {
+    const emailResult = await sendAuthEmailSafe('signup_welcome', user.email, user.name, {
       actionUrl: `${getExpectedOrigin(req)}/pdf-editor`,
     });
 
     const rememberMe = req.body?.rememberMe !== false;
-    res.status(201).json(issueUserSession(req, res, user, rememberMe));
+    res.status(201).json({
+      ...issueUserSession(req, res, user, rememberMe),
+      isNewUser: true,
+      emailNotice: emailResult.notice,
+    });
   });
 
   app.post('/api/auth/login', jsonParser, (req, res) => {
@@ -2905,7 +2929,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/otp/verify', jsonParser, (req, res) => {
+  app.post('/api/auth/otp/verify', jsonParser, async (req, res) => {
     if (!authMethodsConfig.magicLinkOtpEnabled) {
       res.status(403).json({ error: 'Email code sign-in is currently disabled.' });
       return;
@@ -2943,11 +2967,14 @@ async function startServer() {
     emailOtpStore.delete(rawEmail);
 
     let user = usersByEmail.get(rawEmail);
+    let isNewUser = false;
+    let emailNotice: string | undefined;
     if (!user) {
       if (!authMethodsConfig.registrationEnabled) {
         res.status(403).json({ error: 'Account registration is disabled.' });
         return;
       }
+      isNewUser = true;
       const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
       user = {
         id: crypto.randomUUID(),
@@ -2966,9 +2993,18 @@ async function startServer() {
       usersById.set(user.id, user);
       saveUsers();
       triggerDbSyncSafe();
+      logSystemError('info', 'auth', `New customer registered via email code: ${user.email}`, '/api/auth/otp/verify');
+      const emailResult = await sendAuthEmailSafe('signup_welcome', user.email, user.name, {
+        actionUrl: `${getExpectedOrigin(req)}/pdf-editor`,
+      });
+      emailNotice = emailResult.notice;
     }
     const rememberMe = req.body?.rememberMe !== false;
-    res.json(issueUserSession(req, res, user, rememberMe));
+    res.json({
+      ...issueUserSession(req, res, user, rememberMe),
+      isNewUser,
+      emailNotice,
+    });
   });
 
   // --- Forgot & Reset Password ---
@@ -3063,7 +3099,8 @@ async function startServer() {
       return;
     }
     try {
-      const url = buildAuthorizeUrl(providerId, req, res);
+      const returnTo = typeof req.query.returnTo === 'string' ? req.query.returnTo : undefined;
+      const url = buildAuthorizeUrl(providerId, req, res, returnTo);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ url, provider: providerId });
     } catch (err) {
@@ -3087,7 +3124,11 @@ async function startServer() {
       res
         .status(400)
         .setHeader('Content-Type', 'text/html; charset=utf-8')
-        .send(renderOAuthCallbackHtml(false, 'Sign-in was canceled or denied by the provider.', expectedOrigin));
+        .send(
+          renderOAuthCallbackHtml(false, 'Sign-in was canceled or denied by the provider.', expectedOrigin, {
+            returnTo: stateInfo?.returnTo,
+          })
+        );
       return;
     }
     if (!stateInfo || !code) {
@@ -3106,14 +3147,21 @@ async function startServer() {
         stateInfo.codeVerifier
       );
       let user = usersByEmail.get(profile.email);
+      let isNewUser = false;
+      let emailSentNote: string | undefined;
       if (!user) {
         if (!authMethodsConfig.registrationEnabled) {
           res
             .status(403)
             .setHeader('Content-Type', 'text/html; charset=utf-8')
-            .send(renderOAuthCallbackHtml(false, 'New account registration is disabled.', expectedOrigin));
+            .send(
+              renderOAuthCallbackHtml(false, 'New account registration is disabled.', expectedOrigin, {
+                returnTo: stateInfo.returnTo,
+              })
+            );
           return;
         }
+        isNewUser = true;
         const { salt, hash } = hashPassword(crypto.randomBytes(24).toString('hex'));
         user = {
           id: crypto.randomUUID(),
@@ -3132,16 +3180,43 @@ async function startServer() {
         usersById.set(user.id, user);
         saveUsers();
         triggerDbSyncSafe();
-        void sendAuthEmailSafe('signup_welcome', user.email, user.name, {
+        logSystemError(
+          'info',
+          'auth',
+          `New customer registered via ${OAUTH_PROVIDER_DEFS[stateInfo.provider].label}: ${user.email}`,
+          '/auth/callback'
+        );
+        const emailResult = await sendAuthEmailSafe('signup_welcome', user.email, user.name, {
           actionUrl: `${expectedOrigin}/pdf-editor`,
         });
+        emailSentNote = emailResult.notice;
+      } else {
+        logSystemError(
+          'info',
+          'auth',
+          `Customer signed in via ${OAUTH_PROVIDER_DEFS[stateInfo.provider].label}: ${user.email}`,
+          '/auth/callback'
+        );
       }
 
-      saveOAuthLoginCookie(user.id, stateInfo.provider, req, res);
+      saveOAuthLoginCookie(user.id, stateInfo.provider, req, res, {
+        isNewUser,
+        emailSentNote,
+        returnTo: stateInfo.returnTo,
+      });
       res
         .status(200)
         .setHeader('Content-Type', 'text/html; charset=utf-8')
-        .send(renderOAuthCallbackHtml(true, `Signed in as ${user.email}. Returning to Yadvi Galaxy...`, expectedOrigin));
+        .send(
+          renderOAuthCallbackHtml(
+            true,
+            isNewUser
+              ? `Account created for ${user.email}! Returning to Yadvi Galaxy...`
+              : `Signed in as ${user.email}. Returning to Yadvi Galaxy...`,
+            expectedOrigin,
+            { isNewUser, returnTo: stateInfo.returnTo }
+          )
+        );
     } catch (err) {
       logSystemError(
         'warn',
@@ -3156,7 +3231,8 @@ async function startServer() {
           renderOAuthCallbackHtml(
             false,
             err instanceof Error ? err.message : 'Could not complete sign-in.',
-            expectedOrigin
+            expectedOrigin,
+            { returnTo: stateInfo.returnTo }
           )
         );
     }
@@ -3182,7 +3258,12 @@ async function startServer() {
     }
     const rememberMe = req.body?.rememberMe !== false;
     res.setHeader('Cache-Control', 'no-store');
-    res.json(issueUserSession(req, res, user, rememberMe));
+    res.json({
+      ...issueUserSession(req, res, user, rememberMe),
+      isNewUser: Boolean(login.isNewUser),
+      returnTo: login.returnTo,
+      emailNotice: login.emailSentNote,
+    });
   });
 
   app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {

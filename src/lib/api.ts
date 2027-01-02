@@ -5,6 +5,9 @@ export interface AuthResponse {
   expiresAt: number;
   rememberMe?: boolean;
   user: AuthUser;
+  isNewUser?: boolean;
+  returnTo?: string;
+  emailNotice?: string;
 }
 
 export async function apiFetchPublicAuthConfig(): Promise<PublicAuthConfig> {
@@ -124,8 +127,12 @@ export async function apiResetPassword(
   return data;
 }
 
-export async function apiGetOAuthStartUrl(provider: OAuthProviderId): Promise<string> {
-  const res = await fetch(`/api/auth/oauth/${encodeURIComponent(provider)}/url`, {
+export async function apiGetOAuthStartUrl(
+  provider: OAuthProviderId,
+  returnTo?: string
+): Promise<string> {
+  const qs = returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : '';
+  const res = await fetch(`/api/auth/oauth/${encodeURIComponent(provider)}/url${qs}`, {
     credentials: 'include',
     cache: 'no-store',
   });
