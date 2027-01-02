@@ -13,6 +13,7 @@ import { promisify } from 'util';
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import { parseInvoiceWithGemini } from './server/invoiceParserService.ts';
+import { inspectPdfLockStatus, unlockPdfWorkflow } from './src/server/pdfUnlockEngine.ts';
 
 const execFileAsync = promisify(execFile);
 import { getAllSeoRoutes, resolveRoute } from './src/data/routes.ts';
@@ -6562,42 +6563,16 @@ async function startServer() {
       try {
         await fs.promises.writeFile(srcPath, rawBuf);
 
-        let pdfLibEncrypted = false;
-        let pageCount: number | null = null;
-        try {
-          const loaded = await PDFDocument.load(rawBuf, {
-            ignoreEncryption: true,
-            updateMetadata: false,
-          });
-          pdfLibEncrypted = loaded.isEncrypted;
-          pageCount = loaded.getPageCount();
-        } catch {
-          // Some AES-256 PDFs cannot be parsed by pdf-lib without decryption; rely on Ghostscript below.
-        }
-
-        const hasEncryptMarker = rawBuf.includes('/Encrypt');
-        let gsPassedWithoutPassword = false;
-        try {
-          await execFileAsync(
-            'gs',
-            ['-q', '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=nullpage', '-sPDFPassword=', srcPath],
-            { timeout: 15_000, maxBuffer: 1024 * 1024 }
-          );
-          gsPassedWithoutPassword = true;
-        } catch {
-          gsPassedWithoutPassword = false;
-        }
-
-        const isEncrypted = pdfLibEncrypted || hasEncryptMarker || !gsPassedWithoutPassword;
-        const requiresPassword = !gsPassedWithoutPassword && isEncrypted;
-
-        if (!gsPassedWithoutPassword && !pdfLibEncrypted && !hasEncryptMarker) {
+        const inspected = await inspectPdfLockStatus(rawBuf, srcPath);
+        if (!inspected.readable) {
           await fs.promises.unlink(srcPath).catch(() => undefined);
           res.status(400).json({
             error: 'Could not read this PDF file. Please verify the file is not corrupted.',
           });
           return;
         }
+
+        const { pageCount, isEncrypted, requiresPassword } = inspected;
 
         const now = Date.now();
         const session: UnlockPendingSession = {
@@ -6676,19 +6651,23 @@ async function startServer() {
     }
 
     try {
-      const gsArgs = [
-        '-q',
-        '-dNOPAUSE',
-        '-dBATCH',
-        '-dSAFER',
-        '-sDEVICE=pdfwrite',
-        ...(rawPassword ? [`-sPDFPassword=${rawPassword}`] : []),
-        `-sOutputFile=${outPath}`,
+      const pdfBytes = await fs.promises.readFile(session.filePath);
+      const outcome = await unlockPdfWorkflow(
         session.filePath,
-      ];
-      await execFileAsync('gs', gsArgs, { timeout: 60_000, maxBuffer: 2 * 1024 * 1024 });
+        outPath,
+        pdfBytes,
+        rawPassword,
+        session.requiresPassword
+      );
 
-      const outBuf = await fs.promises.readFile(outPath);
+      if (!outcome.ok || !outcome.pdfBuffer) {
+        res.status(outcome.status || 401).json({
+          error: outcome.error || 'Incorrect PDF password. Please check your password and try again.',
+        });
+        return;
+      }
+
+      const outBuf = outcome.pdfBuffer;
       if (!outBuf.length || !outBuf.subarray(0, 1024).includes('%PDF-')) {
         res.status(500).json({ error: 'Unlocked PDF output was empty or invalid.' });
         return;
@@ -6705,15 +6684,9 @@ async function startServer() {
       res.setHeader('Content-Length', String(outBuf.length));
       res.status(200).send(outBuf);
     } catch {
-      if (session.requiresPassword) {
-        res.status(401).json({
-          error: 'Incorrect PDF password. Please check your password and try again.',
-        });
-      } else {
-        res.status(422).json({
-          error: 'Could not unlock this PDF. If it uses an open/owner password, enter it above.',
-        });
-      }
+      res.status(500).json({
+        error: 'Unexpected error while unlocking this PDF. Please try again.',
+      });
     } finally {
       await fs.promises.unlink(outPath).catch(() => undefined);
     }
