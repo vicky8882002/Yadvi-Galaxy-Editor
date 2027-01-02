@@ -14,6 +14,7 @@ import {
   Globe,
   ShieldCheck,
   Receipt,
+  Images,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import { getTabHref } from '../data/routes';
@@ -90,6 +91,13 @@ const PRIMARY_TOOLS = [
     title: 'Image Resizer',
     kicker: 'px · cm · in · mm · %',
     description: 'Resize photos precisely in pixels, centimeters, inches, or millimeters at custom DPI—with passport, A4, Letter, and social presets.',
+  },
+  {
+    tab: 'bulk-resizer' as AppTab,
+    icon: Images,
+    title: 'Bulk Resize & Rename',
+    kicker: 'Up to 100 images · Pattern rename',
+    description: 'Batch resize up to 100 photos together or individually, rename files inline or by pattern, and export directly with new filenames.',
   },
   {
     tab: 'converter' as AppTab,

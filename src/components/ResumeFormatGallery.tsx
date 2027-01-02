@@ -76,14 +76,30 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'sidebar-stripe-edge' ||
       fmt.layoutType === 'overlap-name-rail' ||
       fmt.layoutType === 'right-accent-card' ||
-      fmt.layoutType === 'corner-triangle'
+      fmt.layoutType === 'corner-triangle' ||
+      fmt.layoutType === 'hero-name-left-rail' ||
+      fmt.layoutType === 'split-summary-ribbon' ||
+      fmt.layoutType === 'navy-rail-split-band' ||
+      fmt.layoutType === 'circled-badge-timeline' ||
+      fmt.layoutType === 'timeline-dot-rail' ||
+      fmt.layoutType === 'hatched-dark-sidebar' ||
+      fmt.layoutType === 'navy-timeline-sidebar' ||
+      fmt.layoutType === 'yellow-star-sidebar' ||
+      fmt.layoutType === 'sky-ring-right-rail' ||
+      fmt.layoutType === 'amber-corner-charcoal' ||
+      fmt.layoutType === 'emerald-pixel-sidebar' ||
+      fmt.layoutType === 'emerald-pill-sidebar' ||
+      fmt.layoutType === 'pastel-blob-clean' ||
+      fmt.layoutType === 'diamond-star-clean' ||
+      fmt.layoutType === 'navy-diagonal-edge'
     );
   }
   if (group === 'bento') {
     return (
       fmt.layoutType === 'bento' ||
       fmt.layoutType === 'cards' ||
-      fmt.layoutType === 'floating-header-card'
+      fmt.layoutType === 'floating-header-card' ||
+      fmt.layoutType === 'dark-pill-hero'
     );
   }
   if (group === 'creative') {
@@ -99,7 +115,16 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'arch-header' ||
       fmt.layoutType === 'corner-triangle' ||
       fmt.layoutType === 'pill-header-strip' ||
-      fmt.layoutType === 'overlap-name-rail'
+      fmt.layoutType === 'overlap-name-rail' ||
+      fmt.layoutType === 'hatched-dark-sidebar' ||
+      fmt.layoutType === 'yellow-star-sidebar' ||
+      fmt.layoutType === 'sky-ring-right-rail' ||
+      fmt.layoutType === 'amber-corner-charcoal' ||
+      fmt.layoutType === 'orange-radial-skills' ||
+      fmt.layoutType === 'emerald-pixel-sidebar' ||
+      fmt.layoutType === 'wave-starburst-header' ||
+      fmt.layoutType === 'pastel-blob-clean' ||
+      fmt.layoutType === 'navy-diagonal-edge'
     );
   }
   if (group === 'editorial') {
@@ -113,7 +138,10 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'boxed-grid' ||
       fmt.layoutType === 'numbered-editorial' ||
       fmt.layoutType === 'newspaper-two-col' ||
-      fmt.layoutType === 'classic-academic'
+      fmt.layoutType === 'classic-academic' ||
+      fmt.layoutType === 'top-photo-table' ||
+      fmt.layoutType === 'swiss-label-pills' ||
+      fmt.layoutType === 'diamond-star-clean'
     );
   }
   if (group === 'timeline') {
@@ -122,7 +150,10 @@ function matchesGroup(fmt: ResumeFormatSpec, group: LayoutGroupFilter): boolean 
       fmt.layoutType === 'stepped-blocks' ||
       fmt.layoutType === 'date-left-column' ||
       fmt.layoutType === 'numbered-editorial' ||
-      fmt.layoutType === 'classic-academic'
+      fmt.layoutType === 'classic-academic' ||
+      fmt.layoutType === 'circled-badge-timeline' ||
+      fmt.layoutType === 'timeline-dot-rail' ||
+      fmt.layoutType === 'navy-timeline-sidebar'
     );
   }
   return true;

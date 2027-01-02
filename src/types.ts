@@ -8,6 +8,7 @@ export type AppTab =
   | 'converter'
   | 'bg-remover'
   | 'resizer'
+  | 'bulk-resizer'
   | 'vault'
   | 'blog'
   | 'post'

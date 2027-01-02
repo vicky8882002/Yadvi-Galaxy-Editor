@@ -430,12 +430,30 @@ export const ResumeMakerView: React.FC<ResumeMakerViewProps> = ({
   const handleFlipSidebarSide = () => {
     pushHistory();
     setStyle((s) => {
-      const leftSide = new Set([
+      const leftSide = new Set<ResumeLayoutType>([
         'sidebar-left',
         'diagonal-left',
         'sidebar-card-left',
         'vertical-name',
         'date-left-column',
+        'minimal-two-col',
+        'sidebar-stripe-edge',
+        'corner-triangle',
+        'overlap-name-rail',
+        'hero-name-left-rail',
+        'navy-rail-split-band',
+        'circled-badge-timeline',
+        'timeline-dot-rail',
+        'hatched-dark-sidebar',
+        'navy-timeline-sidebar',
+        'yellow-star-sidebar',
+        'amber-corner-charcoal',
+        'emerald-pixel-sidebar',
+        'wave-starburst-header',
+        'dark-pill-hero',
+        'emerald-pill-sidebar',
+        'diamond-star-clean',
+        'navy-diagonal-edge',
       ]);
       const nextType: ResumeLayoutType = leftSide.has(s.layoutType)
         ? 'sidebar-right'

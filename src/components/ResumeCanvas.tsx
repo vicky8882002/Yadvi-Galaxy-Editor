@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   GripVertical,
   Mail,
@@ -79,6 +79,8 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
   onMoveSection,
   previewOnly = false,
 }) => {
+  const uid = useId().replace(/:/g, '');
+  const hatchPatternId = `hatch_${uid}`;
   const [draggingId, setDraggingId] = useState<ResumeSectionId | null>(null);
   const [dropTarget, setDropTarget] = useState<{
     zone: ResumeDropZone;
@@ -571,9 +573,18 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
                 <span className="font-bold" style={{ color: bodyColor }}>
                   {exp.role}
                 </span>
-                <span className="text-[0.86em] tabular-nums" style={{ color: mutedColor }}>
-                  {exp.startDate} – {exp.current ? 'Present' : exp.endDate}
-                </span>
+                {style.layoutType === 'swiss-label-pills' ? (
+                  <span
+                    className="text-[0.76em] font-semibold px-2 py-0.5 rounded-sm tabular-nums"
+                    style={{ backgroundColor: style.primaryColor, color: '#FFFFFF' }}
+                  >
+                    {exp.startDate} – {exp.current ? 'Present' : exp.endDate}
+                  </span>
+                ) : (
+                  <span className="text-[0.86em] tabular-nums" style={{ color: mutedColor }}>
+                    {exp.startDate} – {exp.current ? 'Present' : exp.endDate}
+                  </span>
+                )}
               </div>
               <div className="text-[0.92em] font-medium" style={{ color: mutedColor }}>
                 {exp.company && (() => {
@@ -691,6 +702,138 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     }
 
     if (secId === 'skills') {
+      if (style.layoutType === 'yellow-star-sidebar') {
+        return (
+          <div className="space-y-2">
+            {data.skills.map((g) => (
+              <div key={g.id}>
+                <div className="font-semibold text-[0.9em]" style={{ color: bodyColor }}>
+                  {g.category}
+                </div>
+                <div className="flex items-center gap-0.5 text-[0.95em] my-0.5" aria-hidden="true">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <span
+                      key={n}
+                      style={{
+                        color: n <= g.level ? accentColor : 'rgba(15,23,42,0.2)',
+                      }}
+                    >
+                      ★
+                    </span>
+                  ))}
+                </div>
+                {g.items.length > 0 && (
+                  <div className="text-[0.8em]" style={{ color: mutedColor }}>
+                    {g.items.join(', ')}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      if (style.layoutType === 'orange-radial-skills') {
+        const radius = 13;
+        const circ = 2 * Math.PI * radius;
+        return (
+          <div className="grid grid-cols-2 gap-3">
+            {data.skills.map((g) => {
+              const pct = Math.max(25, Math.min(100, g.level * 20));
+              const dashOffset = circ - (pct / 100) * circ;
+              return (
+                <div key={g.id} className="flex items-start gap-2.5">
+                  <svg width="34" height="34" viewBox="0 0 34 34" className="shrink-0 -mt-0.5" aria-hidden="true">
+                    <circle
+                      cx="17"
+                      cy="17"
+                      r={radius}
+                      fill="none"
+                      stroke={style.borderColor}
+                      strokeWidth="3.5"
+                    />
+                    <circle
+                      cx="17"
+                      cy="17"
+                      r={radius}
+                      fill="none"
+                      stroke={style.primaryColor}
+                      strokeWidth="3.5"
+                      strokeDasharray={circ}
+                      strokeDashoffset={dashOffset}
+                      strokeLinecap="round"
+                      transform="rotate(-90 17 17)"
+                    />
+                  </svg>
+                  <div className="min-w-0">
+                    <div className="font-bold text-[0.88em] leading-tight" style={{ color: bodyColor }}>
+                      {g.category}
+                    </div>
+                    <div className="text-[0.79em] leading-snug mt-0.5" style={{ color: mutedColor }}>
+                      {g.items.join(', ')}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      }
+
+      if (style.layoutType === 'dark-pill-hero') {
+        return (
+          <div className="space-y-2">
+            {data.skills.map((g) => (
+              <div key={g.id}>
+                <div className="font-semibold text-[0.9em]" style={{ color: bodyColor }}>
+                  {g.category}
+                </div>
+                <div className="grid grid-cols-5 gap-1 my-1" aria-hidden="true">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <span
+                      key={n}
+                      className="h-1.5 rounded-[1px]"
+                      style={{
+                        backgroundColor:
+                          n <= g.level
+                            ? accentColor
+                            : inSidebar && isSidebarDark
+                              ? 'rgba(255,255,255,0.22)'
+                              : style.borderColor,
+                      }}
+                    />
+                  ))}
+                </div>
+                <div className="text-[0.8em]" style={{ color: mutedColor }}>
+                  {g.items.join(', ')}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      }
+
+      if ((style.layoutType === 'top-photo-table' || style.layoutType === 'swiss-label-pills') && !inSidebar) {
+        return (
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+            {data.skills.map((g) => (
+              <div
+                key={g.id}
+                className="pb-1.5"
+                style={{ borderBottom: `1.5px solid ${style.primaryColor}` }}
+              >
+                <div className="font-bold text-[0.9em]" style={{ color: style.primaryColor }}>
+                  {g.category}
+                </div>
+                <div className="text-[0.82em] mt-0.5" style={{ color: bodyColor }}>
+                  {g.items.filter(Boolean).join(', ')}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      }
+
       if (style.skillStyle === 'tags') {
         return (
           <div className="space-y-2">
@@ -1028,12 +1171,140 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     return null;
   };
 
+  type SectionBlockOpts = {
+    card?: boolean;
+    timeline?: boolean;
+    swiss?: boolean;
+    dateLeft?: boolean;
+    pillHeading?: boolean;
+    greenIconPill?: boolean;
+    hollowDotSpine?: boolean;
+    circledNum?: boolean;
+    diamondStar?: boolean;
+    boxedIcon?: boolean;
+    dottedHeading?: boolean;
+  };
+
+  const renderCustomLayoutHeading = (
+    rawLabel: string,
+    inSidebar: boolean,
+    index: number,
+    opts?: SectionBlockOpts
+  ) => {
+    const label = formatHeadline(rawLabel);
+    const color = inSidebar && isSidebarDark ? '#FFFFFF' : style.primaryColor;
+    const ruleColor = inSidebar && isSidebarDark ? 'rgba(255,255,255,0.28)' : style.borderColor;
+    const size = Math.max(10.5, fontSizePx * 1.0);
+
+    if (opts?.pillHeading) {
+      return (
+        <div className="mb-2">
+          <span
+            className="inline-block px-3 py-0.5 rounded-[4px] font-bold uppercase tracking-wider"
+            style={{
+              fontSize: `${size * 0.9}px`,
+              backgroundColor: inSidebar && isSidebarDark ? '#FFFFFF' : style.primaryColor,
+              color: inSidebar && isSidebarDark ? style.primaryColor : '#FFFFFF',
+            }}
+          >
+            {label}
+          </span>
+        </div>
+      );
+    }
+
+    if (opts?.greenIconPill) {
+      return (
+        <div
+          className="flex items-center gap-2 px-2.5 py-1 rounded-[4px] mb-2"
+          style={{
+            backgroundColor: inSidebar && isSidebarDark ? 'rgba(255,255,255,0.14)' : style.accentTint,
+          }}
+        >
+          <span
+            className="w-4 h-4 rounded-[3px] flex items-center justify-center shrink-0 text-[9px] font-bold text-white"
+            style={{ backgroundColor: style.primaryColor }}
+            aria-hidden="true"
+          >
+            ■
+          </span>
+          <span className="font-bold uppercase tracking-wider" style={{ fontSize: `${size * 0.92}px`, color }}>
+            {label}
+          </span>
+        </div>
+      );
+    }
+
+    if (opts?.circledNum) {
+      return (
+        <div className="flex items-center gap-2 mb-2 pb-1" style={{ borderBottom: `1px solid ${ruleColor}` }}>
+          <span
+            className="w-5 h-5 rounded-full flex items-center justify-center shrink-0 font-bold text-[9px] text-white tabular-nums"
+            style={{ backgroundColor: color }}
+          >
+            {String(index + 1).padStart(2, '0')}
+          </span>
+          <h2 className="font-bold uppercase tracking-wider" style={{ fontSize: `${size}px`, color }}>
+            {label}
+          </h2>
+        </div>
+      );
+    }
+
+    if (opts?.diamondStar) {
+      return (
+        <div className="flex items-center gap-1.5 mb-2 pb-1" style={{ borderBottom: `1px solid ${ruleColor}` }}>
+          <span className="text-[11px] leading-none" style={{ color }} aria-hidden="true">
+            ✦
+          </span>
+          <h2 className="font-bold uppercase tracking-wider" style={{ fontSize: `${size}px`, color }}>
+            {label}
+          </h2>
+        </div>
+      );
+    }
+
+    if (opts?.boxedIcon) {
+      return (
+        <div className="flex items-center gap-2 mb-2 pb-1" style={{ borderBottom: `1.5px solid ${ruleColor}` }}>
+          <span
+            className="w-4 h-4 rounded-[2px] flex items-center justify-center text-[8px] font-bold shrink-0"
+            style={{ border: `1.2px solid ${color}`, color }}
+            aria-hidden="true"
+          >
+            ▤
+          </span>
+          <h2 className="font-bold uppercase tracking-wider" style={{ fontSize: `${size}px`, color }}>
+            {label}
+          </h2>
+        </div>
+      );
+    }
+
+    if (opts?.dottedHeading) {
+      return (
+        <h2
+          className="font-bold uppercase tracking-wider pb-1 mb-2"
+          style={{
+            fontSize: `${size}px`,
+            color,
+            borderBottom: `1.5px dotted ${ruleColor}`,
+          }}
+        >
+          {label}
+        </h2>
+      );
+    }
+
+    return renderSectionHeading(rawLabel, inSidebar, index);
+  };
+
   const renderSectionBlock = (
     secId: ResumeSectionId,
     index: number,
     zone: ResumeDropZone,
     inSidebar: boolean,
-    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean; dateLeft?: boolean }
+    opts?: SectionBlockOpts
   ) => {
     const isBeingDragged = draggingId === secId;
     const showTopLine =
@@ -1097,7 +1368,17 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           </div>
         )}
 
-        {opts?.swiss ? (
+        {opts?.hollowDotSpine ? (
+          <div className="relative pl-5">
+            <span
+              aria-hidden="true"
+              className="absolute left-0 top-[5px] w-2.5 h-2.5 rounded-full bg-white"
+              style={{ border: `2px solid ${style.primaryColor}` }}
+            />
+            {renderSectionHeading(getSectionLabel(data, secId), inSidebar, index)}
+            {renderSectionBody(secId, inSidebar, opts?.timeline, opts?.dateLeft)}
+          </div>
+        ) : opts?.swiss ? (
           <div
             className="grid gap-4 pt-2.5"
             style={{
@@ -1115,7 +1396,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           </div>
         ) : (
           <>
-            {renderSectionHeading(getSectionLabel(data, secId), inSidebar, index)}
+            {renderCustomLayoutHeading(getSectionLabel(data, secId), inSidebar, index, opts)}
             {renderSectionBody(secId, inSidebar, opts?.timeline, opts?.dateLeft)}
           </>
         )}
@@ -1127,7 +1408,7 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
     items: ResumeSectionId[],
     zone: ResumeDropZone,
     inSidebar: boolean,
-    opts?: { card?: boolean; timeline?: boolean; swiss?: boolean; dateLeft?: boolean }
+    opts?: SectionBlockOpts
   ) => {
     const isDropZoneEnd = !previewOnly && dropTarget?.zone === zone && dropTarget.index >= items.length;
     return (
@@ -1138,9 +1419,18 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
           if (items.length === 0) setDropTarget({ zone, index: 0 });
         }}
         onDrop={(e) => handleDropOnZone(e, zone, items.length)}
-        className={`flex flex-col ${previewOnly ? '' : 'min-h-[80px]'}`}
+        className={`flex flex-col ${previewOnly ? '' : 'min-h-[80px]'} ${
+          opts?.hollowDotSpine ? 'relative' : ''
+        }`}
         style={{ gap: `${style.sectionGapPx}px` }}
       >
+        {opts?.hollowDotSpine && (
+          <div
+            aria-hidden="true"
+            className="absolute left-[4px] top-2 bottom-2 w-[1.5px]"
+            style={{ backgroundColor: style.borderColor }}
+          />
+        )}
         {!previewOnly && items.length === 0 && (
           <div
             className="print:hidden rounded-lg border-2 border-dashed p-4 text-center text-xs"
@@ -2747,7 +3037,986 @@ export const ResumeCanvas: React.FC<ResumeCanvasProps> = ({
       );
     }
 
-    // 34–36. CLASSIC SINGLE, SIDEBAR-LEFT, SIDEBAR-RIGHT
+    // 34. TOP CENTERED PHOTO + 2-COL CONTACT TABLE + UNDERLINED SKILLS MATRIX (Pranav / Aman)
+    if (style.layoutType === 'top-photo-table') {
+      const half = Math.ceil(contactItems.length / 2);
+      const leftContacts = contactItems.slice(0, half);
+      const rightContacts = contactItems.slice(half);
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header className="text-center pb-4 mb-4">
+            {hasPhoto && (
+              <div className="flex justify-center mb-2.5">{renderPhotoNode(false, false, 80)}</div>
+            )}
+            <h1
+              className="font-bold tracking-tight leading-tight"
+              style={{ fontSize: `${fontSizePx * 2.15}px`, color: style.primaryColor }}
+            >
+              {data.basics.fullName || 'Your Name'}
+            </h1>
+            {data.basics.jobTitle && (
+              <div className="font-semibold mt-0.5" style={{ fontSize: `${fontSizePx * 1.04}px`, color: style.textColor }}>
+                {data.basics.jobTitle}
+              </div>
+            )}
+            <div
+              className="grid grid-cols-2 gap-4 mt-3 pt-2.5 pb-2.5 text-left"
+              style={{
+                borderTop: `1px solid ${style.borderColor}`,
+                borderBottom: `1.5px solid ${style.primaryColor}`,
+                fontSize: `${fontSizePx * 0.8}px`,
+              }}
+            >
+              <div className="space-y-1">
+                {leftContacts.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+              <div className="space-y-1 text-right flex flex-col items-end">
+                {rightContacts.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+            </div>
+          </header>
+          {renderDraggableZone(visibleMain, 'main', false)}
+        </div>
+      );
+    }
+
+    // 35. RINGED PORTRAIT LEFT RAIL + OVERSIZED TOP NAMEPLATE RIGHT (Charu / Shreya)
+    if (style.layoutType === 'hero-name-left-rail') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.accentTint, color: style.textColor, borderRight: `1px solid ${style.borderColor}` }}
+          >
+            {hasPhoto && (
+              <div className="flex justify-center pt-1">
+                <div
+                  className="p-1.5 rounded-full"
+                  style={{ border: `4px solid ${style.primaryColor}`, backgroundColor: '#FFFFFF' }}
+                >
+                  {renderPhotoNode(false, false, 102)}
+                </div>
+              </div>
+            )}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderSectionHeading('Personal Details', false, 0)}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5" style={{ borderBottom: `2px solid ${style.primaryColor}` }}>
+              <h1
+                className="font-extrabold uppercase tracking-tight leading-[1.05]"
+                style={{ fontSize: `${fontSizePx * 2.55}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div
+                  className="font-semibold uppercase tracking-[0.14em] mt-1.5"
+                  style={{ fontSize: `${fontSizePx * 0.96}px`, color: style.mutedColor }}
+                >
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+        </div>
+      );
+    }
+
+    // 36. INTERSECTING HORIZONTAL SUMMARY RIBBON + FULL DARK RIGHT RAIL (Heena Sheikh)
+    if (style.layoutType === 'split-summary-ribbon') {
+      const summaryVisible = !isHidden('summary');
+      const mainWithoutSummary = visibleMain.filter((id) => id !== 'summary');
+      return (
+        <div className="relative" style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <div
+            className="grid items-stretch"
+            style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+          >
+            <main className="flex flex-col min-w-0">
+              <div style={{ padding: `${Math.max(24, Math.round(marginPx * 0.8))}px ${marginPx}px 16px` }}>
+                <h1
+                  className="font-bold tracking-tight leading-tight"
+                  style={{ fontSize: `${fontSizePx * 2.35}px`, color: style.textColor }}
+                >
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                {data.basics.jobTitle && (
+                  <div
+                    className="font-semibold mt-0.5"
+                    style={{ fontSize: `${fontSizePx * 1.08}px`, color: style.primaryColor }}
+                  >
+                    {data.basics.jobTitle}
+                  </div>
+                )}
+              </div>
+              {summaryVisible && (
+                <div
+                  className="px-6 py-4"
+                  style={{
+                    backgroundColor: style.primaryColor,
+                    color: getLuminance(style.primaryColor) < 155 ? '#FFFFFF' : '#0F172A',
+                  }}
+                >
+                  <div className="text-[0.82em] font-bold uppercase tracking-wider mb-1 opacity-85">
+                    {getSectionLabel(data, 'summary')}
+                  </div>
+                  <p style={{ lineHeight: style.lineHeight }}>
+                    {data.basics.summary || 'Add your professional summary in the editor panel.'}
+                  </p>
+                </div>
+              )}
+              <div style={{ padding: `20px ${marginPx}px` }}>
+                {renderDraggableZone(mainWithoutSummary, 'main', false)}
+              </div>
+            </main>
+            <aside
+              className="p-5 flex flex-col gap-5"
+              style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+            >
+              {hasPhoto && (
+                <div className="flex justify-center pt-1">{renderPhotoNode(isSidebarDark, false, 100)}</div>
+              )}
+              <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+                {renderSectionHeading('Personal Details', true, 0)}
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+              </div>
+              {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+            </aside>
+          </div>
+        </div>
+      );
+    }
+
+    // 37. SOLID DARK LEFT RAIL + RIGHT FULL-BLEED TINTED NAME BAND (Varun Desai)
+    if (style.layoutType === 'navy-rail-split-band') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && <div className="flex justify-center">{renderPhotoNode(isSidebarDark, false, 96)}</div>}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderSectionHeading('Personal Details', true, 0)}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+          </aside>
+          <main className="flex flex-col min-w-0">
+            <header
+              className="px-6 py-7"
+              style={{ backgroundColor: style.accentTint, borderBottom: `2px solid ${style.borderColor}` }}
+            >
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.35}px`, color: style.textColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-medium mt-1" style={{ fontSize: `${fontSizePx * 1.08}px`, color: style.primaryColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            <div style={{ padding: `20px ${marginPx}px` }}>
+              {renderDraggableZone(visibleMain, 'main', false)}
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    // 38. DARK LEFT RAIL + CIRCLED NUMBERED BADGES RIGHT (Aditya Verma)
+    if (style.layoutType === 'circled-badge-timeline') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && <div className="flex justify-center">{renderPhotoNode(isSidebarDark, false, 88)}</div>}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderSectionHeading('Personal Details', true, 0)}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5" style={{ borderBottom: `1.5px solid ${style.borderColor}` }}>
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.3}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div
+                  className="font-semibold uppercase tracking-[0.08em] mt-0.5"
+                  style={{ fontSize: `${fontSizePx * 0.94}px`, color: style.mutedColor }}
+                >
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false, { circledNum: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 39. DEEP COLOR RAIL + CONTINUOUS HOLLOW RING TIMELINE SPINE RIGHT (Neha Choudhary)
+    if (style.layoutType === 'timeline-dot-rail') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="p-5 flex flex-col gap-4"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && <div className="flex justify-center">{renderPhotoNode(isSidebarDark, false, 86)}</div>}
+            <div className="text-center">
+              <h1
+                className="font-bold leading-tight"
+                style={{ fontSize: `${fontSizePx * 1.6}px`, color: isSidebarDark ? '#FFFFFF' : style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="text-[0.86em] opacity-90 mt-0.5">{data.basics.jobTitle}</div>
+              )}
+            </div>
+            <div className="space-y-1.5 pt-2" style={{ fontSize: `${fontSizePx * 0.79}px`, borderTop: `1px solid ${isSidebarDark ? 'rgba(255,255,255,0.22)' : style.borderColor}` }}>
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            {renderDraggableZone(visibleMain, 'main', false, { hollowDotSpine: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 40. SWISS ROW LABELS + SOLID DARK PILL DATE BADGES (Rahul Kapoor / Manish Yadav)
+    if (style.layoutType === 'swiss-label-pills') {
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header className="pb-4 mb-5">
+            <div className="flex items-start justify-between gap-5 pb-3" style={{ borderBottom: `2px solid ${style.primaryColor}` }}>
+              <div className="min-w-0">
+                <h1
+                  className="font-black uppercase tracking-tight leading-tight"
+                  style={{ fontSize: `${fontSizePx * 2.35}px`, color: style.primaryColor }}
+                >
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                {data.basics.jobTitle && (
+                  <div
+                    className="font-semibold uppercase tracking-[0.08em] mt-1"
+                    style={{ fontSize: `${fontSizePx * 0.94}px`, color: style.mutedColor }}
+                  >
+                    {data.basics.jobTitle}
+                  </div>
+                )}
+              </div>
+              {hasPhoto && renderPhotoNode(false, false, 78)}
+            </div>
+            <div
+              className="mt-2.5 flex flex-wrap gap-x-5 gap-y-1"
+              style={{ fontSize: `${fontSizePx * 0.8}px` }}
+            >
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+          </header>
+          {renderDraggableZone(visibleMain, 'main', false, { swiss: true })}
+        </div>
+      );
+    }
+
+    // 41. DIAGONAL HATCHED DARK SIDEBAR + 2-LINE STACKED NAME IN RAIL (Arjun Mehta)
+    if (style.layoutType === 'hatched-dark-sidebar') {
+      const nameParts = (data.basics.fullName || 'Your Name').trim().split(/\s+/);
+      const firstLine = nameParts.slice(0, Math.ceil(nameParts.length / 2)).join(' ');
+      const secondLine = nameParts.slice(Math.ceil(nameParts.length / 2)).join(' ');
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="relative overflow-hidden p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            <svg
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full pointer-events-none opacity-15"
+            >
+              <defs>
+                <pattern id={hatchPatternId} width="12" height="12" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+                  <line x1="0" y1="0" x2="0" y2="12" stroke="#FFFFFF" strokeWidth="1.5" />
+                </pattern>
+              </defs>
+              <rect width="100%" height="100%" fill={`url(#${hatchPatternId})`} />
+            </svg>
+            <div className="relative z-10 flex flex-col gap-4">
+              {hasPhoto && <div className="flex justify-center">{renderPhotoNode(true, false, 88)}</div>}
+              <div>
+                <h1
+                  className="font-bold leading-[1.08]"
+                  style={{ fontSize: `${fontSizePx * 2.15}px`, color: isSidebarDark ? '#FFFFFF' : style.primaryColor }}
+                >
+                  <div>{firstLine}</div>
+                  {secondLine && <div>{secondLine}</div>}
+                </h1>
+                {data.basics.jobTitle && (
+                  <div className="mt-1.5 text-[0.82em] uppercase tracking-[0.08em] opacity-85">
+                    {data.basics.jobTitle}
+                  </div>
+                )}
+              </div>
+              {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+            </div>
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <div
+              className="grid grid-cols-2 gap-x-4 gap-y-1.5 pb-4 mb-5"
+              style={{ borderBottom: `1.5px solid ${style.borderColor}`, fontSize: `${fontSizePx * 0.8}px` }}
+            >
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+        </div>
+      );
+    }
+
+    // 42. NAVY CAREER MILESTONES TIMELINE SIDEBAR + CLEAN WHITE MAIN (Meera Krishnan)
+    if (style.layoutType === 'navy-timeline-sidebar') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${Math.min(34, sidebarW)}% 1fr`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && <div className="flex justify-center">{renderPhotoNode(isSidebarDark, false, 92)}</div>}
+            <div className="space-y-2.5 pt-2" style={{ borderTop: `1px solid ${isSidebarDark ? 'rgba(255,255,255,0.22)' : style.borderColor}` }}>
+              <div className="text-[0.84em] font-bold uppercase tracking-wider opacity-90">
+                Career Timeline
+              </div>
+              <div className="space-y-2.5 relative pl-3.5">
+                <div
+                  aria-hidden="true"
+                  className="absolute left-[4px] top-1 bottom-1 w-[1.5px]"
+                  style={{ backgroundColor: isSidebarDark ? 'rgba(255,255,255,0.35)' : style.borderColor }}
+                />
+                {data.experience.map((exp) => (
+                  <div key={exp.id} className="relative text-[0.8em]">
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-[13px] top-1 w-2 h-2 rounded-full"
+                      style={{ backgroundColor: isSidebarDark ? '#FFFFFF' : style.primaryColor }}
+                    />
+                    <div className="font-bold leading-tight">{exp.company || exp.role}</div>
+                    <div className="opacity-80 text-[0.9em] tabular-nums">
+                      {exp.startDate} – {exp.current ? 'Present' : exp.endDate}
+                    </div>
+                  </div>
+                ))}
+                {data.education.map((edu) => (
+                  <div key={edu.id} className="relative text-[0.8em]">
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-[13px] top-1 w-2 h-2 rounded-full opacity-70"
+                      style={{ backgroundColor: isSidebarDark ? '#FFFFFF' : style.primaryColor }}
+                    />
+                    <div className="font-semibold leading-tight">{edu.school || edu.degree}</div>
+                    <div className="opacity-75 text-[0.9em] tabular-nums">
+                      {edu.startDate} – {edu.endDate}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5" style={{ borderBottom: `1.5px solid ${style.borderColor}` }}>
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.25}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-medium mt-0.5" style={{ fontSize: `${fontSizePx * 1.06}px`, color: style.mutedColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+              <div
+                className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1"
+                style={{ fontSize: `${fontSizePx * 0.81}px` }}
+              >
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+        </div>
+      );
+    }
+
+    // 43. BRIGHT VIBRANT SIDEBAR CARD + 5-STAR SKILLS + VERTICAL RULE MAIN (Tanya Sethi)
+    if (style.layoutType === 'yellow-star-sidebar') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="p-5 flex flex-col gap-4"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && (
+              <div className="flex justify-center pt-1">{renderPhotoNode(isSidebarDark, false, 88)}</div>
+            )}
+            <div className="text-center pb-2" style={{ borderBottom: `1px solid ${style.borderColor}` }}>
+              <h1
+                className="font-bold leading-tight"
+                style={{ fontSize: `${fontSizePx * 1.7}px`, color: style.sidebarText }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="text-[0.88em] font-medium mt-0.5 opacity-85">{data.basics.jobTitle}</div>
+              )}
+            </div>
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.79}px` }}>
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            {renderDraggableZone(visibleMain, 'main', false, { greenIconPill: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 44. CONCENTRIC PHOTO RING ARCS LEFT + SOFT ICE-TINTED RIGHT RAIL (Nikhil Bhat)
+    if (style.layoutType === 'sky-ring-right-rail') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${100 - sidebarW}% ${sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="text-center flex flex-col items-center pb-4 mb-5" style={{ borderBottom: `1.5px solid ${style.borderColor}` }}>
+              {hasPhoto && (
+                <div className="relative p-2.5 mb-2">
+                  <svg
+                    viewBox="0 0 116 116"
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    <circle cx="58" cy="58" r="54" fill="none" stroke={style.primaryColor} strokeWidth="1.5" strokeDasharray="80 35" />
+                    <circle cx="58" cy="58" r="49" fill="none" stroke={style.borderColor} strokeWidth="1" />
+                  </svg>
+                  <div className="relative z-10">{renderPhotoNode(false, false, 86)}</div>
+                </div>
+              )}
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.1}px`, color: style.textColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-medium mt-0.5" style={{ fontSize: `${fontSizePx * 1.02}px`, color: style.primaryColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false)}
+          </main>
+          <aside
+            className="p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.accentTint, color: style.textColor, borderLeft: `1px solid ${style.borderColor}` }}
+          >
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderCustomLayoutHeading('Address', false, 0, { diamondStar: true })}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', false, { diamondStar: true })}
+          </aside>
+        </div>
+      );
+    }
+
+    // 45. DIAGONAL AMBER CORNER + CHARCOAL RAIL + BOLD RIGHT HEADERS (Mohit Khanna)
+    if (style.layoutType === 'amber-corner-charcoal') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="relative overflow-hidden flex flex-col"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            <div className="relative h-40 overflow-hidden">
+              <svg viewBox="0 0 260 160" preserveAspectRatio="none" className="w-full h-full block" aria-hidden="true">
+                <polygon points="0,0 260,0 0,145" fill={style.secondaryColor || style.primaryColor} />
+                <polygon points="0,0 195,0 0,115" fill={style.primaryColor} />
+              </svg>
+              {hasPhoto && (
+                <div className="absolute inset-0 flex items-center justify-center pt-2">
+                  <div className="p-1 rounded-full bg-white shadow-md">
+                    {renderPhotoNode(false, false, 94)}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="p-5 flex-1 flex flex-col gap-5">
+              <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+                {renderSectionHeading('Personal Details', true, 0)}
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: true }))}
+              </div>
+              {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+            </div>
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5" style={{ borderBottom: `2px solid ${style.primaryColor}` }}>
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.35}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-semibold mt-0.5" style={{ fontSize: `${fontSizePx * 1.08}px`, color: style.mutedColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false, { pillHeading: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 46. STACKED ACCENT NAME + SWISS LABELS + CIRCULAR SVG PROGRESS SKILL RINGS (Nandini Pillai)
+    if (style.layoutType === 'orange-radial-skills') {
+      const nameParts = (data.basics.fullName || 'Your Name').trim().split(/\s+/);
+      const firstLine = nameParts.slice(0, Math.ceil(nameParts.length / 2)).join(' ');
+      const secondLine = nameParts.slice(Math.ceil(nameParts.length / 2)).join(' ');
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header className="grid items-center gap-4 pb-5 mb-4" style={{ gridTemplateColumns: '1fr auto auto' }}>
+            <h1
+              className="font-extrabold uppercase leading-[1.02] tracking-tight"
+              style={{ fontSize: `${fontSizePx * 2.4}px`, color: style.primaryColor }}
+            >
+              <div>{firstLine}</div>
+              {secondLine && <div>{secondLine}</div>}
+            </h1>
+            <div className="space-y-1 text-[0.78em] pr-2" style={{ color: style.mutedColor }}>
+              {data.basics.jobTitle && (
+                <div className="font-bold" style={{ color: style.textColor }}>{data.basics.jobTitle}</div>
+              )}
+              {contactItems.slice(0, 4).map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+            {hasPhoto && renderPhotoNode(false, false, 84)}
+          </header>
+          {renderDraggableZone(visibleMain, 'main', false, { swiss: true })}
+        </div>
+      );
+    }
+
+    // 47. GEOMETRIC PIXEL CORNER SIDEBAR + DOTTED DIVIDERS (Priya Nair)
+    if (style.layoutType === 'emerald-pixel-sidebar') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside
+            className="relative p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && (
+              <div className="relative pt-2 pl-2">
+                <div
+                  aria-hidden="true"
+                  className="absolute top-0 left-0 w-14 h-14 opacity-35"
+                  style={{
+                    backgroundImage: 'radial-gradient(#FFFFFF 2px, transparent 2px)',
+                    backgroundSize: '8px 8px',
+                  }}
+                />
+                <div className="relative z-10">{renderPhotoNode(true, false, 96)}</div>
+              </div>
+            )}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderCustomLayoutHeading('Personal Details', true, 0, { dottedHeading: true })}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', true, { dottedHeading: true })}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5" style={{ borderBottom: `2px dotted ${style.primaryColor}` }}>
+              <h1
+                className="font-extrabold uppercase tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.35}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-semibold mt-0.5" style={{ fontSize: `${fontSizePx * 1.06}px`, color: style.textColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false, { dottedHeading: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 48. WAVE & GEOMETRIC STARBURST HEADER + BORDERED NAMEPLATE (Ananya Iyer)
+    if (style.layoutType === 'wave-starburst-header') {
+      return (
+        <div style={{ minHeight: `${pageMinHeightPx}px` }}>
+          <header
+            className="relative overflow-hidden"
+            style={{
+              padding: `${Math.max(20, Math.round(marginPx * 0.75))}px ${marginPx}px 18px`,
+              borderBottom: `1.5px solid ${style.primaryColor}`,
+            }}
+          >
+            <svg
+              viewBox="0 0 794 76"
+              className="absolute top-0 left-0 w-full h-20 pointer-events-none opacity-25"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path d="M0,18 Q180,52 380,22 T794,30" fill="none" stroke={style.primaryColor} strokeWidth="2" />
+              <path d="M0,34 Q210,64 410,32 T794,44" fill="none" stroke={style.secondaryColor} strokeWidth="1.5" />
+            </svg>
+            <svg
+              viewBox="0 0 48 48"
+              className="absolute top-4 right-5 w-11 h-11 pointer-events-none"
+              aria-hidden="true"
+            >
+              {[0, 45, 90, 135].map((deg) => (
+                <line
+                  key={deg}
+                  x1="24"
+                  y1="4"
+                  x2="24"
+                  y2="44"
+                  stroke={style.primaryColor}
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  transform={`rotate(${deg} 24 24)`}
+                />
+              ))}
+            </svg>
+            <div className="relative z-10 flex items-center gap-5">
+              {hasPhoto && (
+                <div className="p-1 bg-white" style={{ border: `2px solid ${style.primaryColor}` }}>
+                  {renderPhotoNode(false, false, 88)}
+                </div>
+              )}
+              <div
+                className="flex-1 bg-white/95 px-5 py-3.5"
+                style={{ border: `1.5px solid ${style.primaryColor}` }}
+              >
+                <h1
+                  className="font-bold tracking-tight leading-tight"
+                  style={{ fontSize: `${fontSizePx * 2.2}px`, color: style.textColor }}
+                >
+                  {data.basics.fullName || 'Your Name'}
+                </h1>
+                {data.basics.jobTitle && (
+                  <div
+                    className="font-semibold uppercase tracking-[0.08em] mt-0.5"
+                    style={{ fontSize: `${fontSizePx * 0.92}px`, color: style.primaryColor }}
+                  >
+                    {data.basics.jobTitle}
+                  </div>
+                )}
+              </div>
+            </div>
+          </header>
+          <div
+            className="grid items-start gap-6"
+            style={{
+              padding: `20px ${marginPx}px ${marginPx}px`,
+              gridTemplateColumns: `${sidebarW}% 1fr`,
+            }}
+          >
+            <aside className="min-w-0 pr-4 space-y-4" style={{ borderRight: `1px solid ${style.borderColor}` }}>
+              <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+                {renderSectionHeading('Personal Details', false, 0)}
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+              {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+            </aside>
+            <main className="min-w-0">{renderDraggableZone(visibleMain, 'main', false)}</main>
+          </div>
+        </div>
+      );
+    }
+
+    // 49. ROUNDED DARK HERO BANNER + SOLID PILL SECTION TAGS + SEGMENTED METERS (Yash Thakur / Diya Arora)
+    if (style.layoutType === 'dark-pill-hero') {
+      const heroOnDark = getLuminance(style.primaryColor) < 165;
+      const heroInk = heroOnDark ? '#FFFFFF' : '#0F172A';
+      return (
+        <div style={{ padding: `${Math.max(18, Math.round(marginPx * 0.65))}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header
+            className="rounded-xl px-6 py-5 mb-5 flex items-center justify-between gap-5"
+            style={{ backgroundColor: style.primaryColor, color: heroInk }}
+          >
+            <div className="min-w-0">
+              <h1 className="font-bold tracking-tight leading-tight" style={{ fontSize: `${fontSizePx * 2.2}px`, color: heroInk }}>
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-medium mt-0.5 opacity-90" style={{ fontSize: `${fontSizePx * 1.06}px` }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </div>
+            {hasPhoto && renderPhotoNode(heroOnDark, false, 78)}
+          </header>
+          <div className="grid items-start gap-6" style={{ gridTemplateColumns: `${sidebarW}% 1fr` }}>
+            <aside className="min-w-0 space-y-4">
+              <div>
+                <div className="mb-2">
+                  <span
+                    className="inline-block px-3 py-0.5 rounded-[4px] font-bold uppercase tracking-wider"
+                    style={{ fontSize: `${fontSizePx * 0.86}px`, backgroundColor: style.primaryColor, color: heroInk }}
+                  >
+                    Personal Details
+                  </span>
+                </div>
+                <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+                  {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+                </div>
+              </div>
+              {renderDraggableZone(visibleSidebar, 'sidebar', false, { pillHeading: true })}
+            </aside>
+            <main className="min-w-0">
+              {renderDraggableZone(visibleMain, 'main', false, { pillHeading: true })}
+            </main>
+          </div>
+        </div>
+      );
+    }
+
+    // 50. GREEN HALO PHOTO + COLORED ICON PILL SECTION BARS (Rohan Sharma / Devansh)
+    if (style.layoutType === 'emerald-pill-sidebar') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside className="p-5 flex flex-col gap-5" style={{ borderRight: `1px solid ${style.borderColor}` }}>
+            {hasPhoto && (
+              <div className="flex justify-center">
+                <div
+                  className="p-2.5 rounded-full"
+                  style={{ backgroundColor: style.accentTint }}
+                >
+                  {renderPhotoNode(false, false, 88)}
+                </div>
+              </div>
+            )}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderSectionHeading('Personal Details', false, 0)}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5">
+              <h1
+                className="font-light tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.4}px`, color: style.textColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div
+                  className="font-semibold uppercase tracking-[0.08em] mt-0.5"
+                  style={{ fontSize: `${fontSizePx * 0.94}px`, color: style.primaryColor }}
+                >
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false, { greenIconPill: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 51. ORGANIC PASTEL BLOB PORTRAIT + CLEAN 2-COLUMN SPLIT (Saurabh Tiwari)
+    if (style.layoutType === 'pastel-blob-clean') {
+      return (
+        <div style={{ padding: `${marginPx}px`, minHeight: `${pageMinHeightPx}px` }}>
+          <header className="flex items-start justify-between gap-6 pb-4 mb-5" style={{ borderBottom: `1.5px solid ${style.borderColor}` }}>
+            <div className="min-w-0 flex-1">
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.25}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-semibold mt-0.5" style={{ fontSize: `${fontSizePx * 1.05}px`, color: style.textColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+              {data.basics.summary && (
+                <p className="mt-2 text-[0.9em]" style={{ color: style.mutedColor, lineHeight: style.lineHeight }}>
+                  {data.basics.summary}
+                </p>
+              )}
+            </div>
+            {hasPhoto && (
+              <div className="relative shrink-0 p-3">
+                <svg viewBox="0 0 120 120" className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
+                  <path
+                    d="M24,18 C52,2 96,10 108,42 C118,74 96,110 62,114 C28,118 8,92 12,56 C15,34 12,24 24,18 Z"
+                    fill={style.accentTint}
+                  />
+                  <circle cx="14" cy="98" r="3" fill={style.primaryColor} opacity="0.45" />
+                  <text x="98" y="22" fontSize="14" fontWeight="bold" fill={style.primaryColor} opacity="0.5">+</text>
+                </svg>
+                <div className="relative z-10">{renderPhotoNode(false, false, 84)}</div>
+              </div>
+            )}
+          </header>
+          <div className="grid items-start gap-6" style={{ gridTemplateColumns: `1fr ${sidebarW}%` }}>
+            <main className="min-w-0">
+              {renderDraggableZone(visibleMain.filter((s) => s !== 'summary'), 'main', false)}
+            </main>
+            <aside className="min-w-0 space-y-4">
+              <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+                {renderSectionHeading('Personal Details', false, 0)}
+                {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+              </div>
+              {renderDraggableZone(visibleSidebar, 'sidebar', false)}
+            </aside>
+          </div>
+        </div>
+      );
+    }
+
+    // 52. MINIMAL 4-POINT SPARKLE ACCENT 2-COLUMN (Simran Kaur)
+    if (style.layoutType === 'diamond-star-clean') {
+      return (
+        <div
+          className="grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <aside className="p-5 flex flex-col gap-5" style={{ borderRight: `1px solid ${style.borderColor}` }}>
+            {hasPhoto && <div className="flex justify-center">{renderPhotoNode(false, false, 88)}</div>}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderCustomLayoutHeading('Personal Details', false, 0, { diamondStar: true })}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: false }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', false, { diamondStar: true })}
+          </aside>
+          <main style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5">
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.35}px`, color: style.textColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-semibold mt-0.5" style={{ fontSize: `${fontSizePx * 1.06}px`, color: style.primaryColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false, { diamondStar: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 53. DARK TEAL LEFT RAIL + ANGLED CORNER WEDGE + BOXED ICONS (Naveen Prasad)
+    if (style.layoutType === 'navy-diagonal-edge') {
+      return (
+        <div
+          className="relative overflow-hidden grid items-stretch"
+          style={{ gridTemplateColumns: `${sidebarW}% ${100 - sidebarW}%`, minHeight: `${pageMinHeightPx}px` }}
+        >
+          <svg
+            viewBox="0 0 180 140"
+            className="absolute top-0 right-0 w-36 h-28 pointer-events-none"
+            aria-hidden="true"
+          >
+            <polygon points="35,0 180,0 180,140" fill={style.primaryColor} opacity="0.16" />
+            <polygon points="95,0 180,0 180,85" fill={style.primaryColor} />
+          </svg>
+          <aside
+            className="p-5 flex flex-col gap-5"
+            style={{ backgroundColor: style.sidebarBg, color: style.sidebarText }}
+          >
+            {hasPhoto && <div className="flex justify-center">{renderPhotoNode(isSidebarDark, false, 88)}</div>}
+            <div className="space-y-1.5" style={{ fontSize: `${fontSizePx * 0.8}px` }}>
+              {renderSectionHeading('Personal Details', true, 0)}
+              {contactItems.map((c, idx) => renderContactItem(c, idx, { onDark: isSidebarDark }))}
+            </div>
+            {renderDraggableZone(visibleSidebar, 'sidebar', true)}
+          </aside>
+          <main className="relative z-10" style={{ padding: `${marginPx}px` }}>
+            <header className="pb-4 mb-5 pr-20" style={{ borderBottom: `1.5px solid ${style.borderColor}` }}>
+              <h1
+                className="font-bold tracking-tight leading-tight"
+                style={{ fontSize: `${fontSizePx * 2.25}px`, color: style.primaryColor }}
+              >
+                {data.basics.fullName || 'Your Name'}
+              </h1>
+              {data.basics.jobTitle && (
+                <div className="font-medium mt-0.5" style={{ fontSize: `${fontSizePx * 1.06}px`, color: style.textColor }}>
+                  {data.basics.jobTitle}
+                </div>
+              )}
+            </header>
+            {renderDraggableZone(visibleMain, 'main', false, { boxedIcon: true })}
+          </main>
+        </div>
+      );
+    }
+
+    // 54–56. CLASSIC SINGLE, SIDEBAR-LEFT, SIDEBAR-RIGHT
     if (isBanner) {
       return (
         <>

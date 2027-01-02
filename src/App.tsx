@@ -24,6 +24,7 @@ import { InvoiceMakerView } from './components/InvoiceMakerView';
 import { ConverterHubView } from './components/ConverterHubView';
 import { BgRemoverView } from './components/BgRemoverView';
 import { ImageResizerView } from './components/ImageResizerView';
+import { BulkImageResizerView } from './components/BulkImageResizerView';
 import { VaultView } from './components/VaultView';
 import { AdminPanelView } from './components/AdminPanelView';
 import { RelatedToolsFooter } from './components/RelatedToolsFooter';
@@ -368,6 +369,15 @@ function ensureCoreMenusInList(
       url: '/image-resizer',
       icon: 'Maximize2',
       description: 'Resize by px, cm, inch, mm, % & KB',
+      visible: true,
+      openInNewTab: false,
+    },
+    {
+      id: 'nav-bulk-resizer',
+      label: 'Bulk Resize & Rename (100)',
+      url: '/bulk-image-resizer',
+      icon: 'Images',
+      description: 'Resize & rename up to 100 images',
       visible: true,
       openInNewTab: false,
     },
@@ -2120,6 +2130,9 @@ export default function App() {
             onAttachToPdf={handleAttachToPdf}
             onProtectedExport={handleProtectedExport}
           />
+        )}
+        {tab === 'bulk-resizer' && (
+          <BulkImageResizerView onProtectedExport={handleProtectedExport} />
         )}
         {tab === 'vault' && (
           <VaultView

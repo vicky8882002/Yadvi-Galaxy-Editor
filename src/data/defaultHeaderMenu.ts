@@ -193,6 +193,15 @@ export const DEFAULT_HEADER_MENU: HeaderMenuItem[] = [
         visible: true,
         openInNewTab: false,
       },
+      {
+        id: 'nav-bulk-resizer',
+        label: 'Bulk Resize & Rename (100)',
+        url: '/bulk-image-resizer',
+        icon: 'Images',
+        description: 'Resize & rename up to 100 images',
+        visible: true,
+        openInNewTab: false,
+      },
     ],
   },
   {

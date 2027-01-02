@@ -124,6 +124,17 @@ export const CORE_TOOL_ROUTES: CoreToolRoute[] = [
       'Resize JPG, PNG, and WEBP images by pixels, centimeters, inches, millimeters, or percentage with custom DPI, passport/A4 presets, and batch ZIP download.',
   },
   {
+    id: 'bulk-resizer',
+    tab: 'bulk-resizer',
+    defaultSlug: 'bulk-image-resizer',
+    path: '/bulk-image-resizer',
+    label: 'Bulk Resize & Rename',
+    shortDesc: 'Resize & rename up to 100 photos and export as renamed files or ZIP.',
+    title: 'Bulk Image Resizer & Renamer (Up to 100 Pics) | Yadvi Galaxy',
+    description:
+      'Resize and rename up to 100 pictures at once by pixels, cm, inches, percentage, or KB, customize individual or pattern filenames, and export with new names.',
+  },
+  {
     id: 'converters',
     tab: 'converter',
     defaultSlug: 'converters',
@@ -782,6 +793,7 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   invoice: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-protect', 'pdf-to-jpg', 'xlsx-to-pdf'],
   'bg-remover': ['png-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-ico', 'svg-to-png', 'images-to-pptx'],
   resizer: ['jpg-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-avif', 'heic-to-jpg', 'img-to-ico'],
+  'bulk-resizer': ['jpg-to-pdf', 'jpg-to-png', 'img-to-webp', 'img-to-avif', 'heic-to-jpg', 'img-to-ico'],
   converter: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'ocr-searchable', 'audio-to-mp3', 'video-to-gif', 'zip-targz', 'html-to-pdf'],
   vault: ['pdf-to-docx', 'util-compress', 'util-protect', 'util-merge', 'pdf-to-jpg', 'docx-to-pdf'],
   blog: ['pdf-to-docx', 'docx-to-pdf', 'util-merge', 'util-compress', 'pdf-to-jpg', 'ocr-searchable'],

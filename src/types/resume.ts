@@ -219,7 +219,27 @@ export type ResumeLayoutType =
   | 'pill-header-strip'
   | 'overlap-name-rail'
   | 'right-accent-card'
-  | 'classic-academic';
+  | 'classic-academic'
+  | 'top-photo-table'
+  | 'hero-name-left-rail'
+  | 'split-summary-ribbon'
+  | 'navy-rail-split-band'
+  | 'circled-badge-timeline'
+  | 'timeline-dot-rail'
+  | 'swiss-label-pills'
+  | 'hatched-dark-sidebar'
+  | 'navy-timeline-sidebar'
+  | 'yellow-star-sidebar'
+  | 'sky-ring-right-rail'
+  | 'amber-corner-charcoal'
+  | 'orange-radial-skills'
+  | 'emerald-pixel-sidebar'
+  | 'wave-starburst-header'
+  | 'dark-pill-hero'
+  | 'emerald-pill-sidebar'
+  | 'pastel-blob-clean'
+  | 'diamond-star-clean'
+  | 'navy-diagonal-edge';
 
 export type ResumeHeaderStyle =
   | 'left'

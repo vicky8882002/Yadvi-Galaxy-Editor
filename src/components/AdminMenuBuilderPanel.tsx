@@ -287,6 +287,7 @@ export const AdminMenuBuilderPanel: React.FC<AdminMenuBuilderPanelProps> = ({
                 { label: 'Converters', url: '/converters', icon: 'Layers' },
                 { label: 'BG Remover', url: '/background-remover', icon: 'Eraser' },
                 { label: 'Image Resizer', url: '/image-resizer', icon: 'Maximize2' },
+                { label: 'Bulk Resize & Rename', url: '/bulk-image-resizer', icon: 'Images' },
               ].map((q) => (
                 <button
                   key={q.url}
