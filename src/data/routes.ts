@@ -215,6 +215,7 @@ export function getTabHref(
   if (tab === 'refund-policy') return '/refund-policy';
   if (tab === 'contact') return '/contact';
   if (tab === 'forum') return '/forum';
+  if (tab === 'account') return '/account';
 
   const core = CORE_TOOL_ROUTES.find((c) => c.tab === tab);
   if (tab === 'converter') {
@@ -445,6 +446,24 @@ export function resolveRoute(
       breadcrumbs: [
         { name: 'Home', path: '/' },
         { name: 'Forum', path: '/forum' },
+      ],
+    };
+  }
+
+  // Customer My Account page
+  if (clean === '/account' || clean === '/my-account' || clean === '/profile') {
+    return {
+      tab: 'account',
+      categoryId: 'pdf-office',
+      toolId: null,
+      canonicalPath: '/account',
+      title: 'My Account | Yadvi Galaxy',
+      description: 'Manage your profile, subscription plan, download quota, order history, and 30-day saved files.',
+      keywords: 'my account, profile, subscription, orders, wallet, yadvi galaxy',
+      heading: 'My Account',
+      breadcrumbs: [
+        { name: 'Home', path: '/' },
+        { name: 'My Account', path: '/account' },
       ],
     };
   }
@@ -837,6 +856,7 @@ const RECOMMENDED_IDS_BY_TAB: Record<AppTab, string[]> = {
   'refund-policy': [],
   contact: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge'],
   forum: ['pdf-to-docx', 'docx-to-pdf', 'util-compress', 'util-merge'],
+  account: [],
   admin: [],
   auth: [],
 };

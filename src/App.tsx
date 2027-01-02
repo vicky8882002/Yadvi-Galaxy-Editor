@@ -12,7 +12,6 @@ import {
   UserCheck,
   Layers,
   ChevronRight,
-  LifeBuoy,
   User,
   CheckCircle2,
   Sparkles,
@@ -35,7 +34,7 @@ import { AdminPanelView } from './components/AdminPanelView';
 import { RelatedToolsFooter } from './components/RelatedToolsFooter';
 import { AdUnitSlot } from './components/AdUnitSlot';
 import { AuthModal } from './components/AuthModal';
-import { CustomerAccountModal, type CustomerAccountTab } from './components/CustomerAccountModal';
+import { CustomerAccountPage } from './components/CustomerAccountPage';
 import { LoginDesignPage, type AuthCompletionMeta, type AuthViewMode } from './components/LoginDesignPage';
 import { CloudShareModal } from './components/CloudShareModal';
 import { CmsContentView } from './components/CmsContentView';
@@ -515,8 +514,6 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
   const [pendingAction, setPendingAction] = useState<PendingAuthAction | null>(null);
-  const [accountModalOpen, setAccountModalOpen] = useState(false);
-  const [accountModalTab, setAccountModalTab] = useState<CustomerAccountTab>('profile');
   const [postAuthPrompt, setPostAuthPrompt] = useState<{
     user: AuthUser;
     isNewUser?: boolean;
@@ -1639,8 +1636,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setAccountMenuOpen(false);
-                        setAccountModalTab('profile');
-                        setAccountModalOpen(true);
+                        handleNavigate('account');
                       }}
                       className="w-full flex items-center gap-2 px-3 py-2 mt-1 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
@@ -2026,8 +2022,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setAccountMenuOpen(false);
-                      setAccountModalTab('profile');
-                      setAccountModalOpen(true);
+                      handleNavigate('account');
                     }}
                     className="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-sm font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/50 cursor-pointer"
                   >
@@ -2386,6 +2381,30 @@ export default function App() {
             onOpenForum={() => handleNavigate('forum')}
           />
         )}
+        {tab === 'account' && (
+          <CustomerAccountPage
+            user={user}
+            token={token}
+            authChecking={authChecking}
+            memberStatus={memberStatus}
+            vaultFiles={vaultFiles}
+            onUserUpdated={(updated) => {
+              setUser(updated);
+              flashBanner('Account profile updated.');
+            }}
+            onRequireLogin={() => {
+              setAuthReason('Sign in or create an account to manage your profile, plan, and orders.');
+              setPendingAction(null);
+              setAuthModalOpen(true);
+            }}
+            onOpenPricing={() => handleNavigate('pricing')}
+            onOpenStore={() => handleNavigate('store')}
+            onOpenWallet={() => handleNavigate('vault')}
+            onOpenAdmin={user?.role === 'admin' ? () => handleNavigate('admin') : undefined}
+            onBackHome={() => handleNavigate('home')}
+            onLogout={handleLogout}
+          />
+        )}
         {tab === 'forum' && (
           <ForumView
             user={user}
@@ -2442,7 +2461,7 @@ export default function App() {
       )}
 
       {/* Reference directory of all other editors & converters below every editor/tool */}
-      {tab !== 'home' && tab !== 'admin' && tab !== 'auth' && (
+      {tab !== 'home' && tab !== 'admin' && tab !== 'auth' && tab !== 'account' && (
         <RelatedToolsFooter
           currentTab={tab}
           currentCategoryId={converterCat}
@@ -2575,26 +2594,6 @@ export default function App() {
         onAuthenticated={handleAuthenticated}
       />
 
-      {user && token && (
-        <CustomerAccountModal
-          open={accountModalOpen}
-          initialTab={accountModalTab}
-          user={user}
-          token={token}
-          memberStatus={memberStatus}
-          vaultFiles={vaultFiles}
-          onClose={() => setAccountModalOpen(false)}
-          onUserUpdated={(updated) => {
-            setUser(updated);
-            flashBanner('Account profile updated.');
-          }}
-          onOpenPricing={() => handleNavigate('pricing')}
-          onOpenStore={() => handleNavigate('store')}
-          onOpenWallet={() => handleNavigate('vault')}
-          onLogout={handleLogout}
-        />
-      )}
-
       {postAuthPrompt && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
@@ -2640,8 +2639,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setPostAuthPrompt(null);
-                  setAccountModalTab('profile');
-                  setAccountModalOpen(true);
+                  handleNavigate('account');
                 }}
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:opacity-90 dark:bg-rose-600 cursor-pointer"
               >
@@ -2777,41 +2775,6 @@ export default function App() {
           }}
         />
       )}
-
-      {/* Floating Forum / Raise Ticket button on every page (controlled in Admin -> Contact Form) */}
-      {tab !== 'admin' &&
-        tab !== 'forum' &&
-        siteConfig.contactConfig?.showForumButtonEveryPage !== false && (
-          <a
-            href={`/forum?new=1&from=${encodeURIComponent(
-              getTabHref(tab, converterCat, converterToolId, siteConfig.toolOverrides, cmsSlug)
-            )}`}
-            onClick={(e) => {
-              const fromPath = getTabHref(
-                tab,
-                converterCat,
-                converterToolId,
-                siteConfig.toolOverrides,
-                cmsSlug
-              );
-              interceptNavClick(e, () => {
-                window.history.pushState(
-                  {},
-                  '',
-                  `/forum?new=1&from=${encodeURIComponent(fromPath)}`
-                );
-                setTab('forum');
-              });
-            }}
-            className="print:hidden fixed bottom-[76px] md:bottom-5 right-4 z-40 inline-flex items-center gap-1.5 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2.5 text-xs font-bold shadow-lg shadow-indigo-600/30 transition-all hover:scale-105 active:scale-95"
-            title="Report an issue, request a change, or open the Community Forum"
-          >
-            <LifeBuoy className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">
-              {siteConfig.contactConfig?.forumButtonLabel || 'Raise Ticket'}
-            </span>
-          </a>
-        )}
     </div>
   );
 }

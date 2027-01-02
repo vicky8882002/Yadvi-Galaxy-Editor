@@ -12,7 +12,7 @@ export const DEFAULT_CONTACT_CONFIG: ContactFormConfig = {
   officeHours: 'Mon – Sat · 9:00 AM – 7:00 PM',
   submitLabel: 'Send Message',
   successMessage: 'Thank you! Your message has been sent to our team.',
-  showForumButtonEveryPage: true,
+  showForumButtonEveryPage: false,
   forumButtonLabel: 'Forum / Ticket',
   fields: [
     {

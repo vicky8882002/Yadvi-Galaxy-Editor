@@ -21,6 +21,7 @@ export type AppTab =
   | 'refund-policy'
   | 'contact'
   | 'forum'
+  | 'account'
   | 'admin'
   | 'auth';
 

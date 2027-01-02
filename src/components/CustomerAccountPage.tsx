@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  X,
   User,
   Crown,
   ShoppingBag,
@@ -10,9 +9,12 @@ import {
   AlertCircle,
   Loader2,
   ArrowRight,
+  ArrowLeft,
   ShieldCheck,
   Sparkles,
   FileText,
+  LogOut,
+  Lock,
 } from 'lucide-react';
 import type {
   AuthUser,
@@ -25,18 +27,20 @@ import { apiFetchMyOrders } from '../lib/monetizationApi';
 
 export type CustomerAccountTab = 'profile' | 'subscription' | 'orders' | 'wallet';
 
-interface CustomerAccountModalProps {
-  open: boolean;
-  initialTab?: CustomerAccountTab;
-  user: AuthUser;
-  token: string;
+interface CustomerAccountPageProps {
+  user: AuthUser | null;
+  token: string | null;
+  authChecking?: boolean;
   memberStatus: EffectiveMemberStatus | null;
   vaultFiles: VaultFile[];
-  onClose: () => void;
+  initialTab?: CustomerAccountTab;
   onUserUpdated: (updated: AuthUser) => void;
+  onRequireLogin: () => void;
   onOpenPricing: () => void;
   onOpenStore: () => void;
   onOpenWallet: () => void;
+  onOpenAdmin?: () => void;
+  onBackHome: () => void;
   onLogout: () => void;
 }
 
@@ -69,21 +73,33 @@ function statusBadgeClass(status: StoreOrder['status']): string {
   }
 }
 
-export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
-  open,
-  initialTab = 'profile',
+function readTabFromUrl(fallback: CustomerAccountTab): CustomerAccountTab {
+  if (typeof window === 'undefined') return fallback;
+  const sp = new URLSearchParams(window.location.search);
+  const raw = (sp.get('tab') || sp.get('section') || '').toLowerCase();
+  if (raw === 'profile' || raw === 'subscription' || raw === 'orders' || raw === 'wallet') {
+    return raw;
+  }
+  return fallback;
+}
+
+export const CustomerAccountPage: React.FC<CustomerAccountPageProps> = ({
   user,
   token,
+  authChecking = false,
   memberStatus,
   vaultFiles,
-  onClose,
+  initialTab = 'profile',
   onUserUpdated,
+  onRequireLogin,
   onOpenPricing,
   onOpenStore,
   onOpenWallet,
+  onOpenAdmin,
+  onBackHome,
   onLogout,
 }) => {
-  const [activeTab, setActiveTab] = useState<CustomerAccountTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<CustomerAccountTab>(() => readTabFromUrl(initialTab));
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [orders, setOrders] = useState<StoreOrder[]>([]);
@@ -91,46 +107,40 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
   const [ordersError, setOrdersError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
-    name: user.name || '',
-    phone: user.phone || '',
-    company: user.company || '',
-    jobTitle: user.jobTitle || '',
-    website: user.website || '',
-    taxId: user.taxId || '',
-    address: user.address || '',
-    city: user.city || '',
-    state: user.state || '',
-    country: user.country || '',
-    postalCode: user.postalCode || '',
-    bio: user.bio || '',
+    name: user?.name || '',
+    phone: user?.phone || '',
+    company: user?.company || '',
+    jobTitle: user?.jobTitle || '',
+    website: user?.website || '',
+    taxId: user?.taxId || '',
+    address: user?.address || '',
+    city: user?.city || '',
+    state: user?.state || '',
+    country: user?.country || '',
+    postalCode: user?.postalCode || '',
+    bio: user?.bio || '',
   });
 
   useEffect(() => {
-    if (!open) return;
-    setActiveTab(initialTab);
-  }, [open, initialTab]);
-
-  useEffect(() => {
-    if (!open) return;
     setFormData({
-      name: user.name || '',
-      phone: user.phone || '',
-      company: user.company || '',
-      jobTitle: user.jobTitle || '',
-      website: user.website || '',
-      taxId: user.taxId || '',
-      address: user.address || '',
-      city: user.city || '',
-      state: user.state || '',
-      country: user.country || '',
-      postalCode: user.postalCode || '',
-      bio: user.bio || '',
+      name: user?.name || '',
+      phone: user?.phone || '',
+      company: user?.company || '',
+      jobTitle: user?.jobTitle || '',
+      website: user?.website || '',
+      taxId: user?.taxId || '',
+      address: user?.address || '',
+      city: user?.city || '',
+      state: user?.state || '',
+      country: user?.country || '',
+      postalCode: user?.postalCode || '',
+      bio: user?.bio || '',
     });
     setSaveMessage(null);
-  }, [open, user]);
+  }, [user]);
 
   useEffect(() => {
-    if (!open || activeTab !== 'orders' || !token) return;
+    if (!token || !user || activeTab !== 'orders') return;
     let cancelled = false;
     setOrdersLoading(true);
     setOrdersError(null);
@@ -149,18 +159,59 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, activeTab, token]);
+  }, [activeTab, token, user]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  const handleSelectTab = (next: CustomerAccountTab) => {
+    setActiveTab(next);
+    if (typeof window !== 'undefined' && window.location.pathname === '/account') {
+      const nextUrl = next === 'profile' ? '/account' : `/account?tab=${encodeURIComponent(next)}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
+  };
 
-  if (!open) return null;
+  if (authChecking) {
+    return (
+      <div className="mx-auto flex max-w-4xl items-center justify-center gap-2 px-4 py-24 text-sm text-slate-500 dark:text-slate-400">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Loading your account...
+      </div>
+    );
+  }
+
+  if (!user || !token) {
+    return (
+      <div className="mx-auto max-w-lg px-4 py-16 sm:py-24">
+        <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-xl font-bold text-slate-900 dark:text-slate-100">
+            Sign in to view your account
+          </h1>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+            Manage your profile details, subscription plan, download limits, order history, and 30-day saved Wallet files.
+          </p>
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+            <button
+              type="button"
+              onClick={onRequireLogin}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-rose-700 cursor-pointer"
+            >
+              Sign in / Create Account
+            </button>
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Back to Home
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,11 +244,16 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
     }
   };
 
-  const tabs: Array<{ id: CustomerAccountTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'profile', label: 'Profile', icon: User },
-    { id: 'subscription', label: 'Plan & Quota', icon: Crown },
-    { id: 'orders', label: 'Orders', icon: ShoppingBag },
-    { id: 'wallet', label: `Wallet (${vaultFiles.length})`, icon: Clock },
+  const navItems: Array<{
+    id: CustomerAccountTab;
+    label: string;
+    hint: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'profile', label: 'Profile & Details', hint: 'Edit personal & billing info', icon: User },
+    { id: 'subscription', label: 'Plan & Quota', hint: 'Subscription & limits', icon: Crown },
+    { id: 'orders', label: 'Orders & Purchases', hint: 'Invoices & status', icon: ShoppingBag },
+    { id: 'wallet', label: `30-Day Wallet (${vaultFiles.length})`, hint: 'Saved exported files', icon: Clock },
   ];
 
   const isPremium = Boolean(memberStatus?.isPremium);
@@ -207,92 +263,176 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
   const quotaPct = quotaLimit > 0 ? Math.min(100, Math.round((quotaUsed / quotaLimit) * 100)) : 0;
 
   return (
-    <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/70 p-3 sm:p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="My Account"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4 dark:border-slate-800 dark:bg-slate-900/90">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-base font-bold text-white shadow-sm">
-              {(user.name.trim()[0] || 'U').toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="truncate text-base font-bold text-slate-900 dark:text-slate-100">
-                  {user.name}
-                </h2>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                    user.role === 'admin'
-                      ? 'bg-slate-900 text-white dark:bg-rose-600'
-                      : isPremium
-                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
-                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                  }`}
-                >
-                  {user.role === 'admin' ? (
-                    <>
-                      <ShieldCheck className="h-3 w-3" />
-                      Admin
-                    </>
-                  ) : isPremium ? (
-                    <>
-                      <Crown className="h-3 w-3" />
-                      {memberStatus?.planName || 'Pro'}
-                    </>
-                  ) : (
-                    'Free Member'
-                  )}
-                </span>
+    <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
+      {/* Page Top Header */}
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 transition-colors hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Home
+          </button>
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl">
+            My Account
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Manage your profile, subscription plan, purchase orders, and saved 30-day files.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {user.role === 'admin' && onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 dark:bg-rose-600 cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Admin Panel
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onLogout}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/60 cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Log out
+          </button>
+        </div>
+      </div>
+
+      {/* Main Layout: Sidebar + Content */}
+      <div className="grid gap-6 lg:grid-cols-[270px_minmax(0,1fr)]">
+        {/* Sidebar */}
+        <aside className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-lg font-bold text-white shadow-sm">
+                {(user.name.trim()[0] || 'U').toUpperCase()}
               </div>
-              <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user.email}</p>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {user.name}
+                </div>
+                <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                  {user.email}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${
+                  user.role === 'admin'
+                    ? 'bg-slate-900 text-white dark:bg-rose-600'
+                    : isPremium
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300'
+                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                {user.role === 'admin' ? (
+                  <>
+                    <ShieldCheck className="h-3 w-3" />
+                    Admin
+                  </>
+                ) : isPremium ? (
+                  <>
+                    <Crown className="h-3 w-3" />
+                    {memberStatus?.planName || 'Pro'}
+                  </>
+                ) : (
+                  'Free Member'
+                )}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Joined {new Date(user.createdAt).toLocaleDateString()}
+              </span>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-rose-500/60 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 cursor-pointer"
+          <nav
+            aria-label="Account sections"
+            className="flex gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:flex-col"
           >
-            <X className="h-4 w-4" />
-            <span className="hidden sm:inline">Close</span>
-          </button>
-        </div>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectTab(item.id)}
+                  className={`flex shrink-0 items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer lg:w-full ${
+                    active
+                      ? 'bg-slate-900 text-white dark:bg-rose-600'
+                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block whitespace-nowrap text-xs font-bold">{item.label}</span>
+                    <span
+                      className={`hidden text-[11px] lg:block ${
+                        active ? 'text-white/75' : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {item.hint}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
 
-        {/* Tab Strip */}
-        <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-slate-900">
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-slate-900 text-white dark:bg-rose-600'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+          {/* Quick Stats */}
+          <div className="hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:block">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Account Summary
+            </div>
+            <dl className="mt-3 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500 dark:text-slate-400">Active Plan</dt>
+                <dd className="font-bold text-slate-900 dark:text-slate-100">
+                  {memberStatus?.planName || 'Free Plan'}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500 dark:text-slate-400">Downloads Left</dt>
+                <dd className="font-bold text-slate-900 dark:text-slate-100">
+                  {quotaLimit > 0 ? quotaRemaining : 'Unlimited'}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500 dark:text-slate-400">Saved Files</dt>
+                <dd className="font-bold text-slate-900 dark:text-slate-100">{vaultFiles.length}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-slate-500 dark:text-slate-400">Unlock Credits</dt>
+                <dd className="font-bold text-slate-900 dark:text-slate-100">
+                  {(memberStatus?.credits ?? 0) + (memberStatus?.singleUnlockCredits ?? 0)}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </aside>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        {/* Main Content Panel */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-7">
           {activeTab === 'profile' && (
-            <form onSubmit={handleSaveProfile} className="space-y-4">
+            <form onSubmit={handleSaveProfile} className="space-y-5">
+              <div className="border-b border-slate-200 pb-4 dark:border-slate-800">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                  Profile &amp; Contact Details
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Update your name, contact info, company, and billing address.
+                </p>
+              </div>
+
               {saveMessage && (
                 <div
                   className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
@@ -310,7 +450,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                 </div>
               )}
 
-              <div className="grid gap-3.5 sm:grid-cols-2">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block">
                   <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Full Name
@@ -320,7 +460,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     required
                     value={formData.name}
                     onChange={(e) => setFormData((p) => ({ ...p, name: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -332,7 +472,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     type="email"
                     disabled
                     value={user.email}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400"
                   />
                 </label>
 
@@ -345,7 +485,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     value={formData.phone}
                     onChange={(e) => setFormData((p) => ({ ...p, phone: e.target.value }))}
                     placeholder="+1 555 000 0000"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -357,7 +497,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     type="text"
                     value={formData.company}
                     onChange={(e) => setFormData((p) => ({ ...p, company: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -369,7 +509,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     type="text"
                     value={formData.jobTitle}
                     onChange={(e) => setFormData((p) => ({ ...p, jobTitle: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -382,7 +522,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     value={formData.website}
                     onChange={(e) => setFormData((p) => ({ ...p, website: e.target.value }))}
                     placeholder="https://example.com"
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -394,7 +534,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     type="text"
                     value={formData.address}
                     onChange={(e) => setFormData((p) => ({ ...p, address: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -406,7 +546,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     type="text"
                     value={formData.city}
                     onChange={(e) => setFormData((p) => ({ ...p, city: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -418,7 +558,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     type="text"
                     value={formData.state}
                     onChange={(e) => setFormData((p) => ({ ...p, state: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -430,7 +570,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     type="text"
                     value={formData.country}
                     onChange={(e) => setFormData((p) => ({ ...p, country: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
 
@@ -444,14 +584,14 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                       value={formData.postalCode}
                       onChange={(e) => setFormData((p) => ({ ...p, postalCode: e.target.value }))}
                       placeholder="Postal"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     />
                     <input
                       type="text"
                       value={formData.taxId}
                       onChange={(e) => setFormData((p) => ({ ...p, taxId: e.target.value }))}
                       placeholder="Tax / VAT"
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                     />
                   </div>
                 </label>
@@ -461,40 +601,49 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                     Short Bio / Billing Note
                   </span>
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={formData.bio}
                     onChange={(e) => setFormData((p) => ({ ...p, bio: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />
                 </label>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Member since {new Date(user.createdAt).toLocaleDateString()}
                 </p>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
                 >
-                  {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-                  {saving ? 'Saving...' : 'Save Profile'}
+                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  {saving ? 'Saving...' : 'Save Profile Changes'}
                 </button>
               </div>
             </form>
           )}
 
           {activeTab === 'subscription' && (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-800/50">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-5">
+              <div className="border-b border-slate-200 pb-4 dark:border-slate-800">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                  Subscription Plan &amp; Download Quota
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Review your active plan benefits, download limits, and extra unlock credits.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 dark:border-slate-800 dark:bg-slate-800/50">
+                <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       Current Plan
                     </div>
-                    <div className="mt-1 flex items-center gap-2 text-xl font-bold text-slate-900 dark:text-slate-100">
-                      <Crown className={`h-5 w-5 ${isPremium ? 'text-amber-500' : 'text-slate-400'}`} />
+                    <div className="mt-1 flex items-center gap-2 text-2xl font-extrabold text-slate-900 dark:text-slate-100">
+                      <Crown className={`h-6 w-6 ${isPremium ? 'text-amber-500' : 'text-slate-400'}`} />
                       {memberStatus?.planName || 'Free Plan'}
                     </div>
                     <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
@@ -507,10 +656,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenPricing();
-                    }}
+                    onClick={onOpenPricing}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-rose-700 cursor-pointer"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
@@ -519,12 +665,12 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                 </div>
 
                 {quotaLimit > 0 && (
-                  <div className="mt-4">
-                    <div className="mb-1 flex items-center justify-between text-xs">
+                  <div className="mt-5">
+                    <div className="mb-1.5 flex items-center justify-between text-xs">
                       <span className="font-medium text-slate-700 dark:text-slate-300">
                         Downloads Used ({quotaUsed} / {quotaLimit})
                       </span>
-                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="font-bold text-slate-900 dark:text-slate-100">
                         {quotaRemaining} left
                       </span>
                     </div>
@@ -540,7 +686,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                 )}
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3.5 sm:grid-cols-3">
                 <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
                   <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Full HD Downloads
@@ -570,9 +716,28 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
           )}
 
           {activeTab === 'orders' && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    Orders &amp; Purchase History
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    View all subscriptions, unlock packs, and store orders tied to your account.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenStore}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 dark:bg-rose-600 cursor-pointer"
+                >
+                  Browse Store
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
               {ordersLoading ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-500">
+                <div className="flex items-center justify-center gap-2 py-14 text-xs text-slate-500">
                   <Loader2 className="h-4 w-4 animate-spin" />
                   Loading your orders...
                 </div>
@@ -581,8 +746,8 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                   {ordersError}
                 </div>
               ) : orders.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
-                  <ShoppingBag className="mx-auto h-8 w-8 text-slate-400" />
+                <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center dark:border-slate-700">
+                  <ShoppingBag className="mx-auto h-9 w-9 text-slate-400" />
                   <h3 className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-100">
                     No orders yet
                   </h3>
@@ -591,13 +756,10 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                   </p>
                   <button
                     type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenStore();
-                    }}
+                    onClick={onOpenStore}
                     className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:opacity-90 dark:bg-rose-600 cursor-pointer"
                   >
-                    Browse Store
+                    Visit Store
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -654,22 +816,19 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
           )}
 
           {activeTab === 'wallet' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                     30-Day Saved Files
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                     Files you export while signed in are preserved here for 30 days.
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenWallet();
-                  }}
+                  onClick={onOpenWallet}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 dark:bg-rose-600 cursor-pointer"
                 >
                   Open Full Wallet
@@ -678,15 +837,15 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
               </div>
 
               {vaultFiles.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
-                  <FileText className="mx-auto h-8 w-8 text-slate-400" />
+                <div className="rounded-2xl border border-dashed border-slate-300 p-10 text-center dark:border-slate-700">
+                  <FileText className="mx-auto h-9 w-9 text-slate-400" />
                   <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                     No saved files in your wallet yet. Export any document to save it for 30 days.
                   </p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
-                  {vaultFiles.slice(0, 12).map((f) => (
+                  {vaultFiles.map((f) => (
                     <div key={f.id} className="flex items-center justify-between gap-3 px-4 py-3">
                       <div className="min-w-0">
                         <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
@@ -698,13 +857,10 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenWallet();
-                        }}
+                        onClick={onOpenWallet}
                         className="shrink-0 text-xs font-semibold text-rose-600 hover:underline dark:text-rose-400 cursor-pointer"
                       >
-                        View
+                        Open
                       </button>
                     </div>
                   ))}
@@ -712,28 +868,7 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
               )}
             </div>
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-900/90">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onLogout();
-            }}
-            className="text-xs font-semibold text-rose-600 hover:underline dark:text-rose-400 cursor-pointer"
-          >
-            Log out
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:opacity-90 dark:bg-slate-100 dark:text-slate-900 cursor-pointer"
-          >
-            Stay on Current Page
-          </button>
-        </div>
+        </section>
       </div>
     </div>
   );

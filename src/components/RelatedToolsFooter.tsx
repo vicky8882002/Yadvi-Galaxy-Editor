@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Receipt,
   Unlock,
+  User,
 } from 'lucide-react';
 import { CONVERTER_CATEGORIES, type ConverterCategoryId } from '../data/converterCatalog';
 import {
@@ -60,6 +61,7 @@ const CORE_ICONS: Record<AppTab, React.ComponentType<{ className?: string }>> = 
   'refund-policy': FileText,
   contact: FileText,
   forum: ShieldCheck,
+  account: User,
   admin: Layers,
   auth: Layers,
 };
