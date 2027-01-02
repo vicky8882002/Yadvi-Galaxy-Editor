@@ -1,6 +1,64 @@
 import JSZip from 'jszip';
+import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 
 export type ResizeUnit = 'px' | 'cm' | 'in' | 'mm' | '%';
+
+export type ImageOutputFormat =
+  | 'image/png'
+  | 'image/jpeg'
+  | 'image/webp'
+  | 'image/svg+xml'
+  | 'image/bmp'
+  | 'image/gif'
+  | 'image/x-icon'
+  | 'image/tiff'
+  | 'image/avif';
+
+export interface ImageOutputFormatMeta {
+  mime: ImageOutputFormat;
+  label: string;
+  ext: string;
+  shortDesc: string;
+  supportsQuality: boolean;
+}
+
+function isCanvasMimeSupported(mime: string): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 1;
+    c.height = 1;
+    return c.toDataURL(mime).startsWith(`data:${mime}`);
+  } catch {
+    return false;
+  }
+}
+
+const BASE_IMAGE_OUTPUT_FORMATS: ImageOutputFormatMeta[] = [
+  { mime: 'image/png', label: 'PNG', ext: 'png', shortDesc: 'Lossless', supportsQuality: false },
+  { mime: 'image/jpeg', label: 'JPG', ext: 'jpg', shortDesc: 'Compact', supportsQuality: true },
+  { mime: 'image/webp', label: 'WEBP', ext: 'webp', shortDesc: 'Modern', supportsQuality: true },
+  { mime: 'image/svg+xml', label: 'SVG', ext: 'svg', shortDesc: 'Vector wrap', supportsQuality: false },
+  { mime: 'image/bmp', label: 'BMP', ext: 'bmp', shortDesc: 'Bitmap', supportsQuality: false },
+  { mime: 'image/gif', label: 'GIF', ext: 'gif', shortDesc: '256-color', supportsQuality: false },
+  { mime: 'image/x-icon', label: 'ICO', ext: 'ico', shortDesc: 'Icon', supportsQuality: false },
+  { mime: 'image/tiff', label: 'TIFF', ext: 'tiff', shortDesc: 'Archival', supportsQuality: false },
+];
+
+export const IMAGE_OUTPUT_FORMATS: ImageOutputFormatMeta[] = isCanvasMimeSupported('image/avif')
+  ? [
+      ...BASE_IMAGE_OUTPUT_FORMATS,
+      { mime: 'image/avif', label: 'AVIF', ext: 'avif', shortDesc: 'Next-gen', supportsQuality: true },
+    ]
+  : BASE_IMAGE_OUTPUT_FORMATS;
+
+export function getImageFormatMeta(mime: ImageOutputFormat): ImageOutputFormatMeta {
+  return (
+    IMAGE_OUTPUT_FORMATS.find((f) => f.mime === mime) ||
+    BASE_IMAGE_OUTPUT_FORMATS.find((f) => f.mime === mime) ||
+    BASE_IMAGE_OUTPUT_FORMATS[0]
+  );
+}
 
 export interface BgRemovalOptions {
   mode: 'auto-border' | 'global-color' | 'smart-light';
@@ -374,21 +432,200 @@ export function pixelsToUnit(px: number, unit: ResizeUnit, dpi: number, basePx: 
   return Math.round(px);
 }
 
+function encodeCanvasToBmpBlob(canvas: HTMLCanvasElement): Blob {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D context is not available.');
+  const pixels = ctx.getImageData(0, 0, w, h).data;
+  const rowSize = Math.floor((24 * w + 31) / 32) * 4;
+  const imageSize = rowSize * h;
+  const buffer = new ArrayBuffer(54 + imageSize);
+  const view = new DataView(buffer);
+
+  view.setUint8(0, 0x42);
+  view.setUint8(1, 0x4d);
+  view.setUint32(2, 54 + imageSize, true);
+  view.setUint32(10, 54, true);
+
+  view.setUint32(14, 40, true);
+  view.setInt32(18, w, true);
+  view.setInt32(22, h, true);
+  view.setUint16(26, 1, true);
+  view.setUint16(28, 24, true);
+  view.setUint32(34, imageSize, true);
+
+  let offset = 54;
+  for (let y = h - 1; y >= 0; y--) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      view.setUint8(offset + x * 3, pixels[i + 2]);
+      view.setUint8(offset + x * 3 + 1, pixels[i + 1]);
+      view.setUint8(offset + x * 3 + 2, pixels[i]);
+    }
+    offset += rowSize;
+  }
+  return new Blob([buffer], { type: 'image/bmp' });
+}
+
+function encodeCanvasToGifBlob(canvas: HTMLCanvasElement): Blob {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D context is not available.');
+  const { data } = ctx.getImageData(0, 0, w, h);
+  const palette = quantize(data, 256);
+  const index = applyPalette(data, palette);
+  const gif = GIFEncoder();
+  gif.writeFrame(index, w, h, { palette });
+  gif.finish();
+  return new Blob([new Uint8Array(gif.bytes())], { type: 'image/gif' });
+}
+
+async function encodeCanvasToIcoBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  const srcW = Math.max(1, canvas.width);
+  const srcH = Math.max(1, canvas.height);
+  const scale = Math.min(1, 256 / Math.max(srcW, srcH));
+  const targetW = Math.max(1, Math.min(256, Math.round(srcW * scale)));
+  const targetH = Math.max(1, Math.min(256, Math.round(srcH * scale)));
+
+  const icoCanvas = document.createElement('canvas');
+  icoCanvas.width = targetW;
+  icoCanvas.height = targetH;
+  const ictx = icoCanvas.getContext('2d');
+  if (!ictx) throw new Error('Canvas 2D context is not available.');
+  ictx.imageSmoothingEnabled = true;
+  ictx.imageSmoothingQuality = 'high';
+  ictx.drawImage(canvas, 0, 0, targetW, targetH);
+
+  const pngBlob = await new Promise<Blob>((resolve, reject) => {
+    icoCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('ICO encoding failed'))), 'image/png');
+  });
+  const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+
+  const out = new Uint8Array(6 + 16 + pngBytes.length);
+  const view = new DataView(out.buffer);
+  view.setUint16(0, 0, true);
+  view.setUint16(2, 1, true);
+  view.setUint16(4, 1, true);
+
+  view.setUint8(6, targetW >= 256 ? 0 : targetW);
+  view.setUint8(7, targetH >= 256 ? 0 : targetH);
+  view.setUint8(8, 0);
+  view.setUint8(9, 0);
+  view.setUint16(10, 1, true);
+  view.setUint16(12, 32, true);
+  view.setUint32(14, pngBytes.length, true);
+  view.setUint32(18, 22, true);
+  out.set(pngBytes, 22);
+
+  return new Blob([out], { type: 'image/x-icon' });
+}
+
+function encodeCanvasToSvgBlob(canvas: HTMLCanvasElement): Blob {
+  const w = canvas.width;
+  const h = canvas.height;
+  const pngUrl = canvas.toDataURL('image/png');
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">\n  <image href="${pngUrl}" width="${w}" height="${h}" preserveAspectRatio="none" />\n</svg>`;
+  return new Blob([svg], { type: 'image/svg+xml' });
+}
+
+function encodeCanvasToTiffBlob(canvas: HTMLCanvasElement): Blob {
+  const w = canvas.width;
+  const h = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas 2D context is not available.');
+  const pixels = ctx.getImageData(0, 0, w, h).data;
+
+  const numEntries = 11;
+  const ifdOffset = 8;
+  const ifdSize = 2 + numEntries * 12 + 4;
+  const bitsOffset = ifdOffset + ifdSize;
+  const pixelOffset = bitsOffset + 8;
+  const pixelBytes = w * h * 4;
+  const out = new Uint8Array(pixelOffset + pixelBytes);
+  const view = new DataView(out.buffer);
+
+  // Little-endian TIFF header ("II", 42, IFD @ 8)
+  view.setUint8(0, 0x49);
+  view.setUint8(1, 0x49);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, ifdOffset, true);
+  view.setUint16(ifdOffset, numEntries, true);
+
+  const writeTag = (
+    idx: number,
+    tag: number,
+    type: number,
+    count: number,
+    valueOrOffset: number
+  ) => {
+    const off = ifdOffset + 2 + idx * 12;
+    view.setUint16(off, tag, true);
+    view.setUint16(off + 2, type, true);
+    view.setUint32(off + 4, count, true);
+    if (type === 3 && count === 1) {
+      view.setUint16(off + 8, valueOrOffset, true);
+      view.setUint16(off + 10, 0, true);
+    } else {
+      view.setUint32(off + 8, valueOrOffset, true);
+    }
+  };
+
+  writeTag(0, 256, 4, 1, w); // ImageWidth
+  writeTag(1, 257, 4, 1, h); // ImageLength
+  writeTag(2, 258, 3, 4, bitsOffset); // BitsPerSample -> [8,8,8,8]
+  writeTag(3, 259, 3, 1, 1); // Compression = None
+  writeTag(4, 262, 3, 1, 2); // PhotometricInterpretation = RGB
+  writeTag(5, 273, 4, 1, pixelOffset); // StripOffsets
+  writeTag(6, 277, 3, 1, 4); // SamplesPerPixel = 4 (RGBA)
+  writeTag(7, 278, 4, 1, h); // RowsPerStrip
+  writeTag(8, 279, 4, 1, pixelBytes); // StripByteCounts
+  writeTag(9, 284, 3, 1, 1); // PlanarConfiguration = Chunky
+  writeTag(10, 338, 3, 1, 2); // ExtraSamples = Unassociated Alpha
+  view.setUint32(ifdOffset + 2 + numEntries * 12, 0, true); // Next IFD = 0
+
+  for (let i = 0; i < 4; i++) {
+    view.setUint16(bitsOffset + i * 2, 8, true);
+  }
+  out.set(pixels, pixelOffset);
+  return new Blob([out], { type: 'image/tiff' });
+}
+
+export async function encodeCanvasToImageBlob(
+  canvas: HTMLCanvasElement,
+  format: ImageOutputFormat,
+  quality = 0.92
+): Promise<Blob> {
+  if (format === 'image/svg+xml') return encodeCanvasToSvgBlob(canvas);
+  if (format === 'image/bmp') return encodeCanvasToBmpBlob(canvas);
+  if (format === 'image/gif') return encodeCanvasToGifBlob(canvas);
+  if (format === 'image/x-icon') return await encodeCanvasToIcoBlob(canvas);
+  if (format === 'image/tiff') return encodeCanvasToTiffBlob(canvas);
+
+  return await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Image encoding failed'))),
+      format,
+      quality
+    );
+  });
+}
+
 export async function resizeImageToBlob(
   img: HTMLImageElement,
   targetW: number,
   targetH: number,
-  format: 'image/png' | 'image/jpeg' | 'image/webp',
+  format: ImageOutputFormat,
   quality: number
 ): Promise<{ blob: Blob; dataUrl: string; width: number; height: number }> {
   const w = Math.max(1, Math.min(10000, Math.round(targetW)));
   const h = Math.max(1, Math.min(10000, Math.round(targetH)));
+  const flattenWhite =
+    format === 'image/jpeg' || format === 'image/bmp' || format === 'image/gif';
 
-  const canvas = drawSteppedCanvas(img, w, h, format === 'image/jpeg');
-
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Resize failed'))), format, quality);
-  });
+  const canvas = drawSteppedCanvas(img, w, h, flattenWhite);
+  const blob = await encodeCanvasToImageBlob(canvas, format, quality);
 
   return {
     blob,
