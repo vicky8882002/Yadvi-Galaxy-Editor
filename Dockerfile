@@ -23,6 +23,7 @@ COPY --from=builder /app/server.ts ./server.ts
 COPY --from=builder /app/server ./server
 COPY --from=builder /app/src/data ./src/data
 COPY --from=builder /app/src/types.ts ./src/types.ts
+COPY --from=builder /app/src/lib/passDuration.ts ./src/lib/passDuration.ts
 COPY --from=builder /app/php-website ./php-website
 COPY --from=builder /app/.github ./.github
 

@@ -517,8 +517,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       const updated = await apiAdminUpdateSettings(token, patch || draft);
       onConfigSaved(updated);
       setDraft(updated);
-      const ov = await apiAdminOverview(token);
-      setStats(ov);
+      try {
+        const ov = await apiAdminOverview(token);
+        setStats(ov);
+      } catch {
+        // Overview stats refresh is non-fatal after settings are already saved
+      }
       flash('Site settings saved and published live.');
     } catch (err: any) {
       flash(err?.message || 'Could not save settings.', 'err');

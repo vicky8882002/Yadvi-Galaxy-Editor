@@ -103,15 +103,36 @@ export async function apiAdminUpdateSettings(
   token: string,
   patch: Partial<SiteConfig>
 ): Promise<SiteConfig> {
-  const data = await reqJson<{ config: SiteConfig }>('/api/admin/settings', {
+  const payload = JSON.stringify(patch);
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+  let res = await fetch('/api/admin/settings', {
     method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(patch),
+    headers,
+    body: payload,
   });
-  return data.config;
+  // Some reverse proxies/WAFs drop PUT or hit a transient keep-alive reset with 502/503/504;
+  // retry once using the identical POST /api/admin/settings handler.
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+    res = await fetch('/api/admin/settings', {
+      method: 'POST',
+      headers,
+      body: payload,
+    });
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      (data as { error?: string }).error ||
+        (res.status === 502 || res.status === 503 || res.status === 504
+          ? `Server gateway error (${res.status}) while saving settings. Please check server logs or retry.`
+          : `Request failed (${res.status})`)
+    );
+  }
+  return (data as { config: SiteConfig }).config;
 }
 
 export async function apiAdminListCustomers(token: string): Promise<AdminCustomerRecord[]> {

@@ -4216,18 +4216,29 @@ async function startServer() {
     });
   });
 
-  app.put('/api/admin/settings', requireAdmin, jsonParser, (req: AuthenticatedRequest, res) => {
+  const handleUpdateAdminSettings = (req: AuthenticatedRequest, res: Response) => {
     try {
-      siteConfig = mergeAndSanitizeSiteConfig(req.body || {}, siteConfig);
+      const payload = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      siteConfig = mergeAndSanitizeSiteConfig(payload, siteConfig);
       saveSiteConfig();
       scheduleExternalDbSync();
-      logSystemError('info', 'admin', `Site settings updated by ${req.user!.email}`, '/api/admin/settings');
+      try {
+        logSystemError('info', 'admin', `Site settings updated by ${req.user?.email || 'admin'}`, '/api/admin/settings');
+      } catch {
+        // non-fatal log error
+      }
       res.json({ config: getPublicSiteConfigForClient() });
     } catch (err: any) {
-      logSystemError('error', 'admin', err?.message || 'Failed to update site settings', '/api/admin/settings');
+      try {
+        logSystemError('error', 'admin', err?.message || 'Failed to update site settings', '/api/admin/settings');
+      } catch {
+        // non-fatal log error
+      }
       res.status(400).json({ error: 'Could not save site settings.' });
     }
-  });
+  };
+  app.put('/api/admin/settings', requireAdmin, jsonParser, handleUpdateAdminSettings);
+  app.post('/api/admin/settings', requireAdmin, jsonParser, handleUpdateAdminSettings);
 
   // Live SSL diagnostics for the Admin Panel
   app.get('/api/admin/ssl-status', requireAdmin, (req, res) => {
@@ -8724,11 +8735,15 @@ async function startServer() {
   }, 1500);
   envDbTimer.unref?.();
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(
       `Yadvi Galaxy server running on http://localhost:${PORT} (mode: ${serveProduction ? 'production/dist' : 'dev/vite'}, Wallet auto-delete active)`
     );
   });
+  // Keep idle HTTP connections alive longer than typical reverse proxies (60s)
+  // to avoid intermittent 502 Bad Gateway errors on PUT/POST admin saves.
+  httpServer.keepAliveTimeout = 65_000;
+  httpServer.headersTimeout = 66_000;
 }
 
 process.on('unhandledRejection', (reason) => {
