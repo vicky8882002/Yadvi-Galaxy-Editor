@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_CURRENCIES, mergeCurrenciesWithDefaults } from '../src/data/currencies.ts';
+import {
+  formatPassDisplayLabel,
+  getPassDurationMs,
+  normalizePassDuration,
+} from '../src/lib/passDuration.ts';
 import type { CurrencyEntry, FxSyncMeta } from '../src/types.ts';
 
 export type BillingInterval = 'free' | 'one_time' | 'day' | 'week' | 'month' | 'year';
@@ -107,6 +112,16 @@ export interface DownloadGateRules {
   multiFilePackPrice?: number;
   multiFilePackCount?: number;
   highCompressionPrice: number;
+  singleUnlimitedEnabled?: boolean;
+  singleUnlimitedPrice?: number;
+  singleUnlimitedHours?: number;
+  singleUnlimitedMinutes?: number;
+  singleUnlimitedLabel?: string;
+  hcUnlimitedEnabled?: boolean;
+  hcUnlimitedPrice?: number;
+  hcUnlimitedHours?: number;
+  hcUnlimitedMinutes?: number;
+  hcUnlimitedLabel?: string;
   currencySymbol: string;
   currencyCode: string;
   instantDemoApproval: boolean; // explicit admin-controlled preview mode
@@ -132,8 +147,10 @@ export interface OrderLineItem {
     | 'product'
     | 'product_subscription'
     | 'single_unlock'
+    | 'single_unlimited_pass'
     | 'multi_file_pack'
-    | 'high_compression_unlock';
+    | 'high_compression_unlock'
+    | 'hc_unlimited_pass';
   refId: string;
   name: string;
   unitPrice: number;
@@ -190,6 +207,8 @@ export interface MemberEntitlement {
   downloadPeriod: QuotaPeriod;
   credits: number;
   singleUnlockCredits: number;
+  fullHdUnlimitedUntil?: number | null;
+  highCompressionUnlimitedUntil?: number | null;
   productSubscriptions?: Record<string, ProductSubEntitlement>;
   updatedAt: number;
 }
@@ -230,6 +249,8 @@ export interface EffectiveMemberStatus {
   periodResetAt: number;
   allowFullQuality: boolean;
   allowHighCompression: boolean;
+  fullHdUnlimitedUntil?: number | null;
+  highCompressionUnlimitedUntil?: number | null;
   guestLimit?: number;
   memberFreeLimit?: number;
   subscriptionEnabled?: boolean;
@@ -285,6 +306,16 @@ const DEFAULT_RULES: DownloadGateRules = {
   multiFilePackPrice: 5.99,
   multiFilePackCount: 10,
   highCompressionPrice: 2.99,
+  singleUnlimitedEnabled: true,
+  singleUnlimitedPrice: 4.99,
+  singleUnlimitedHours: 24,
+  singleUnlimitedMinutes: 0,
+  singleUnlimitedLabel: '',
+  hcUnlimitedEnabled: true,
+  hcUnlimitedPrice: 3.49,
+  hcUnlimitedHours: 24,
+  hcUnlimitedMinutes: 0,
+  hcUnlimitedLabel: '',
   currencySymbol: '$',
   currencyCode: 'USD',
   instantDemoApproval: false,
@@ -586,6 +617,48 @@ export function sanitizeRules(raw: any, base: DownloadGateRules = DEFAULT_RULES)
       raw?.highCompressionPrice !== undefined
         ? roundMoney(raw.highCompressionPrice, base.highCompressionPrice)
         : base.highCompressionPrice,
+    singleUnlimitedEnabled:
+      raw?.singleUnlimitedEnabled !== undefined
+        ? Boolean(raw.singleUnlimitedEnabled)
+        : base.singleUnlimitedEnabled ?? true,
+    singleUnlimitedPrice:
+      raw?.singleUnlimitedPrice !== undefined
+        ? roundMoney(raw.singleUnlimitedPrice, base.singleUnlimitedPrice ?? 4.99)
+        : base.singleUnlimitedPrice ?? 4.99,
+    ...(() => {
+      const d = normalizePassDuration(
+        raw?.singleUnlimitedHours !== undefined ? raw.singleUnlimitedHours : base.singleUnlimitedHours,
+        raw?.singleUnlimitedMinutes !== undefined ? raw.singleUnlimitedMinutes : base.singleUnlimitedMinutes,
+        24,
+        0
+      );
+      return { singleUnlimitedHours: d.hours, singleUnlimitedMinutes: d.minutes };
+    })(),
+    singleUnlimitedLabel:
+      raw?.singleUnlimitedLabel !== undefined
+        ? cleanText(raw.singleUnlimitedLabel, '', 120)
+        : base.singleUnlimitedLabel ?? '',
+    hcUnlimitedEnabled:
+      raw?.hcUnlimitedEnabled !== undefined
+        ? Boolean(raw.hcUnlimitedEnabled)
+        : base.hcUnlimitedEnabled ?? true,
+    hcUnlimitedPrice:
+      raw?.hcUnlimitedPrice !== undefined
+        ? roundMoney(raw.hcUnlimitedPrice, base.hcUnlimitedPrice ?? 3.49)
+        : base.hcUnlimitedPrice ?? 3.49,
+    ...(() => {
+      const d = normalizePassDuration(
+        raw?.hcUnlimitedHours !== undefined ? raw.hcUnlimitedHours : base.hcUnlimitedHours,
+        raw?.hcUnlimitedMinutes !== undefined ? raw.hcUnlimitedMinutes : base.hcUnlimitedMinutes,
+        24,
+        0
+      );
+      return { hcUnlimitedHours: d.hours, hcUnlimitedMinutes: d.minutes };
+    })(),
+    hcUnlimitedLabel:
+      raw?.hcUnlimitedLabel !== undefined
+        ? cleanText(raw.hcUnlimitedLabel, '', 120)
+        : base.hcUnlimitedLabel ?? '',
     currencySymbol: cleanText(raw?.currencySymbol, base.currencySymbol, 6),
     currencyCode: cleanText(raw?.currencyCode, base.currencyCode, 8).toUpperCase(),
     instantDemoApproval:
@@ -1001,6 +1074,16 @@ export function convertAllCatalogPrices(
     convertedCount += 1;
     store.rules.highCompressionPrice = convertMoneyValue(compPrice, oldRate, newRate, dec);
   }
+  const singleUnlimPrice = Number(store.rules.singleUnlimitedPrice) || 0;
+  if (singleUnlimPrice > 0) {
+    convertedCount += 1;
+    store.rules.singleUnlimitedPrice = convertMoneyValue(singleUnlimPrice, oldRate, newRate, dec);
+  }
+  const hcUnlimPrice = Number(store.rules.hcUnlimitedPrice) || 0;
+  if (hcUnlimPrice > 0) {
+    convertedCount += 1;
+    store.rules.hcUnlimitedPrice = convertMoneyValue(hcUnlimPrice, oldRate, newRate, dec);
+  }
 
   return { convertedCount, factor };
 }
@@ -1180,11 +1263,18 @@ export function computeMemberStatus(
 
   const credits = ent?.credits || 0;
   const singleUnlockCredits = ent?.singleUnlockCredits || 0;
+  const fullHdUnlimitedUntil =
+    ent?.fullHdUnlimitedUntil && ent.fullHdUnlimitedUntil > nowMs ? ent.fullHdUnlimitedUntil : null;
+  const highCompressionUnlimitedUntil =
+    ent?.highCompressionUnlimitedUntil && ent.highCompressionUnlimitedUntil > nowMs
+      ? ent.highCompressionUnlimitedUntil
+      : null;
 
   const allowFullQuality =
     !subscriptionEnabled ||
     !store.rules.enabled ||
     !store.rules.requirePaidForFullQuality ||
+    Boolean(fullHdUnlimitedUntil) ||
     (activeOverride ? activeOverride.allowFullQuality : isActiveMainPaid && ent.allowFullQuality) ||
     credits > 0 ||
     singleUnlockCredits > 0;
@@ -1193,21 +1283,30 @@ export function computeMemberStatus(
     !subscriptionEnabled ||
     !store.rules.enabled ||
     !store.rules.requirePaidForHighCompression ||
+    Boolean(fullHdUnlimitedUntil) ||
+    Boolean(highCompressionUnlimitedUntil) ||
     (activeOverride ? activeOverride.allowHighCompression : isActiveMainPaid && ent.allowHighCompression) ||
     credits > 0 ||
     singleUnlockCredits > 0;
 
   const guestFreeExpired =
     !userId &&
+    !fullHdUnlimitedUntil &&
+    !highCompressionUnlimitedUntil &&
     store.rules.loginRequiredAfterGuest !== false &&
     guestLimit > 0 &&
     used >= guestLimit;
   const memberFreeExpired =
-    Boolean(userId) && !isActivePaid && memberFreeLimit > 0 && used >= memberFreeLimit;
+    Boolean(userId) &&
+    !isActivePaid &&
+    !fullHdUnlimitedUntil &&
+    !highCompressionUnlimitedUntil &&
+    memberFreeLimit > 0 &&
+    used >= memberFreeLimit;
 
   return {
     authenticated: Boolean(userId),
-    isPremium: isActivePaid,
+    isPremium: isActivePaid || Boolean(fullHdUnlimitedUntil),
     planId: activeOverride ? `prod-sub:${activeOverride.productId}` : isActiveMainPaid ? ent.planId : 'plan-free',
     planName: activeOverride
       ? `${activeOverride.label} (Product Override)`
@@ -1224,6 +1323,8 @@ export function computeMemberStatus(
     periodResetAt: resetAt,
     allowFullQuality,
     allowHighCompression,
+    fullHdUnlimitedUntil,
+    highCompressionUnlimitedUntil,
     guestLimit,
     memberFreeLimit,
     subscriptionEnabled,
@@ -1286,6 +1387,18 @@ export function consumeDownloadQuota(
   }
 
   const ent = store.entitlements[key];
+
+  // Active timed unlimited pass bypasses quota & paywall checks immediately!
+  const hasFullHdTimedPass = Boolean(ent?.fullHdUnlimitedUntil && ent.fullHdUnlimitedUntil > now);
+  const hasHcTimedPass = Boolean(
+    ent?.highCompressionUnlimitedUntil && ent.highCompressionUnlimitedUntil > now
+  );
+  if (hasFullHdTimedPass) {
+    return { allowed: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
+  }
+  if (hasHcTimedPass && params.tier === 'high-compression') {
+    return { allowed: true, status: computeMemberStatus(store, params.userId, params.visitorId, now) };
+  }
 
   // 3. Subscription IS activated by Admin: enforce quality tiers & post-limit subscription plans
   if (params.tier === 'full-hd') {
@@ -1493,6 +1606,21 @@ export function applyPaidOrderEntitlements(store: EcommerceStore, order: StoreOr
       }
     } else if (item.kind === 'single_unlock' || item.kind === 'high_compression_unlock') {
       ent.singleUnlockCredits += Math.max(1, item.quantity);
+    } else if (item.kind === 'single_unlimited_pass') {
+      const addMs =
+        getPassDurationMs(store.rules.singleUnlimitedHours ?? 24, store.rules.singleUnlimitedMinutes ?? 0) *
+        Math.max(1, item.quantity);
+      const base = ent.fullHdUnlimitedUntil && ent.fullHdUnlimitedUntil > nowMs ? ent.fullHdUnlimitedUntil : nowMs;
+      ent.fullHdUnlimitedUntil = base + addMs;
+    } else if (item.kind === 'hc_unlimited_pass') {
+      const addMs =
+        getPassDurationMs(store.rules.hcUnlimitedHours ?? 24, store.rules.hcUnlimitedMinutes ?? 0) *
+        Math.max(1, item.quantity);
+      const base =
+        ent.highCompressionUnlimitedUntil && ent.highCompressionUnlimitedUntil > nowMs
+          ? ent.highCompressionUnlimitedUntil
+          : nowMs;
+      ent.highCompressionUnlimitedUntil = base + addMs;
     } else if (item.kind === 'multi_file_pack') {
       const packCount = Math.max(2, store.rules.multiFilePackCount || 10);
       ent.singleUnlockCredits += packCount * Math.max(1, item.quantity);
@@ -1598,6 +1726,44 @@ export function createOrderFromServerCatalog(
         kind: 'high_compression_unlock',
         refId: 'high-compression-unlock',
         name: 'High Compression Unlock Credit',
+        unitPrice: price,
+        quantity: qty,
+        lineTotal: roundMoney(price * qty, 0),
+      });
+    } else if (kind === 'single_unlimited_pass') {
+      if (store.rules.singleUnlimitedEnabled === false) {
+        return { error: 'Timed Unlimited HD pass is currently disabled.' };
+      }
+      const price = store.rules.singleUnlimitedPrice ?? 4.99;
+      const name = formatPassDisplayLabel(
+        store.rules.singleUnlimitedHours ?? 24,
+        store.rules.singleUnlimitedMinutes ?? 0,
+        'HD + Max Compression',
+        store.rules.singleUnlimitedLabel
+      );
+      resolved.push({
+        kind: 'single_unlimited_pass',
+        refId: 'single-unlimited-pass',
+        name,
+        unitPrice: price,
+        quantity: qty,
+        lineTotal: roundMoney(price * qty, 0),
+      });
+    } else if (kind === 'hc_unlimited_pass') {
+      if (store.rules.hcUnlimitedEnabled === false) {
+        return { error: 'Timed Unlimited High Compression pass is currently disabled.' };
+      }
+      const price = store.rules.hcUnlimitedPrice ?? 3.49;
+      const name = formatPassDisplayLabel(
+        store.rules.hcUnlimitedHours ?? 24,
+        store.rules.hcUnlimitedMinutes ?? 0,
+        'High Compression',
+        store.rules.hcUnlimitedLabel
+      );
+      resolved.push({
+        kind: 'hc_unlimited_pass',
+        refId: 'hc-unlimited-pass',
+        name,
         unitPrice: price,
         quantity: qty,
         lineTotal: roundMoney(price * qty, 0),

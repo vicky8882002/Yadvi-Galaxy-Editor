@@ -225,6 +225,20 @@ export function getEmailProviderStatuses(): AdminProviderStatusItem[] {
   });
 }
 
+function isSmtpGreetingOrTlsMismatch(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('greeting never received') ||
+    msg.includes('wrong version number') ||
+    msg.includes('ssl3_get_record') ||
+    msg.includes('esocket') ||
+    msg.includes('etimedout') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('timeout')
+  );
+}
+
 async function sendViaSmtp(
   host: string,
   port: number,
@@ -241,15 +255,33 @@ async function sendViaSmtp(
   if (!host || !user || !pass) {
     throw new Error('Missing SMTP host, username, or password in server environment secrets.');
   }
-  const transporter = nodemailer.createTransport({
-    host,
-    port,
-    secure,
-    auth: { user, pass },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-  });
-  await transporter.sendMail({
+
+  const normalizedPort = Number.isFinite(port) && port > 0 ? Math.round(port) : secure ? 465 : 587;
+  const primarySecure =
+    normalizedPort === 465
+      ? true
+      : normalizedPort === 587 || normalizedPort === 2525
+        ? false
+        : Boolean(secure);
+
+  const attempts: Array<{ port: number; secure: boolean; requireTLS?: boolean }> = [
+    {
+      port: normalizedPort,
+      secure: primarySecure,
+      requireTLS: !primarySecure && (normalizedPort === 587 || normalizedPort === 2525),
+    },
+  ];
+
+  // Auto-fallback between implicit TLS (465) and STARTTLS (587) when greeting/handshake fails
+  if (normalizedPort === 465) {
+    attempts.push({ port: 587, secure: false, requireTLS: true });
+  } else if (normalizedPort === 587) {
+    attempts.push({ port: 465, secure: true });
+  } else {
+    attempts.push({ port: primarySecure ? 587 : 465, secure: !primarySecure, requireTLS: primarySecure });
+  }
+
+  const mailOptions = {
     from,
     to,
     replyTo: replyTo || undefined,
@@ -262,7 +294,46 @@ async function sendViaSmtp(
           contentType: a.contentType,
         }))
       : undefined,
-  });
+  };
+
+  let lastErr: unknown = null;
+  for (let i = 0; i < attempts.length; i++) {
+    const cfg = attempts[i];
+    const transporter = nodemailer.createTransport({
+      host,
+      port: cfg.port,
+      secure: cfg.secure,
+      requireTLS: cfg.requireTLS,
+      auth: { user, pass },
+      tls: { servername: host },
+      connectionTimeout: 15000,
+      greetingTimeout: 15000,
+      socketTimeout: 20000,
+    });
+    try {
+      await transporter.sendMail(mailOptions);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (!isSmtpGreetingOrTlsMismatch(err) || i === attempts.length - 1) {
+        break;
+      }
+    } finally {
+      try {
+        transporter.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+
+  const rawMsg = lastErr instanceof Error ? lastErr.message : String(lastErr || 'SMTP delivery failed');
+  if (isSmtpGreetingOrTlsMismatch(lastErr)) {
+    throw new Error(
+      `${rawMsg} — verify SMTP host/port/SSL (tried ports ${attempts.map((a) => a.port).join(' & ')} on ${host}). If your host blocks outbound SMTP, use Resend, SendGrid, or Mailgun (HTTPS API).`
+    );
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(rawMsg);
 }
 
 export async function dispatchEmail(params: {

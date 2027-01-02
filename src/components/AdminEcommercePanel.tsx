@@ -33,6 +33,7 @@ import {
   type AdminEcommerceStateResponse,
 } from '../lib/monetizationApi';
 import { PAYMENT_GATEWAYS, DEFAULT_ENABLED_PAYMENT_GATEWAYS } from '../data/paymentGateways';
+import { formatPassDisplayLabel, formatPassDurationText } from '../lib/passDuration';
 import type {
   BillingInterval,
   DownloadGateRules,
@@ -682,6 +683,390 @@ export const AdminEcommercePanel: React.FC<AdminEcommercePanelProps> = ({
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                   />
                 </label>
+              </div>
+            </div>
+
+            {/* Timed Unlimited Passes (24 Hours Default — adjustable Hours & Minutes + separate Rates) */}
+            <div className="md:col-span-2 space-y-4 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/40 dark:bg-emerald-950/15 p-4">
+              <div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                  Timed Unlimited Passes (Hours / Minutes &amp; Separate Rates)
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                  Configure a timed unlimited pass (default 24 hours) for both Single File Unlock (HD + Max Compression) and One-Time High Compression Unlock. Customers automatically see the exact duration text you set.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* HD + Max Compression Timed Unlimited */}
+                <div className="space-y-3 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-white dark:bg-slate-900 p-3.5">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      HD + Max Compression Unlimited Pass
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={rulesDraft.singleUnlimitedEnabled !== false}
+                      onChange={(e) =>
+                        setRulesDraft((r) => (r ? { ...r, singleUnlimitedEnabled: e.target.checked } : r))
+                      }
+                      className="accent-emerald-600 w-4 h-4"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Rate / Price ({rulesDraft.currencyCode})
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={rulesDraft.singleUnlimitedPrice ?? 4.99}
+                      onChange={(e) =>
+                        setRulesDraft((r) =>
+                          r ? { ...r, singleUnlimitedPrice: Math.max(0, Number(e.target.value) || 0) } : r
+                        )
+                      }
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">Hours</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    singleUnlimitedHours: Math.max(0, (r.singleUnlimitedHours ?? 24) - 1),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={720}
+                          value={rulesDraft.singleUnlimitedHours ?? 24}
+                          onChange={(e) =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    singleUnlimitedHours: Math.max(
+                                      0,
+                                      Math.min(720, Math.floor(Number(e.target.value) || 0))
+                                    ),
+                                  }
+                                : r
+                            )
+                          }
+                          className="w-full px-2 py-1.5 text-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    singleUnlimitedHours: Math.min(720, (r.singleUnlimitedHours ?? 24) + 1),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">Minutes</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    singleUnlimitedMinutes: Math.max(0, (r.singleUnlimitedMinutes ?? 0) - 5),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={59}
+                          value={rulesDraft.singleUnlimitedMinutes ?? 0}
+                          onChange={(e) =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    singleUnlimitedMinutes: Math.max(
+                                      0,
+                                      Math.min(59, Math.floor(Number(e.target.value) || 0))
+                                    ),
+                                  }
+                                : r
+                            )
+                          }
+                          className="w-full px-2 py-1.5 text-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    singleUnlimitedMinutes: Math.min(59, (r.singleUnlimitedMinutes ?? 0) + 5),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Custom Label (optional — use {'{duration}'} placeholder)
+                    </span>
+                    <input
+                      type="text"
+                      value={rulesDraft.singleUnlimitedLabel ?? ''}
+                      onChange={(e) =>
+                        setRulesDraft((r) => (r ? { ...r, singleUnlimitedLabel: e.target.value } : r))
+                      }
+                      placeholder="{duration} Unlimited — HD + Max Compression"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </label>
+
+                  <div className="rounded-md bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-300 font-medium">
+                    Shown as:{' '}
+                    {formatPassDisplayLabel(
+                      rulesDraft.singleUnlimitedHours ?? 24,
+                      rulesDraft.singleUnlimitedMinutes ?? 0,
+                      'HD + Max Compression',
+                      rulesDraft.singleUnlimitedLabel
+                    )}{' '}
+                    ({rulesDraft.currencySymbol}
+                    {(rulesDraft.singleUnlimitedPrice ?? 4.99).toFixed(2)} ·{' '}
+                    {formatPassDurationText(
+                      rulesDraft.singleUnlimitedHours ?? 24,
+                      rulesDraft.singleUnlimitedMinutes ?? 0
+                    )}
+                    )
+                  </div>
+                </div>
+
+                {/* High Compression Timed Unlimited */}
+                <div className="space-y-3 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-slate-900 p-3.5">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      High Compression Unlimited Pass
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={rulesDraft.hcUnlimitedEnabled !== false}
+                      onChange={(e) =>
+                        setRulesDraft((r) => (r ? { ...r, hcUnlimitedEnabled: e.target.checked } : r))
+                      }
+                      className="accent-amber-600 w-4 h-4"
+                    />
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Rate / Price ({rulesDraft.currencyCode})
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={rulesDraft.hcUnlimitedPrice ?? 3.49}
+                      onChange={(e) =>
+                        setRulesDraft((r) =>
+                          r ? { ...r, hcUnlimitedPrice: Math.max(0, Number(e.target.value) || 0) } : r
+                        )
+                      }
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">Hours</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    hcUnlimitedHours: Math.max(0, (r.hcUnlimitedHours ?? 24) - 1),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={720}
+                          value={rulesDraft.hcUnlimitedHours ?? 24}
+                          onChange={(e) =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    hcUnlimitedHours: Math.max(
+                                      0,
+                                      Math.min(720, Math.floor(Number(e.target.value) || 0))
+                                    ),
+                                  }
+                                : r
+                            )
+                          }
+                          className="w-full px-2 py-1.5 text-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    hcUnlimitedHours: Math.min(720, (r.hcUnlimitedHours ?? 24) + 1),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">Minutes</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    hcUnlimitedMinutes: Math.max(0, (r.hcUnlimitedMinutes ?? 0) - 5),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={59}
+                          value={rulesDraft.hcUnlimitedMinutes ?? 0}
+                          onChange={(e) =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    hcUnlimitedMinutes: Math.max(
+                                      0,
+                                      Math.min(59, Math.floor(Number(e.target.value) || 0))
+                                    ),
+                                  }
+                                : r
+                            )
+                          }
+                          className="w-full px-2 py-1.5 text-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRulesDraft((r) =>
+                              r
+                                ? {
+                                    ...r,
+                                    hcUnlimitedMinutes: Math.min(59, (r.hcUnlimitedMinutes ?? 0) + 5),
+                                  }
+                                : r
+                            )
+                          }
+                          className="px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Custom Label (optional — use {'{duration}'} placeholder)
+                    </span>
+                    <input
+                      type="text"
+                      value={rulesDraft.hcUnlimitedLabel ?? ''}
+                      onChange={(e) =>
+                        setRulesDraft((r) => (r ? { ...r, hcUnlimitedLabel: e.target.value } : r))
+                      }
+                      placeholder="{duration} Unlimited — High Compression"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    />
+                  </label>
+
+                  <div className="rounded-md bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-300 font-medium">
+                    Shown as:{' '}
+                    {formatPassDisplayLabel(
+                      rulesDraft.hcUnlimitedHours ?? 24,
+                      rulesDraft.hcUnlimitedMinutes ?? 0,
+                      'High Compression',
+                      rulesDraft.hcUnlimitedLabel
+                    )}{' '}
+                    ({rulesDraft.currencySymbol}
+                    {(rulesDraft.hcUnlimitedPrice ?? 3.49).toFixed(2)} ·{' '}
+                    {formatPassDurationText(
+                      rulesDraft.hcUnlimitedHours ?? 24,
+                      rulesDraft.hcUnlimitedMinutes ?? 0
+                    )}
+                    )
+                  </div>
+                </div>
               </div>
             </div>
 

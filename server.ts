@@ -1283,6 +1283,8 @@ async function sendNotificationEmailSafe(params: {
   secondaryText?: string;
   ctaLabel?: string;
   actionUrl?: string;
+  greeting?: string;
+  recipientName?: string;
 }): Promise<{ ok: boolean; status: string; note?: string }> {
   const brandName = siteConfig?.brandName || 'Yadvi Galaxy';
   const baseTpl =
@@ -1293,7 +1295,7 @@ async function sendNotificationEmailSafe(params: {
     subject: params.subject,
     preheader: params.heading,
     badgeText: params.badgeText,
-    greeting: 'Hello Admin,',
+    greeting: params.greeting || 'Hello Admin,',
     heading: params.heading,
     bodyText: params.bodyText,
     secondaryText: params.secondaryText || '',
@@ -1308,7 +1310,7 @@ async function sendNotificationEmailSafe(params: {
     templateId: 'test',
     to: params.to,
     vars: {
-      name: 'Admin',
+      name: params.recipientName || 'Admin',
       email: params.to,
       brandName,
       actionUrl: params.actionUrl,
@@ -1327,6 +1329,91 @@ async function sendNotificationEmailSafe(params: {
       entry.status === 'captured'
         ? 'Captured in Admin Email Outbox (configure SMTP/provider to deliver externally).'
         : entry.error,
+  };
+}
+
+function getClientIp(req: Request): string {
+  const cfIp = (req.get('cf-connecting-ip') || '').trim();
+  const xff = (req.get('x-forwarded-for') || '').split(',')[0].trim();
+  const realIp = (req.get('x-real-ip') || '').trim();
+  const raw = cfIp || xff || realIp || req.ip || 'Unknown';
+  return raw.replace(/^::ffff:/i, '').slice(0, 80) || 'Unknown';
+}
+
+function summarizeUserAgent(req: Request): string {
+  const ua = (req.get('user-agent') || '').trim();
+  if (!ua) return 'Unknown device';
+  const browser =
+    /Edg\//i.test(ua)
+      ? 'Microsoft Edge'
+      : /OPR\//i.test(ua)
+        ? 'Opera'
+        : /Chrome\//i.test(ua)
+          ? 'Chrome'
+          : /Firefox\//i.test(ua)
+            ? 'Firefox'
+            : /Safari\//i.test(ua)
+              ? 'Safari'
+              : 'Browser';
+  const os =
+    /iPhone/i.test(ua)
+      ? 'iPhone'
+      : /iPad/i.test(ua)
+        ? 'iPad'
+        : /Android/i.test(ua)
+          ? 'Android'
+          : /Windows/i.test(ua)
+            ? 'Windows'
+            : /Macintosh|Mac OS X/i.test(ua)
+              ? 'macOS'
+              : /Linux/i.test(ua)
+                ? 'Linux'
+                : 'Unknown OS';
+  return `${browser} on ${os}`;
+}
+
+async function sendLoginAlertEmailSafe(
+  req: Request,
+  user: StoredUser,
+  methodLabel: string
+): Promise<{ status: string; notice: string }> {
+  const ip = getClientIp(req);
+  const device = summarizeUserAgent(req);
+  const when = new Date().toUTCString();
+  const brandName = siteConfig?.brandName || 'Yadvi Galaxy';
+  const origin = getExpectedOrigin(req);
+
+  const res = await sendNotificationEmailSafe({
+    to: user.email,
+    recipientName: user.name,
+    greeting: `Hello ${user.name},`,
+    subject: `New sign-in to your ${brandName} account`,
+    badgeText: 'Login Security Alert',
+    heading: 'New sign-in detected',
+    bodyText:
+      `We noticed a new sign-in to your ${brandName} account (${user.email}).\n\n` +
+      `Method: ${methodLabel}\n` +
+      `IP Address: ${ip}\n` +
+      `Device / Browser: ${device}\n` +
+      `Time (UTC): ${when}`,
+    secondaryText:
+      'If this was you, no action is needed. If you did not sign in, please review your account and update your password immediately.',
+    ctaLabel: 'Review My Account',
+    actionUrl: `${origin}/account`,
+  });
+
+  if (res.status === 'sent') {
+    return { status: 'sent', notice: `Login alert email sent to ${user.email} (IP: ${ip}).` };
+  }
+  if (res.status === 'captured') {
+    return {
+      status: 'captured',
+      notice: `Login alert email saved in Admin Preview Outbox (IP: ${ip}). Configure a live email provider in Admin → Email Providers to deliver externally.`,
+    };
+  }
+  return {
+    status: 'failed',
+    notice: `Signed in, but login alert email could not be delivered (${res.note || 'check Email Provider settings'}).`,
   };
 }
 
@@ -2860,12 +2947,12 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/login', jsonParser, (req, res) => {
+  app.post('/api/auth/login', jsonParser, async (req, res) => {
     if (!authMethodsConfig.emailPasswordEnabled) {
       res.status(403).json({ error: 'Email & password sign-in is disabled. Use another sign-in option.' });
       return;
     }
-    const ip = req.ip || 'unknown';
+    const ip = getClientIp(req);
     if (!checkRateLimit(ip, 20, 60_000)) {
       res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
       return;
@@ -2881,13 +2968,19 @@ async function startServer() {
 
     const user = usersByEmail.get(rawEmail);
     if (!user || !verifyPassword(rawPassword, user.passwordSalt, user.passwordHash)) {
-      logSystemError('warn', 'auth', `Failed sign-in attempt for ${rawEmail}`, '/api/auth/login');
+      logSystemError('warn', 'auth', `Failed sign-in attempt for ${rawEmail} (IP: ${ip})`, '/api/auth/login');
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
 
+    logSystemError('info', 'auth', `Customer signed in via Email & Password: ${user.email} (IP: ${ip})`, '/api/auth/login');
+    const loginEmail = await sendLoginAlertEmailSafe(req, user, 'Email & Password');
     const rememberMe = req.body?.rememberMe !== false;
-    res.json(issueUserSession(req, res, user, rememberMe));
+    res.json({
+      ...issueUserSession(req, res, user, rememberMe),
+      isNewUser: false,
+      emailNotice: loginEmail.notice,
+    });
   });
 
   // --- Email OTP / Magic Code Sign-In ---
@@ -2998,6 +3091,15 @@ async function startServer() {
         actionUrl: `${getExpectedOrigin(req)}/pdf-editor`,
       });
       emailNotice = emailResult.notice;
+    } else {
+      logSystemError(
+        'info',
+        'auth',
+        `Customer signed in via email code: ${user.email} (IP: ${getClientIp(req)})`,
+        '/api/auth/otp/verify'
+      );
+      const loginEmail = await sendLoginAlertEmailSafe(req, user, 'Email Code (OTP)');
+      emailNotice = loginEmail.notice;
     }
     const rememberMe = req.body?.rememberMe !== false;
     res.json({
@@ -3191,12 +3293,15 @@ async function startServer() {
         });
         emailSentNote = emailResult.notice;
       } else {
+        const providerLabel = OAUTH_PROVIDER_DEFS[stateInfo.provider].label;
         logSystemError(
           'info',
           'auth',
-          `Customer signed in via ${OAUTH_PROVIDER_DEFS[stateInfo.provider].label}: ${user.email}`,
+          `Customer signed in via ${providerLabel}: ${user.email} (IP: ${getClientIp(req)})`,
           '/auth/callback'
         );
+        const loginEmail = await sendLoginAlertEmailSafe(req, user, `${providerLabel} OAuth`);
+        emailSentNote = loginEmail.notice;
       }
 
       saveOAuthLoginCookie(user.id, stateInfo.provider, req, res, {

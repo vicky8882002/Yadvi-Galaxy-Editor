@@ -557,6 +557,16 @@ export interface DownloadGateRules {
   multiFilePackPrice?: number;
   multiFilePackCount?: number;
   highCompressionPrice: number;
+  singleUnlimitedEnabled?: boolean;
+  singleUnlimitedPrice?: number;
+  singleUnlimitedHours?: number;
+  singleUnlimitedMinutes?: number;
+  singleUnlimitedLabel?: string;
+  hcUnlimitedEnabled?: boolean;
+  hcUnlimitedPrice?: number;
+  hcUnlimitedHours?: number;
+  hcUnlimitedMinutes?: number;
+  hcUnlimitedLabel?: string;
   currencySymbol: string;
   currencyCode: string;
   instantDemoApproval: boolean;
@@ -582,8 +592,10 @@ export interface OrderLineItem {
     | 'product'
     | 'product_subscription'
     | 'single_unlock'
+    | 'single_unlimited_pass'
     | 'multi_file_pack'
-    | 'high_compression_unlock';
+    | 'high_compression_unlock'
+    | 'hc_unlimited_pass';
   refId: string;
   name: string;
   unitPrice: number;
@@ -640,6 +652,8 @@ export interface MemberEntitlement {
   downloadPeriod: QuotaPeriod;
   credits: number;
   singleUnlockCredits: number;
+  fullHdUnlimitedUntil?: number | null;
+  highCompressionUnlimitedUntil?: number | null;
   productSubscriptions?: Record<string, ProductSubEntitlement>;
   updatedAt: number;
 }
@@ -659,6 +673,8 @@ export interface EffectiveMemberStatus {
   periodResetAt: number;
   allowFullQuality: boolean;
   allowHighCompression: boolean;
+  fullHdUnlimitedUntil?: number | null;
+  highCompressionUnlimitedUntil?: number | null;
   guestLimit?: number;
   memberFreeLimit?: number;
   subscriptionEnabled?: boolean;

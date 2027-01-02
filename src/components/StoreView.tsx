@@ -18,6 +18,7 @@ import {
 } from '../lib/monetizationApi';
 import { DEFAULT_CURRENCIES, formatMoney } from '../data/currencies';
 import { PAYMENT_GATEWAYS, getGatewayById } from '../data/paymentGateways';
+import { formatPassDisplayLabel, formatPassDurationText } from '../lib/passDuration';
 import type {
   AppTab,
   AuthUser,
@@ -32,8 +33,10 @@ export interface CartItem {
     | 'product'
     | 'product_subscription'
     | 'single_unlock'
+    | 'single_unlimited_pass'
     | 'multi_file_pack'
-    | 'high_compression_unlock';
+    | 'high_compression_unlock'
+    | 'hc_unlimited_pass';
   refId: string;
   name: string;
   unitPrice: number;
@@ -484,6 +487,94 @@ export const StoreView: React.FC<StoreViewProps> = ({
                 Buy {fmt(catalog.rules.highCompressionPrice)}
               </button>
             </div>
+
+            {catalog.rules.singleUnlimitedEnabled !== false && (() => {
+              const durText = formatPassDurationText(
+                catalog.rules.singleUnlimitedHours ?? 24,
+                catalog.rules.singleUnlimitedMinutes ?? 0
+              );
+              const passName = formatPassDisplayLabel(
+                catalog.rules.singleUnlimitedHours ?? 24,
+                catalog.rules.singleUnlimitedMinutes ?? 0,
+                'HD + Max Compression',
+                catalog.rules.singleUnlimitedLabel
+              );
+              const price = catalog.rules.singleUnlimitedPrice ?? 4.99;
+              return (
+                <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {passName}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                      Unlimited Full HD &amp; Max Compression downloads for {durText}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addToCart(
+                        {
+                          kind: 'single_unlimited_pass',
+                          refId: 'single-unlimited-pass',
+                          name: passName,
+                          unitPrice: price,
+                          quantity: 1,
+                        },
+                        true
+                      )
+                    }
+                    className="shrink-0 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Buy {fmt(price)}
+                  </button>
+                </div>
+              );
+            })()}
+
+            {catalog.rules.hcUnlimitedEnabled !== false && (() => {
+              const durText = formatPassDurationText(
+                catalog.rules.hcUnlimitedHours ?? 24,
+                catalog.rules.hcUnlimitedMinutes ?? 0
+              );
+              const passName = formatPassDisplayLabel(
+                catalog.rules.hcUnlimitedHours ?? 24,
+                catalog.rules.hcUnlimitedMinutes ?? 0,
+                'High Compression',
+                catalog.rules.hcUnlimitedLabel
+              );
+              const price = catalog.rules.hcUnlimitedPrice ?? 3.49;
+              return (
+                <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20 p-5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {passName}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                      Unlimited ultra-small High Compression exports for {durText}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addToCart(
+                        {
+                          kind: 'hc_unlimited_pass',
+                          refId: 'hc-unlimited-pass',
+                          name: passName,
+                          unitPrice: price,
+                          quantity: 1,
+                        },
+                        true
+                      )
+                    }
+                    className="shrink-0 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Buy {fmt(price)}
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

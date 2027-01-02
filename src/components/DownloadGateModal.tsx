@@ -14,6 +14,10 @@ import {
 } from 'lucide-react';
 import { apiConsumeDownload, apiSendDownloadByEmail } from '../lib/monetizationApi';
 import type { DownloadTier } from '../lib/downloadOptimizer';
+import {
+  formatPassDurationText,
+  formatRemainingPassTime,
+} from '../lib/passDuration';
 import type { DownloadGateRules, EffectiveMemberStatus } from '../types';
 
 interface DownloadGateModalProps {
@@ -26,7 +30,14 @@ interface DownloadGateModalProps {
   onClose: () => void;
   onProceed: (tier: DownloadTier, nextMember: EffectiveMemberStatus) => Promise<void>;
   onOpenStore: (tab: 'pricing' | 'store') => void;
-  onBuySingleUnlock: (kind: 'single_unlock' | 'multi_file_pack' | 'high_compression_unlock') => void;
+  onBuySingleUnlock: (
+    kind:
+      | 'single_unlock'
+      | 'single_unlimited_pass'
+      | 'multi_file_pack'
+      | 'high_compression_unlock'
+      | 'hc_unlimited_pass'
+  ) => void;
   onRequireLogin?: () => void;
   onMemberUpdated?: (nextMember: EffectiveMemberStatus) => void;
   consumeFn?: (
@@ -96,14 +107,36 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
   const resetDate = new Date(member.periodResetAt).toLocaleDateString();
 
   const canUseFullHd =
-    member.allowFullQuality || !rules.requirePaidForFullQuality || member.singleUnlockCredits > 0;
+    member.allowFullQuality ||
+    !rules.requirePaidForFullQuality ||
+    member.singleUnlockCredits > 0 ||
+    Boolean(member.fullHdUnlimitedUntil && member.fullHdUnlimitedUntil > Date.now());
   const canUseHighComp =
     member.allowHighCompression ||
     !rules.requirePaidForHighCompression ||
-    member.singleUnlockCredits > 0;
+    member.singleUnlockCredits > 0 ||
+    Boolean(member.fullHdUnlimitedUntil && member.fullHdUnlimitedUntil > Date.now()) ||
+    Boolean(
+      member.highCompressionUnlimitedUntil && member.highCompressionUnlimitedUntil > Date.now()
+    );
 
   const multiPackPrice = rules.multiFilePackPrice ?? 5.99;
   const multiPackCount = rules.multiFilePackCount ?? 10;
+
+  const singleUnlimEnabled = rules.singleUnlimitedEnabled !== false;
+  const singleUnlimPrice = rules.singleUnlimitedPrice ?? 4.99;
+  const singleUnlimText = formatPassDurationText(
+    rules.singleUnlimitedHours ?? 24,
+    rules.singleUnlimitedMinutes ?? 0
+  );
+  const hcUnlimEnabled = rules.hcUnlimitedEnabled !== false;
+  const hcUnlimPrice = rules.hcUnlimitedPrice ?? 3.49;
+  const hcUnlimText = formatPassDurationText(
+    rules.hcUnlimitedHours ?? 24,
+    rules.hcUnlimitedMinutes ?? 0
+  );
+  const fullHdPassLeft = formatRemainingPassTime(member.fullHdUnlimitedUntil);
+  const hcPassLeft = formatRemainingPassTime(member.highCompressionUnlimitedUntil);
 
   const handleSelect = async (tier: DownloadTier) => {
     setError(null);
@@ -207,6 +240,8 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
             {member.limit > 0 ? `Resets ${resetDate}` : ''}
             {member.singleUnlockCredits > 0 ? ` · ${member.singleUnlockCredits} unlock credit` : ''}
             {member.credits > 0 ? ` · ${member.credits} cr` : ''}
+            {fullHdPassLeft ? ` · HD Unlimited (${fullHdPassLeft})` : ''}
+            {!fullHdPassLeft && hcPassLeft ? ` · Compressed Unlimited (${hcPassLeft})` : ''}
           </div>
         </div>
 
@@ -403,6 +438,16 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
                   {multiPackCount} Files: {currency}
                   {multiPackPrice.toFixed(2)}
                 </button>
+                {singleUnlimEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => onBuySingleUnlock('single_unlimited_pass')}
+                    className="w-full py-1.5 rounded-lg border border-emerald-400 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 font-bold cursor-pointer hover:bg-emerald-100 dark:hover:bg-emerald-950/50 text-[11px]"
+                  >
+                    {singleUnlimText} Unlimited: {currency}
+                    {singleUnlimPrice.toFixed(2)}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -466,6 +511,16 @@ export const DownloadGateModal: React.FC<DownloadGateModalProps> = ({
                   One-Time {currency}
                   {rules.highCompressionPrice.toFixed(2)}
                 </button>
+                {hcUnlimEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => onBuySingleUnlock('hc_unlimited_pass')}
+                    className="w-full py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-bold cursor-pointer hover:bg-amber-100 dark:hover:bg-amber-950/50 text-[11px]"
+                  >
+                    {hcUnlimText} Unlimited: {currency}
+                    {hcUnlimPrice.toFixed(2)}
+                  </button>
+                )}
               </div>
             )}
           </div>

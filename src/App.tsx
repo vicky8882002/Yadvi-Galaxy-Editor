@@ -56,6 +56,7 @@ import {
   apiUploadToVault,
   triggerBlobDownload,
 } from './lib/api';
+import { formatPassDisplayLabel } from './lib/passDuration';
 import {
   apiFetchPublicCms,
   apiFetchPublicSiteConfig,
@@ -2703,19 +2704,42 @@ export default function App() {
             setDlGateState(null);
             setPresetCartItem({
               kind,
-              refId: kind,
+              refId:
+                kind === 'single_unlimited_pass'
+                  ? 'single-unlimited-pass'
+                  : kind === 'hc_unlimited_pass'
+                    ? 'hc-unlimited-pass'
+                    : kind,
               name:
                 kind === 'single_unlock'
                   ? r.singleUnlockLabel || 'One-Time HD File Unlock'
-                  : kind === 'multi_file_pack'
-                    ? `Multi-File Pack (${r.multiFilePackCount ?? 10} unlocks)`
-                    : 'One-Time High Compression Unlock',
+                  : kind === 'single_unlimited_pass'
+                    ? formatPassDisplayLabel(
+                        r.singleUnlimitedHours ?? 24,
+                        r.singleUnlimitedMinutes ?? 0,
+                        'HD + Max Compression',
+                        r.singleUnlimitedLabel
+                      )
+                    : kind === 'multi_file_pack'
+                      ? `Multi-File Pack (${r.multiFilePackCount ?? 10} unlocks)`
+                      : kind === 'hc_unlimited_pass'
+                        ? formatPassDisplayLabel(
+                            r.hcUnlimitedHours ?? 24,
+                            r.hcUnlimitedMinutes ?? 0,
+                            'High Compression',
+                            r.hcUnlimitedLabel
+                          )
+                        : 'One-Time High Compression Unlock',
               unitPrice:
                 kind === 'single_unlock'
                   ? r.oneTimeUnlockPrice
-                  : kind === 'multi_file_pack'
-                    ? r.multiFilePackPrice ?? 5.99
-                    : r.highCompressionPrice,
+                  : kind === 'single_unlimited_pass'
+                    ? r.singleUnlimitedPrice ?? 4.99
+                    : kind === 'multi_file_pack'
+                      ? r.multiFilePackPrice ?? 5.99
+                      : kind === 'hc_unlimited_pass'
+                        ? r.hcUnlimitedPrice ?? 3.49
+                        : r.highCompressionPrice,
               quantity: 1,
             });
             handleNavigate('store');

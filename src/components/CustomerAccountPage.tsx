@@ -24,6 +24,7 @@ import type {
 } from '../types';
 import { apiUpdateMyProfile } from '../lib/api';
 import { apiFetchMyOrders } from '../lib/monetizationApi';
+import { formatRemainingPassTime } from '../lib/passDuration';
 
 export type CustomerAccountTab = 'profile' | 'subscription' | 'orders' | 'wallet';
 
@@ -712,6 +713,38 @@ export const CustomerAccountPage: React.FC<CustomerAccountPageProps> = ({
                   </div>
                 </div>
               </div>
+
+              {(formatRemainingPassTime(memberStatus?.fullHdUnlimitedUntil) ||
+                formatRemainingPassTime(memberStatus?.highCompressionUnlimitedUntil)) && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {formatRemainingPassTime(memberStatus?.fullHdUnlimitedUntil) && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950/35">
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                        Active Unlimited HD Pass
+                      </div>
+                      <div className="mt-1 text-sm font-bold text-emerald-900 dark:text-emerald-100">
+                        {formatRemainingPassTime(memberStatus?.fullHdUnlimitedUntil)}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
+                        Includes Full HD &amp; Max Compression downloads.
+                      </div>
+                    </div>
+                  )}
+                  {formatRemainingPassTime(memberStatus?.highCompressionUnlimitedUntil) && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/35">
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                        Active Unlimited High Compression Pass
+                      </div>
+                      <div className="mt-1 text-sm font-bold text-amber-900 dark:text-amber-100">
+                        {formatRemainingPassTime(memberStatus?.highCompressionUnlimitedUntil)}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-amber-700/80 dark:text-amber-300/80">
+                        Unlimited ultra-small compressed exports.
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

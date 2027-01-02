@@ -159,7 +159,15 @@ export async function apiCreateOrderCheckout(
     notes?: string;
     paymentMethod: PaymentMethodId;
     items: Array<{
-      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'multi_file_pack' | 'high_compression_unlock';
+      kind:
+        | 'plan'
+        | 'product'
+        | 'product_subscription'
+        | 'single_unlock'
+        | 'single_unlimited_pass'
+        | 'multi_file_pack'
+        | 'high_compression_unlock'
+        | 'hc_unlimited_pass';
       refId: string;
       quantity?: number;
     }>;
@@ -354,7 +362,15 @@ export async function apiAdminSandboxCheckout(
     paymentMethod?: PaymentMethodId;
     autoApprove?: boolean;
     items: Array<{
-      kind: 'plan' | 'product' | 'product_subscription' | 'single_unlock' | 'multi_file_pack' | 'high_compression_unlock';
+      kind:
+        | 'plan'
+        | 'product'
+        | 'product_subscription'
+        | 'single_unlock'
+        | 'single_unlimited_pass'
+        | 'multi_file_pack'
+        | 'high_compression_unlock'
+        | 'hc_unlimited_pass';
       refId: string;
       quantity?: number;
     }>;
