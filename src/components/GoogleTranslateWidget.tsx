@@ -71,32 +71,53 @@ export const GoogleTranslateWidget: React.FC<GoogleTranslateWidgetProps> = ({
       initWidget();
     };
 
-    const existing = document.getElementById(SCRIPT_ID);
-    if (!existing) {
-      const script = document.createElement('script');
-      script.id = SCRIPT_ID;
-      script.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
-      script.async = true;
-      script.onerror = () => {
-        if (!cancelled) setStatus('fallback');
-      };
-      document.head.appendChild(script);
-    }
+    let fallbackTimer: number | undefined;
+    let idleId: number | undefined;
+    let deferTimer: number | undefined;
 
-    const fallbackTimer = window.setTimeout(() => {
-      if (!cancelled) {
-        const el = document.getElementById('google_translate_element');
-        if (!el || !el.querySelector('select')) {
-          setStatus('fallback');
-        } else {
-          setStatus('ready');
-        }
+    const loadTranslateScript = () => {
+      if (cancelled) return;
+      const existing = document.getElementById(SCRIPT_ID);
+      if (!existing) {
+        const script = document.createElement('script');
+        script.id = SCRIPT_ID;
+        script.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+        script.async = true;
+        script.onerror = () => {
+          if (!cancelled) setStatus('fallback');
+        };
+        document.head.appendChild(script);
       }
-    }, 3500);
+
+      fallbackTimer = window.setTimeout(() => {
+        if (!cancelled) {
+          const el = document.getElementById('google_translate_element');
+          if (!el || !el.querySelector('select')) {
+            setStatus('fallback');
+          } else {
+            setStatus('ready');
+          }
+        }
+      }, 3500);
+    };
+
+    const winWithIdle = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof winWithIdle.requestIdleCallback === 'function') {
+      idleId = winWithIdle.requestIdleCallback(loadTranslateScript, { timeout: 2500 });
+    } else {
+      deferTimer = window.setTimeout(loadTranslateScript, 1500);
+    }
 
     return () => {
       cancelled = true;
-      window.clearTimeout(fallbackTimer);
+      if (fallbackTimer !== undefined) window.clearTimeout(fallbackTimer);
+      if (deferTimer !== undefined) window.clearTimeout(deferTimer);
+      if (idleId !== undefined && typeof winWithIdle.cancelIdleCallback === 'function') {
+        winWithIdle.cancelIdleCallback(idleId);
+      }
     };
   }, []);
 

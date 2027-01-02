@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import {
   LogOut,
   Clock,
@@ -19,34 +19,85 @@ import {
 } from 'lucide-react';
 import { ThemeModeSwitcher, type ThemeMode } from './components/ThemeModeSwitcher';
 import { HomeHubView } from './components/HomeHubView';
-import { PdfEditorView } from './components/PdfEditorView';
-import { UnlockPdfView } from './components/UnlockPdfView';
-import { WordStudioView } from './components/WordStudioView';
-import { ResumeMakerView } from './components/ResumeMakerView';
-import { AtsCheckerView } from './components/AtsCheckerView';
-import { InvoiceMakerView } from './components/InvoiceMakerView';
-import { ConverterHubView } from './components/ConverterHubView';
-import { BgRemoverView } from './components/BgRemoverView';
-import { ImageResizerView } from './components/ImageResizerView';
-import { BulkImageResizerView } from './components/BulkImageResizerView';
-import { VaultView } from './components/VaultView';
-import { AdminPanelView } from './components/AdminPanelView';
-import { RelatedToolsFooter } from './components/RelatedToolsFooter';
 import { AdUnitSlot } from './components/AdUnitSlot';
-import { AuthModal } from './components/AuthModal';
-import { CustomerAccountPage } from './components/CustomerAccountPage';
-import { LoginDesignPage, type AuthCompletionMeta, type AuthViewMode } from './components/LoginDesignPage';
-import { CloudShareModal } from './components/CloudShareModal';
-import { CmsContentView } from './components/CmsContentView';
 import { MenuIcon } from './components/MenuIcon';
-import { StoreView, type CartItem } from './components/StoreView';
-import { DownloadGateModal } from './components/DownloadGateModal';
 import { TopUtilityBar } from './components/TopUtilityBar';
-import { PopupBoxModal } from './components/PopupBoxModal';
-import { LegalPageView } from './components/LegalPageView';
-import { ContactPageView } from './components/ContactPageView';
-import { ForumView } from './components/ForumView';
 import { BrandLogo } from './components/BrandLogo';
+import type { CartItem } from './components/StoreView';
+import type { AuthCompletionMeta, AuthViewMode } from './components/LoginDesignPage';
+
+const PdfEditorView = React.lazy(() =>
+  import('./components/PdfEditorView').then((m) => ({ default: m.PdfEditorView }))
+);
+const UnlockPdfView = React.lazy(() =>
+  import('./components/UnlockPdfView').then((m) => ({ default: m.UnlockPdfView }))
+);
+const WordStudioView = React.lazy(() =>
+  import('./components/WordStudioView').then((m) => ({ default: m.WordStudioView }))
+);
+const ResumeMakerView = React.lazy(() =>
+  import('./components/ResumeMakerView').then((m) => ({ default: m.ResumeMakerView }))
+);
+const AtsCheckerView = React.lazy(() =>
+  import('./components/AtsCheckerView').then((m) => ({ default: m.AtsCheckerView }))
+);
+const InvoiceMakerView = React.lazy(() =>
+  import('./components/InvoiceMakerView').then((m) => ({ default: m.InvoiceMakerView }))
+);
+const ConverterHubView = React.lazy(() =>
+  import('./components/ConverterHubView').then((m) => ({ default: m.ConverterHubView }))
+);
+const BgRemoverView = React.lazy(() =>
+  import('./components/BgRemoverView').then((m) => ({ default: m.BgRemoverView }))
+);
+const ImageResizerView = React.lazy(() =>
+  import('./components/ImageResizerView').then((m) => ({ default: m.ImageResizerView }))
+);
+const BulkImageResizerView = React.lazy(() =>
+  import('./components/BulkImageResizerView').then((m) => ({ default: m.BulkImageResizerView }))
+);
+const VaultView = React.lazy(() =>
+  import('./components/VaultView').then((m) => ({ default: m.VaultView }))
+);
+const AdminPanelView = React.lazy(() =>
+  import('./components/AdminPanelView').then((m) => ({ default: m.AdminPanelView }))
+);
+const RelatedToolsFooter = React.lazy(() =>
+  import('./components/RelatedToolsFooter').then((m) => ({ default: m.RelatedToolsFooter }))
+);
+const AuthModal = React.lazy(() =>
+  import('./components/AuthModal').then((m) => ({ default: m.AuthModal }))
+);
+const CustomerAccountPage = React.lazy(() =>
+  import('./components/CustomerAccountPage').then((m) => ({ default: m.CustomerAccountPage }))
+);
+const LoginDesignPage = React.lazy(() =>
+  import('./components/LoginDesignPage').then((m) => ({ default: m.LoginDesignPage }))
+);
+const CloudShareModal = React.lazy(() =>
+  import('./components/CloudShareModal').then((m) => ({ default: m.CloudShareModal }))
+);
+const CmsContentView = React.lazy(() =>
+  import('./components/CmsContentView').then((m) => ({ default: m.CmsContentView }))
+);
+const StoreView = React.lazy(() =>
+  import('./components/StoreView').then((m) => ({ default: m.StoreView }))
+);
+const DownloadGateModal = React.lazy(() =>
+  import('./components/DownloadGateModal').then((m) => ({ default: m.DownloadGateModal }))
+);
+const PopupBoxModal = React.lazy(() =>
+  import('./components/PopupBoxModal').then((m) => ({ default: m.PopupBoxModal }))
+);
+const LegalPageView = React.lazy(() =>
+  import('./components/LegalPageView').then((m) => ({ default: m.LegalPageView }))
+);
+const ContactPageView = React.lazy(() =>
+  import('./components/ContactPageView').then((m) => ({ default: m.ContactPageView }))
+);
+const ForumView = React.lazy(() =>
+  import('./components/ForumView').then((m) => ({ default: m.ForumView }))
+);
 import {
   apiExchangeOAuthSession,
   apiFetchPublicAuthConfig,
@@ -2182,6 +2233,16 @@ export default function App() {
             }}
           />
         )}
+        <Suspense
+          fallback={
+            <div className="flex min-h-[45vh] items-center justify-center p-8 text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-2.5">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-rose-600 dark:border-slate-700 dark:border-t-rose-500" />
+                <span>Loading tool…</span>
+              </div>
+            </div>
+          }
+        >
         {tab === 'pdf-editor' && (
           <PdfEditorView
             incomingImage={incomingPdfImage}
@@ -2452,6 +2513,7 @@ export default function App() {
             }}
           />
         )}
+        </Suspense>
       </div>
 
       {/* Optional Below-Editor Google AdSense Slot */}
@@ -2463,13 +2525,15 @@ export default function App() {
 
       {/* Reference directory of all other editors & converters below every editor/tool */}
       {tab !== 'home' && tab !== 'admin' && tab !== 'auth' && tab !== 'account' && (
-        <RelatedToolsFooter
-          currentTab={tab}
-          currentCategoryId={converterCat}
-          currentToolId={converterToolId}
-          toolOverrides={siteConfig.toolOverrides}
-          onNavigate={handleNavigate}
-        />
+        <Suspense fallback={null}>
+          <RelatedToolsFooter
+            currentTab={tab}
+            currentCategoryId={converterCat}
+            currentToolId={converterToolId}
+            toolOverrides={siteConfig.toolOverrides}
+            onNavigate={handleNavigate}
+          />
+        </Suspense>
       )}
 
       {/* Optional Above-Footer Google AdSense Slot */}
@@ -2569,31 +2633,35 @@ export default function App() {
       )}
 
       {/* Auth & Cloud Drive Share Modals */}
-      <AuthModal
-        open={authModalOpen}
-        reason={authReason}
-        authConfig={authConfig}
-        brandName={siteConfig.brandName}
-        brandFirst={siteConfig.brandFirst}
-        brandAccent={siteConfig.brandAccent}
-        logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
-        logoImageEnabled={siteConfig.logoImageEnabled}
-        logoTextEnabled={siteConfig.logoTextEnabled}
-        logoTextPosition={siteConfig.logoTextPosition}
-        logoTextFirstColor={siteConfig.logoTextFirstColor}
-        logoTextAccentColor={siteConfig.logoTextAccentColor}
-        logoFontFamily={siteConfig.logoFontFamily}
-        logoFontSize={siteConfig.logoFontSize}
-        logoFontWeight={siteConfig.logoFontWeight}
-        logoTaglineEnabled={siteConfig.logoTaglineEnabled}
-        logoTaglineText={siteConfig.logoTaglineText}
-        logoTaglineColor={siteConfig.logoTaglineColor}
-        onClose={() => {
-          setAuthModalOpen(false);
-          setPendingAction(null);
-        }}
-        onAuthenticated={handleAuthenticated}
-      />
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            open={authModalOpen}
+            reason={authReason}
+            authConfig={authConfig}
+            brandName={siteConfig.brandName}
+            brandFirst={siteConfig.brandFirst}
+            brandAccent={siteConfig.brandAccent}
+            logoUrl={resolveSslUrl(siteConfig.logoUrl, siteConfig)}
+            logoImageEnabled={siteConfig.logoImageEnabled}
+            logoTextEnabled={siteConfig.logoTextEnabled}
+            logoTextPosition={siteConfig.logoTextPosition}
+            logoTextFirstColor={siteConfig.logoTextFirstColor}
+            logoTextAccentColor={siteConfig.logoTextAccentColor}
+            logoFontFamily={siteConfig.logoFontFamily}
+            logoFontSize={siteConfig.logoFontSize}
+            logoFontWeight={siteConfig.logoFontWeight}
+            logoTaglineEnabled={siteConfig.logoTaglineEnabled}
+            logoTaglineText={siteConfig.logoTaglineText}
+            logoTaglineColor={siteConfig.logoTaglineColor}
+            onClose={() => {
+              setAuthModalOpen(false);
+              setPendingAction(null);
+            }}
+            onAuthenticated={handleAuthenticated}
+          />
+        </Suspense>
+      )}
 
       {postAuthPrompt && (
         <div
@@ -2665,18 +2733,21 @@ export default function App() {
         </div>
       )}
 
-      {token && (
-        <CloudShareModal
-          open={shareOpen}
-          onClose={() => setShareOpen(false)}
-          token={token}
-          file={shareFile}
-          localBlob={shareBlob}
-          onVaultUpdated={() => refreshVault()}
-        />
+      {token && shareOpen && (
+        <Suspense fallback={null}>
+          <CloudShareModal
+            open={shareOpen}
+            onClose={() => setShareOpen(false)}
+            token={token}
+            file={shareFile}
+            localBlob={shareBlob}
+            onVaultUpdated={() => refreshVault()}
+          />
+        </Suspense>
       )}
 
       {dlGateState && (
+        <Suspense fallback={null}>
         <DownloadGateModal
           open={Boolean(dlGateState)}
           filename={dlGateState.filename}
@@ -2745,6 +2816,7 @@ export default function App() {
             handleNavigate('store');
           }}
         />
+        </Suspense>
       )}
 
       {/* Mobile App Bottom Tab Navigation */}
@@ -2789,15 +2861,17 @@ export default function App() {
         </div>
       )}
 
-      {siteConfig.popupConfig && (
-        <PopupBoxModal
-          config={siteConfig.popupConfig}
-          currentTab={tab}
-          onNavigateUrl={(url) => {
-            const r = resolveRoute(url, siteConfig.toolOverrides, cmsItems);
-            handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
-          }}
-        />
+      {siteConfig.popupConfig?.enabled && (
+        <Suspense fallback={null}>
+          <PopupBoxModal
+            config={siteConfig.popupConfig}
+            currentTab={tab}
+            onNavigateUrl={(url) => {
+              const r = resolveRoute(url, siteConfig.toolOverrides, cmsItems);
+              handleNavigate(r.tab, r.categoryId, r.toolId, r.cmsSlug);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

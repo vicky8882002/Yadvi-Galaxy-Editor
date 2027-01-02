@@ -252,6 +252,8 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
                 src={heroImg}
                 alt="Professional reviewing a clean ATS-friendly printed resume beside a laptop on a bright oak desk"
                 referrerPolicy="no-referrer"
+                decoding="async"
+                fetchPriority="high"
                 className="w-full h-full object-cover object-center"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent" />
@@ -419,6 +421,8 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({
                 src={atsFlatlayUrl}
                 alt="Overhead view of two printed minimalist ATS-ready resume layouts with clean typography on a stone desk"
                 referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover object-center"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
